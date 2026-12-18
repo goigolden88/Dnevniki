@@ -67,7 +67,9 @@ export type Health = {
   sessions: Session[]
   tags: Tag[]
   episodeOf: (id: string) => EpisodeState | null
-  addEpisode: (draft: EpisodeDraft) => Promise<Episode | null>
+  /** Из формы: сбой записи — исключением, форма показывает его под собой. */
+  addEpisode: (draft: EpisodeDraft) => Promise<Episode>
+  /** Из формы, как `addEpisode`. */
   updateEpisode: (id: string, patch: Partial<EpisodeDraft>) => Promise<void>
   /** Закрыть эпизод датой окончания. По умолчанию сегодняшней. */
   closeEpisode: (id: string, end?: DateStr) => Promise<void>
@@ -78,11 +80,15 @@ export type Health = {
   /** Поправить измерение: запись та же, поля формы заменяются целиком. */
   updateMeasure: (id: string, draft: MeasureDraft) => Promise<void>
   removeMeasure: (id: string) => Promise<void>
+  /** Из формы, как `addEpisode`. */
   addSession: (draft: SessionDraft) => Promise<void>
-  /** Поправить тренировку: запись та же, поля формы заменяются целиком. */
+  /** Поправить тренировку: запись та же, поля формы заменяются целиком. Из формы, как `addEpisode`. */
   updateSession: (id: string, draft: SessionDraft) => Promise<void>
   removeSession: (id: string) => Promise<void>
-  /** Id тега по имени. Заводит новый, если такого ещё нет. */
+  /**
+   * Id тега по имени. Заводит новый, если такого ещё нет. Из формы, как
+   * `addEpisode`; null — только у пустого имени.
+   */
   ensureTag: (name: string, scope: Tag['scope']) => Promise<string | null>
   /** Переименовать симптом или вид тренировки; в занятое название — слить (Р-59). */
   renameTag: (id: string, name: string) => Promise<void>
@@ -159,8 +165,13 @@ export function useHealth(): Health {
     return () => document.removeEventListener('visibilitychange', refreshDay)
   }, [])
 
-  /** Сначала состояние, потом база: правка должна отзываться в том же кадре. */
-  const apply = useCallback(
+  /**
+   * Сначала состояние, потом база: правка должна отзываться в том же кадре.
+   *
+   * Сбой откатывает состояние и уходит наверх: запись из формы показывает
+   * его под формой и не закрывает её (Р-60 «Злотых», Я-49 ядра).
+   */
+  const commit = useCallback(
     async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
       try {
         optimistic()
@@ -169,11 +180,23 @@ export function useHealth(): Health {
         return result
       } catch (failure) {
         revert()
+        throw failure
+      }
+    },
+    [],
+  )
+
+  /** `commit` без формы: сбой — строкой сверху экрана. */
+  const apply = useCallback(
+    async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
+      try {
+        return await commit(optimistic, revert, write)
+      } catch (failure) {
         setError(describe(failure))
         return null
       }
     },
-    [],
+    [commit],
   )
 
   const states = useMemo(() => episodeStates(episodes, day), [episodes, day])
@@ -188,17 +211,15 @@ export function useHealth(): Health {
     async (draft: EpisodeDraft) => {
       const previous = episodes
       const episode: Episode = { id: ulid(), updatedAt: nowIso(), ...draft }
-      const saved = await apply(
+      const saved = await commit(
         () => setEpisodes([...previous, episode]),
         () => setEpisodes(previous),
         () => db.put('episodes', episode),
       )
-      if (saved) {
-        setEpisodes((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-      }
+      setEpisodes((all) => all.map((each) => (each.id === saved.id ? saved : each)))
       return saved
     },
-    [episodes, apply],
+    [episodes, commit],
   )
 
   const updateEpisode = useCallback(
@@ -208,24 +229,36 @@ export function useHealth(): Health {
       if (!current) return
 
       const updated: Episode = { ...current, ...patch, updatedAt: nowIso() }
-      const saved = await apply(
+      const saved = await commit(
         () => setEpisodes(previous.map((each) => (each.id === id ? updated : each))),
         () => setEpisodes(previous),
         () => db.put('episodes', updated),
       )
-      if (saved) setEpisodes((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      setEpisodes((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [episodes, apply],
+    [episodes, commit],
+  )
+
+  /** `updateEpisode` с кнопки, а не из формы: сбой — строкой сверху экрана. */
+  const patchEpisode = useCallback(
+    async (id: string, patch: Partial<EpisodeDraft>) => {
+      try {
+        await updateEpisode(id, patch)
+      } catch (failure) {
+        setError(describe(failure))
+      }
+    },
+    [updateEpisode],
   )
 
   const closeEpisode = useCallback(
-    async (id: string, end?: DateStr) => updateEpisode(id, { end: end ?? day }),
-    [updateEpisode, day],
+    async (id: string, end?: DateStr) => patchEpisode(id, { end: end ?? day }),
+    [patchEpisode, day],
   )
 
   const reopenEpisode = useCallback(
-    async (id: string) => updateEpisode(id, { end: null }),
-    [updateEpisode],
+    async (id: string) => patchEpisode(id, { end: null }),
+    [patchEpisode],
   )
 
   const removeEpisode = useCallback(
@@ -289,14 +322,14 @@ export function useHealth(): Health {
     async (draft: SessionDraft) => {
       const previous = sessions
       const session: Session = { id: ulid(), updatedAt: nowIso(), ...draft }
-      const saved = await apply(
+      const saved = await commit(
         () => setSessions([...previous, session]),
         () => setSessions(previous),
         () => db.put('sessions', session),
       )
-      if (saved) setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [sessions, apply],
+    [sessions, commit],
   )
 
   const updateSession = useCallback(
@@ -306,14 +339,14 @@ export function useHealth(): Health {
       if (!current) return
 
       const updated: Session = { ...editedSession(current, draft), updatedAt: nowIso() }
-      const saved = await apply(
+      const saved = await commit(
         () => setSessions(previous.map((each) => (each.id === id ? updated : each))),
         () => setSessions(previous),
         () => db.put('sessions', updated),
       )
-      if (saved) setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [sessions, apply],
+    [sessions, commit],
   )
 
   const removeSession = useCallback(
@@ -349,16 +382,15 @@ export function useHealth(): Health {
       if (existing) return existing.id
 
       const tag: Tag = { id: ulid(), updatedAt: nowIso(), name: clean, scope }
-      const saved = await apply(
+      const saved = await commit(
         () => setTags((all) => [...all, tag]),
         () => setTags((all) => all.filter((each) => each.id !== tag.id)),
         () => db.put('tags', tag),
       )
-      if (!saved) return null
       setTags((all) => all.map((each) => (each.id === saved.id ? saved : each)))
       return saved.id
     },
-    [tags, apply],
+    [tags, commit],
   )
 
   /** Заменить записи с теми же id. */

@@ -36,7 +36,9 @@ export type Content = {
   /** Живые записи как есть. Выборки и сортировку делает `content.ts`. */
   entries: ContentEntry[]
   entryOf: (id: string) => ContentEntry | null
-  addEntry: (draft: EntryDraft) => Promise<ContentEntry | null>
+  /** Из формы: сбой записи — исключением, форма показывает его под собой. */
+  addEntry: (draft: EntryDraft) => Promise<ContentEntry>
+  /** Из формы, как `addEntry`. */
   updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
   removeEntry: (id: string) => Promise<void>
   /** Начать смотреть: статус `active` и дата начала, если её ещё нет. */
@@ -106,8 +108,13 @@ export function useContent(): Content {
     }
   }, [])
 
-  /** Сначала состояние, потом база: правка должна отзываться в том же кадре. */
-  const apply = useCallback(
+  /**
+   * Сначала состояние, потом база: правка должна отзываться в том же кадре.
+   *
+   * Сбой откатывает состояние и уходит наверх: запись из формы показывает
+   * его под формой и не закрывает её (Р-60 «Злотых», Я-49 ядра).
+   */
+  const commit = useCallback(
     async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
       try {
         optimistic()
@@ -116,11 +123,23 @@ export function useContent(): Content {
         return result
       } catch (failure) {
         revert()
+        throw failure
+      }
+    },
+    [],
+  )
+
+  /** `commit` без формы: сбой — строкой сверху экрана. */
+  const apply = useCallback(
+    async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
+      try {
+        return await commit(optimistic, revert, write)
+      } catch (failure) {
         setError(describe(failure))
         return null
       }
     },
-    [],
+    [commit],
   )
 
   const live = useMemo(() => entries.filter((entry) => !entry.deleted), [entries])
@@ -134,17 +153,15 @@ export function useContent(): Content {
     async (draft: EntryDraft) => {
       const previous = entries
       const entry: ContentEntry = { id: ulid(), updatedAt: nowIso(), ...draft }
-      const saved = await apply(
+      const saved = await commit(
         () => setEntries([...previous, entry]),
         () => setEntries(previous),
         () => db.put('content', entry),
       )
-      if (saved) {
-        setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-      }
+      setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
       return saved
     },
-    [entries, apply],
+    [entries, commit],
   )
 
   const updateEntry = useCallback(
@@ -154,14 +171,26 @@ export function useContent(): Content {
       if (!current) return
 
       const updated: ContentEntry = { ...current, ...patch, updatedAt: nowIso() }
-      const saved = await apply(
+      const saved = await commit(
         () => setEntries(previous.map((each) => (each.id === id ? updated : each))),
         () => setEntries(previous),
         () => db.put('content', updated),
       )
-      if (saved) setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [entries, apply],
+    [entries, commit],
+  )
+
+  /** `updateEntry` с кнопки, а не из формы: сбой — строкой сверху экрана. */
+  const patchEntry = useCallback(
+    async (id: string, patch: Partial<EntryDraft>) => {
+      try {
+        await updateEntry(id, patch)
+      } catch (failure) {
+        setError(describe(failure))
+      }
+    },
+    [updateEntry],
   )
 
   const removeEntry = useCallback(
@@ -184,22 +213,22 @@ export function useContent(): Content {
       // списка «к просмотру» её нет по определению, а у той, что уже
       // начиналась, затирать прежнюю дату нельзя.
       const start = current?.start ?? currentMonth()
-      await updateEntry(id, { status: 'active', start })
+      await patchEntry(id, { status: 'active', start })
     },
-    [entries, updateEntry],
+    [entries, patchEntry],
   )
 
   const finishEntry = useCallback(
-    async (id: string) => updateEntry(id, { status: 'done' }),
-    [updateEntry],
+    async (id: string) => patchEntry(id, { status: 'done' }),
+    [patchEntry],
   )
 
   const dropEntry = useCallback(
-    async (id: string) => updateEntry(id, { status: 'dropped' }),
-    [updateEntry],
+    async (id: string) => patchEntry(id, { status: 'dropped' }),
+    [patchEntry],
   )
 
-  const touchEntry = useCallback(async (id: string) => updateEntry(id, {}), [updateEntry])
+  const touchEntry = useCallback(async (id: string) => patchEntry(id, {}), [patchEntry])
 
   return {
     status,

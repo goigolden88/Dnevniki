@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { today } from '../../shared/core/dates.ts'
 import type { Episode } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import type { EpisodeState } from './health.ts'
 import { episodeText, sourceText, symptomNames } from './labels.ts'
@@ -195,20 +196,44 @@ export function EpisodeForm({
   const [end, setEnd] = useState<string | null>(draft.end)
   const [symptoms, setSymptoms] = useState<string[]>(draft.symptoms)
   const [note, setNote] = useState(draft.note ?? '')
+  const { busy, once } = useOnce()
+  const [failure, setFailure] = useState('')
 
+  /**
+   * Одна запись за раз (Я-49 ядра): второй тап, пока идёт первый, ничего
+   * не пишет. Сбой оставляет форму открытой с введённым и строкой под ней.
+   */
   function submit(event: FormEvent) {
     event.preventDefault()
     const clean = title.trim()
     if (!clean) return
 
-    void onSubmit({
+    const next: EpisodeDraft = {
       title: clean,
       source,
       start,
       end,
       symptoms,
       ...(note.trim() ? { note: note.trim() } : {}),
+    }
+    void once(async () => {
+      setFailure('')
+      try {
+        await onSubmit(next)
+      } catch (error) {
+        setFailure(notSaved(error))
+      }
     })
+  }
+
+  /** Новый симптом пишется сразу; не записался — та же строка под формой. */
+  async function createSymptom(name: string) {
+    try {
+      return await health.ensureTag(name, 'symptom')
+    } catch (error) {
+      setFailure(notSaved(error))
+      return null
+    }
   }
 
   return (
@@ -272,7 +297,7 @@ export function EpisodeForm({
         tags={health.tags}
         episodes={health.episodes.map((state) => state.episode)}
         onChange={setSymptoms}
-        onCreate={(name) => health.ensureTag(name, 'symptom')}
+        onCreate={createSymptom}
       />
 
       <label className="field">
@@ -286,10 +311,15 @@ export function EpisodeForm({
             Отмена
           </button>
         )}
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           {submitLabel}
         </button>
       </div>
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
     </form>
   )
 }
