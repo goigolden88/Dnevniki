@@ -6,6 +6,7 @@ import { sessionText } from './labels.ts'
 import { ScrollRow } from './ScrollRow.tsx'
 import type { Health, SessionDraft } from './useHealth.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 
 /**
@@ -189,27 +190,41 @@ function SessionForm({
   const kindsId = useId()
 
   const kinds = health.tags.filter((tag) => tag.scope === 'activity')
+  const { busy, once } = useOnce()
+  const [failure, setFailure] = useState('')
 
-  async function submit(event: FormEvent) {
+  /**
+   * Одна запись за раз (Я-49 ядра). Флаг стоит и на заведении вида: вид
+   * ищется по тегам экрана, и второй тап до перерисовки завёл бы второй
+   * «Бег». Форма закрывается после записи, а не до неё; сбой оставляет
+   * её открытой с введённым и строкой под ней.
+   */
+  function submit(event: FormEvent) {
     event.preventDefault()
     const name = activity.trim()
     if (!name) return
 
-    const tagId = await health.ensureTag(name, 'activity')
-    if (!tagId) return
-
-    void onSubmit({
-      activity: tagId,
-      date,
-      ...(number(minutes) === null ? {} : { durationMin: number(minutes) as number }),
-      ...(number(km) === null ? {} : { distanceKm: number(km) as number }),
-      ...(note.trim() ? { note: note.trim() } : {}),
+    void once(async () => {
+      setFailure('')
+      try {
+        const tagId = await health.ensureTag(name, 'activity')
+        if (!tagId) return
+        await onSubmit({
+          activity: tagId,
+          date,
+          ...(number(minutes) === null ? {} : { durationMin: number(minutes) as number }),
+          ...(number(km) === null ? {} : { distanceKm: number(km) as number }),
+          ...(note.trim() ? { note: note.trim() } : {}),
+        })
+        onDone()
+      } catch (error) {
+        setFailure(notSaved(error))
+      }
     })
-    onDone()
   }
 
   return (
-    <form className="form block" onSubmit={(event) => void submit(event)}>
+    <form className="form block" onSubmit={submit}>
       <label className="field">
         <span>Вид</span>
         {/* Список подсказывает заведённые виды, но не запирает в них:
@@ -258,10 +273,15 @@ function SessionForm({
         <button type="button" className="btn" onClick={onDone}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           {submitLabel}
         </button>
       </div>
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
     </form>
   )
 }

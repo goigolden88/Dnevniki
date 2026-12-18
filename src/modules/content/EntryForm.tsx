@@ -4,6 +4,7 @@ import { parseScore, SCORE_MAX, SCORE_MIN, sameTitle } from './content.ts'
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { notSaved, useOnce } from '../../shared/ui/once.ts'
 
 const STATUSES: ContentEntry['status'][] = ['planned', 'active', 'done', 'dropped']
 
@@ -99,6 +100,8 @@ export function EntryForm({
   const [end, setEnd] = useState(draft.end)
   const [score, setScore] = useState(draft.score === null ? '' : formatScore(draft.score))
   const [comment, setComment] = useState(draft.comment ?? '')
+  const { busy, once } = useOnce()
+  const [failure, setFailure] = useState('')
 
   // Предупреждение, а не запрет: сохранить можно и с ним.
   const duplicate = duplicateText(sameTitle(entries, title, selfId))
@@ -119,12 +122,16 @@ export function EntryForm({
     else if (start === null) setStart(currentMonth())
   }
 
+  /**
+   * Одна запись за раз (Я-49 ядра): второй тап, пока идёт первый, ничего
+   * не пишет. Сбой оставляет форму открытой с введённым и строкой под ней.
+   */
   function submit(event: FormEvent) {
     event.preventDefault()
     const clean = title.trim()
     if (!clean) return
 
-    void onSubmit({
+    const next: EntryDraft = {
       type,
       title: clean,
       ...(titleOrig.trim() ? { titleOrig: titleOrig.trim() } : {}),
@@ -133,6 +140,14 @@ export function EntryForm({
       status,
       score: parseScore(score),
       ...(comment.trim() ? { comment: comment.trim() } : {}),
+    }
+    void once(async () => {
+      setFailure('')
+      try {
+        await onSubmit(next)
+      } catch (error) {
+        setFailure(notSaved(error))
+      }
     })
   }
 
@@ -221,10 +236,15 @@ export function EntryForm({
             Отмена
           </button>
         )}
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           {submitLabel}
         </button>
       </div>
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
     </form>
   )
 }
