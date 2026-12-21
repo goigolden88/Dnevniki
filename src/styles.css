@@ -361,32 +361,8 @@
   white-space: nowrap;
 }
 
-/* Симптомы: недавние в один тап. Нажатое состояние — цветом, а не
-   галочкой: галочка на телефоне требует прицеливания. */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.chip {
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.chip--on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
+/* Чипы — `.chips`, `.chip`, `.chip--on` — каркаса ядра (Я-50 «FamilyCore»).
+   Здесь — только свои варианты. */
 
 /* «Сегодня» рядом с полем даты (Р-51): стоит в строке с полями высотой
    44 пикселя и не должен быть мельче их — палец попадает в строку целиком. */

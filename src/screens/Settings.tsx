@@ -24,6 +24,7 @@ import { QuickSettings } from '../modules/cycles/Quick.tsx'
 import { HealthNames } from '../modules/health/Names.tsx'
 import { importPrompt, KIND_ORDER, KINDS, markdownExport, planImport } from '../registry.ts'
 import { backupNote, backupSummary } from '../shared/ui/backup.ts'
+import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { CHANGES } from '../changes.ts'
@@ -426,55 +427,6 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
 }
 
 const LAST_EXPORT = 'lastExportAt'
-
-/** Куда отдать файл: скачать или в меню «Поделиться». */
-type Via = 'file' | 'share'
-
-/** Умеет ли браузер делиться файлами — на телефоне это меню «Поделиться». */
-function canShareFiles(): boolean {
-  try {
-    return (
-      typeof navigator.canShare === 'function' &&
-      navigator.canShare({ files: [new File([''], 'x.txt', { type: 'text/plain' })] })
-    )
-  } catch {
-    return false
-  }
-}
-
-/**
- * Отдать текст файлом. false — человек закрыл меню «Поделиться»: это не
- * ошибка, и отметку о выгрузке ставить незачем.
- */
-async function deliver(via: Via, name: string, text: string, type: string): Promise<boolean> {
-  if (via === 'file') {
-    download(name, text, type)
-    return true
-  }
-  // Chrome на Android делится только файлами из своего списка — картинки,
-  // видео, PDF, .txt; .json и .md в нём нет, и отказ приходит словами
-  // «Permission denied». Поэтому делимся .txt: содержимое то же, и
-  // «Восстановить из копии» принимает его как есть.
-  const shared = new File([text], name.replace(/\.(json|md)$/, '.txt'), { type: 'text/plain' })
-  try {
-    await navigator.share({ files: [shared], title: shared.name })
-    return true
-  } catch (failure) {
-    if (failure instanceof DOMException && failure.name === 'AbortError') return false
-    throw failure
-  }
-}
-
-/** Отдать текст файлом через ссылку со скачиванием. */
-function download(name: string, text: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  // Ссылка держит содержимое в памяти, пока её не отпустить.
-  URL.revokeObjectURL(url)
-}
 
 const REMINDER_TEXT: Record<ReminderStatus, string> = {
   unsupported:

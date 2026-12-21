@@ -15,7 +15,16 @@
  */
 
 import { escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
-import { formatDate, isDateOrMonth, isDateStr, toDateStr } from '../../shared/core/dates.ts'
+import {
+  formatDate,
+  isDateOrMonth,
+  isDateStr,
+  isMonthStr,
+  lastDayOf,
+  toDateStr,
+  type DateStr,
+  type Period,
+} from '../../shared/core/dates.ts'
 import { ulidTime } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { groupByMonth, scoreOf, sortEntries } from './content.ts'
@@ -63,13 +72,50 @@ export function contentFeed(entries: readonly ContentEntry[]): FeedItem[] {
     })
 }
 
+/** Первый день даты известной точности: день — он сам, месяц — его первое число (Р-25). */
+function firstDay(value: string): DateStr | null {
+  if (isDateStr(value)) return value
+  return isMonthStr(value) ? `${value}-01` : null
+}
+
+/** Последний день даты известной точности: месяц — его последнее число (Р-25). */
+function lastDay(value: string): DateStr | null {
+  if (isDateStr(value)) return value
+  return isMonthStr(value) ? lastDayOf(value) : null
+}
+
+/**
+ * Задела ли начатая запись промежуток. Её промежуток — от начала до конца;
+ * конца нет — у «смотрю» по сегодня, у остальных — по началу. Кривая дата
+ * (или её нет) — нет: такая запись только в выгрузке за всё время.
+ */
+function entryTouches(entry: ContentEntry, period: Period, day: DateStr): boolean {
+  if (entry.start === null) return false
+  const from = firstDay(entry.start)
+  const to =
+    entry.end !== null ? lastDay(entry.end) : entry.status === 'active' ? day : lastDay(entry.start)
+  return from !== null && to !== null && from <= period.to && to >= period.from
+}
+
 /**
  * Раздел выгрузки — разделами по месяцам, как дневник вёлся в Obsidian.
  * День у записи называется, только когда он известен (Р-25).
+ *
+ * С периодом — начатые записи, чей промежуток его задел; «к просмотру» —
+ * всегда целиком: это нынешний список, а не события периода. `day` —
+ * сегодня, конец идущих записей; не задан — конец периода.
  */
-export function contentMarkdown(entries: readonly ContentEntry[]): string {
+export function contentMarkdown(
+  entries: readonly ContentEntry[],
+  day?: DateStr,
+  period: Period | null = null,
+): string {
   const lines = ['## Контент', '']
-  const live = entries.filter((entry) => !entry.deleted)
+  const live = entries.filter(
+    (entry) =>
+      !entry.deleted &&
+      (period === null || entry.status === 'planned' || entryTouches(entry, period, day ?? period.to)),
+  )
   if (live.length === 0) return [...lines, 'Записей нет.'].join('\n')
 
   const started = sortEntries(live.filter((entry) => entry.status !== 'planned'))

@@ -105,3 +105,52 @@ describe('cycleMarkdown', () => {
     expect(cycleMarkdown([], [], '2026-09-10', [])).toContain('Позиций нет.')
   })
 })
+
+describe('cycleMarkdown за период', () => {
+  // Неделя 04–10.09.2026: первый и последний день — внутри, 03.09 — снаружи.
+  const week = { from: '2026-09-04', to: '2026-09-10' }
+  const list = [
+    item('c1', { intervalDays: 30 }),
+    item('d1', { name: 'Фильтр', cat: 'Дом' }),
+  ]
+  const marksOf = [
+    event('e1', 'c1', '2026-09-10', { price: 700 }),
+    event('e2', 'c1', '2026-09-04', { price: 300 }),
+    event('e3', 'c1', '2026-09-03', { price: 5000 }),
+    event('e4', 'd1', '2026-09-03'),
+    event('e5', 'x1', '2026-09-04', { note: 'в периоде' }),
+    event('e6', 'x1', '2026-09-03', { note: 'до периода' }),
+  ]
+  const text = flat(cycleMarkdown(list, marksOf, '2026-09-10', [], week))
+
+  it('только отметки периода, границы — внутри', () => {
+    expect(text).toContain('- 10.09.2026 — 700 ₽')
+    expect(text).toContain('- 04.09.2026 — 300 ₽')
+    expect(text).not.toContain('03.09.2026')
+  })
+
+  it('сумма — только за период', () => {
+    expect(text).toContain('Потрачено: 1 000 ₽ за 2 отметки')
+    expect(text).not.toContain('5 000 ₽')
+  })
+
+  it('срок — по всем отметкам, как сегодня', () => {
+    expect(text).toContain(flat(cycleMarkdown(list, marksOf, '2026-09-10', [])).match(/Раз в 30 дней[^\n]*/)?.[0] ?? '—')
+  })
+
+  it('позиция без отметок в периоде не пишется', () => {
+    expect(text).not.toContain('Фильтр')
+    expect(text).not.toContain('### Дом')
+  })
+
+  it('отметки без позиции — тоже только в периоде', () => {
+    expect(text).toContain('в периоде')
+    expect(text).not.toContain('до периода')
+  })
+
+  it('пусто за период — та же строка', () => {
+    expect(cycleMarkdown(list, marksOf, '2026-09-10', [], { from: '2020-01-01', to: '2020-01-07' })).toContain(
+      'Позиций нет.',
+    )
+  })
+})

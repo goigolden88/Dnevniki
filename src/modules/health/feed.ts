@@ -9,7 +9,7 @@
  */
 
 import { escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
-import { formatDateLoose, type DateStr } from '../../shared/core/dates.ts'
+import { formatDateLoose, inPeriod, isDateStr, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Episode, Measure, Session, Tag } from '../../app/model.ts'
 import { episodeState, episodeStates } from './health.ts'
 import { episodeText, measureText, metricLabel, sessionText, sourceText, symptomNames } from './labels.ts'
@@ -44,14 +44,31 @@ export function episodeFeed(
     })
 }
 
-/** Хронология болезней — то же, что сводка для врача, только текстом. */
+/**
+ * Задела ли болезнь промежуток: началась не позже его конца и кончилась
+ * не раньше его начала. Идущая — по сегодняшний день, поэтому за последние
+ * дни она в тексте всегда. Кривая дата начала или конца — нет: такая
+ * болезнь только в выгрузке за всё время.
+ */
+function episodeTouches(episode: Episode, period: Period, day: DateStr): boolean {
+  const end = episode.end ?? day
+  return isDateStr(episode.start) && isDateStr(end) && episode.start <= period.to && end >= period.from
+}
+
+/**
+ * Хронология болезней — то же, что сводка для врача, только текстом.
+ * С периодом — только болезни, задевшие его; без — все.
+ */
 export function episodeMarkdown(
   episodes: readonly Episode[],
   tags: readonly Tag[],
   day: DateStr,
+  period: Period | null = null,
 ): string {
   const lines = ['## Болезни', '']
-  const states = episodeStates([...episodes], day)
+  const states = episodeStates([...episodes], day).filter(
+    (state) => period === null || episodeTouches(state.episode, period, day),
+  )
   if (states.length === 0) return [...lines, 'Эпизодов нет.'].join('\n')
 
   for (const state of states) {
@@ -81,10 +98,15 @@ export function measureFeed(measures: readonly Measure[]): FeedItem[] {
     }))
 }
 
-/** По метрике отдельным списком: вес с давлением в одном ряду не читается. */
-export function measureMarkdown(measures: readonly Measure[]): string {
+/**
+ * По метрике отдельным списком: вес с давлением в одном ряду не читается.
+ * С периодом — только измерения его дней.
+ */
+export function measureMarkdown(measures: readonly Measure[], period: Period | null = null): string {
   const lines = ['## Измерения', '']
-  const live = measures.filter((measure) => !measure.deleted)
+  const live = measures.filter(
+    (measure) => !measure.deleted && (period === null || inPeriod(measure.date, period)),
+  )
   if (live.length === 0) return [...lines, 'Измерений нет.'].join('\n')
 
   const metrics = [...new Set(live.map((measure) => measure.metric))]
@@ -120,9 +142,16 @@ export function sessionFeed(sessions: readonly Session[], tags: readonly Tag[]):
     }))
 }
 
-export function sessionMarkdown(sessions: readonly Session[], tags: readonly Tag[]): string {
+/** Тренировки новыми сверху; с периодом — только его дней. */
+export function sessionMarkdown(
+  sessions: readonly Session[],
+  tags: readonly Tag[],
+  period: Period | null = null,
+): string {
   const lines = ['## Тренировки', '']
-  const rows = sessionFeed(sessions, tags).sort((a, b) => b.date.localeCompare(a.date))
+  const rows = sessionFeed(sessions, tags)
+    .filter((row) => period === null || inPeriod(row.date, period))
+    .sort((a, b) => b.date.localeCompare(a.date))
   if (rows.length === 0) return [...lines, 'Тренировок нет.'].join('\n')
 
   for (const row of rows) {

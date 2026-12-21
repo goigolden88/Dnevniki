@@ -13,6 +13,7 @@ import { ContentScreen } from './modules/content/ContentScreen.tsx'
 import { Feed } from './screens/Feed.tsx'
 import { Settings } from './screens/Settings.tsx'
 import { Help } from './screens/Help.tsx'
+import { Ask } from './screens/Ask.tsx'
 
 /**
  * Нижняя панель: только то, что открывают каждый день.
@@ -57,6 +58,8 @@ export function App() {
             <Route path="feed" element={<Feed />} />
             <Route path="settings" element={<Settings />} />
             <Route path="help" element={<Help />} />
+            {/* Не вкладка: вход значком в шапке «Сейчас» (Я-50 «FamilyCore»). */}
+            <Route path="ai" element={<Ask />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
