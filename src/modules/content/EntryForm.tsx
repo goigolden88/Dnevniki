@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { duplicateText, formatScore, statusLabel, TYPES } from './labels.ts'
-import { parseScore, SCORE_MAX, SCORE_MIN, sameTitle } from './content.ts'
+import { duplicateText, formatScore, kindText, statusLabel, TYPES } from './labels.ts'
+import { parseScore, SCORE_MAX, SCORE_MIN, sameTitle, similarTitles } from './content.ts'
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
@@ -82,6 +82,7 @@ export function EntryForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onOpen,
 }: {
   draft: EntryDraft
   /** Записи, среди которых ищется совпадение названия. */
@@ -91,6 +92,11 @@ export function EntryForm({
   submitLabel: string
   onSubmit: (draft: EntryDraft) => Promise<void>
   onCancel?: () => void
+  /**
+   * Тап по строке «Похожие уже есть» (Р-101): форма закрывается без записи,
+   * открывается та запись. Нет — подсказок под названием нет.
+   */
+  onOpen?: (id: string) => void
 }) {
   const [type, setType] = useState(draft.type)
   const [title, setTitle] = useState(draft.title)
@@ -105,6 +111,8 @@ export function EntryForm({
 
   // Предупреждение, а не запрет: сохранить можно и с ним.
   const duplicate = duplicateText(sameTitle(entries, title, selfId))
+  // «Может, ты про эту?» (Р-101): то, что уже заведено под похожим именем.
+  const similar = onOpen ? similarTitles(entries, title, selfId) : []
 
   const showStart = status !== 'planned'
   const showEnd = status === 'done' || status === 'dropped'
@@ -184,6 +192,31 @@ export function EntryForm({
           </small>
         )}
       </label>
+
+      {/* Не внутри подписи поля: кнопка в <label> отдавала бы тап полю. */}
+      {onOpen && similar.length > 0 && (
+        <div className="similar">
+          <span className="similar__head muted">Похожие уже есть</span>
+          <ul className="similar__list">
+            {similar.map((entry) => {
+              const kind = kindText(entry)
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    className="similar__item"
+                    title={`${entry.title} — ${kind}`}
+                    onClick={() => onOpen(entry.id)}
+                  >
+                    <span className="similar__title">{entry.title}</span>
+                    <span className="similar__kind muted">— {kind}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
 
       <label className="field">
         <span>Оригинальное название</span>

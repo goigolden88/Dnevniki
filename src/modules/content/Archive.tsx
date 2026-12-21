@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { MONTHS_SHORT, today } from '../../shared/core/dates.ts'
 import {
   filterEntries,
@@ -58,6 +58,30 @@ export type MonthJump = {
 const TABS: EntryStatus[] = ['done', 'dropped', 'planned']
 
 /**
+ * Высота липкой полосы демо (Я-44 ядра), 0 — её нет.
+ *
+ * Полосу рисует ядро, и высота у неё не постоянная: на узком экране надпись
+ * с кнопкой переносится, а под ними может встать строка ошибки. Число в CSS
+ * разошлось бы с ней на первом же переносе — поэтому замер.
+ */
+function useDemoBarHeight(): number {
+  const [height, setHeight] = useState(0)
+
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('.demo-bar')
+    if (bar === null) return
+    const measure = () => setHeight(bar.offsetHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(bar)
+    return () => watch.disconnect()
+  }, [])
+
+  return height
+}
+
+/**
  * Список записей: статус, тип, период, поиск — и разбивка по месяцам.
  *
  * Период устроен слоями (Р-47): сверху три готовых ответа — всё, этот год,
@@ -103,6 +127,7 @@ export function Archive({
   })
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const demoBar = useDemoBarHeight()
 
   // Доехать до блока после тапа по месяцу. Свёрнутый блок разворачивается
   // уже после того, как месяц выставлен, — тогда якорь появится позже,
@@ -317,12 +342,17 @@ export function Archive({
         </>
       )}
 
-      <input
-        className="search"
-        value={query}
-        placeholder="Поиск по названию"
-        onChange={(event) => setQuery(event.target.value)}
-      />
+      {/* Прилипает к верху, как закреплённая строка таблицы (Р-101): список
+          длинный, и ходить за поиском наверх не нужно. Под полосой демо, если
+          она есть, — та тоже липкая, и перекрывать её нельзя. */}
+      <div className="search-pin" style={{ '--pin-top': `${demoBar}px` } as CSSProperties}>
+        <input
+          className="search"
+          value={query}
+          placeholder="Поиск по названию"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
 
       {shown.length === 0 ? (
         <p className="muted">

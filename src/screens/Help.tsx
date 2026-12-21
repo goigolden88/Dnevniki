@@ -1,6 +1,11 @@
 import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
-import { STALE_AFTER_DAYS, SUGGEST_COUNT } from '../modules/content/content.ts'
+import {
+  SIMILAR_FROM,
+  SIMILAR_LIMIT,
+  STALE_AFTER_DAYS,
+  SUGGEST_COUNT,
+} from '../modules/content/content.ts'
 import { DUE_PERCENT, MARKS_FOR_INTERVAL } from '../modules/cycles/labels.ts'
 import { RECENT_LIMIT } from '../modules/health/health.ts'
 import { CONTENT_EVERY_DAYS, DEFAULT_WINDOW } from '../notify.ts'
@@ -107,6 +112,13 @@ export function Help() {
           просмотру», каждое нажатие — новый набор. В «Итогах» тап по столбику месяца открывает «Записи»
           за этот месяц. Если запись с таким названием уже есть, форма предупредит. «Удалить» в карточке
           сперва спрашивает.
+        </p>
+        <p>
+          Набираешь название — с {SIMILAR_FROM}-го знака под полем «Похожие уже есть»: до{' '}
+          {SIMILAR_LIMIT} {plural(SIMILAR_LIMIT, ['записи', 'записей', 'записей'])}, где введённое есть в
+          названии или оригинальном названии. Тап по строке открывает ту запись, введённое не
+          сохраняется. Строка «Поиск по названию» в «Записях» прилипает к верху экрана при прокрутке.
+          Поиск и подсказки не различают большие и маленькие буквы, «ё» и «е».
         </p>
       </Fold>
 

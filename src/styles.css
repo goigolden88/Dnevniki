@@ -622,6 +622,76 @@
   font: inherit;
 }
 
+/* Поиск «Записей», закреплённый сверху (Р-101). Фон — цвет экрана: карточки
+   уходят под строку, а не просвечивают сквозь неё и её поля. Отступ сверху —
+   вырез iPhone и полоса демо (её высоту меряет экран, `--pin-top`). Ниже
+   полосы по слоям: та закреплена раньше и перекрываться не должна. */
+.search-pin {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + var(--pin-top, 0px));
+  z-index: 4;
+  margin-bottom: 4px;
+  padding: 8px 0;
+  background: var(--bg);
+}
+
+.search-pin .search {
+  margin-bottom: 0;
+}
+
+/* «Похожие уже есть» под названием в форме записи (Р-101). Строка — одна
+   линия: название с многоточием, тип и статус целиком; полный текст — в
+   подсказке строки. */
+.similar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.similar__head {
+  font-size: 13px;
+}
+
+.similar__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.similar__list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.similar__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.similar__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.similar__kind {
+  flex: none;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 .score-input {
   /* Оценка вводится с телефона одной рукой: поле во всю ширину,
      как остальные поля формы. */

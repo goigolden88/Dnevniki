@@ -4,6 +4,7 @@ import { staleDays } from './content.ts'
 import { entryText, staleText, statusLabel } from './labels.ts'
 import { EntryForm } from './EntryForm.tsx'
 import type { Content } from './useContent.ts'
+import { useOpenEntry } from './useOpenEntry.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
 /** Что предлагается сделать с записью в один тап. Зависит от статуса. */
@@ -42,9 +43,14 @@ export function EntryCard({
   const action = actionFor(entry, content)
   const stale = staleDays(entry, today())
   const card = useRef<HTMLLIElement>(null)
+  const openEntry = useOpenEntry()
 
+  // Цель перехода могла смениться без нового экрана — тапом по «Похожим»
+  // (Р-101): карточка уже стоит, и развернуть её надо здесь, а не при создании.
   useEffect(() => {
-    if (focused) card.current?.scrollIntoView({ block: 'center' })
+    if (!focused) return
+    setOpen(true)
+    card.current?.scrollIntoView({ block: 'center' })
   }, [focused])
 
   if (editing) {
@@ -68,6 +74,10 @@ export function EntryCard({
           onSubmit={async (draft) => {
             await content.updateEntry(entry.id, draft)
             setEditing(false)
+          }}
+          onOpen={(id) => {
+            setEditing(false)
+            openEntry(id)
           }}
         />
       </li>

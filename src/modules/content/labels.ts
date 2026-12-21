@@ -62,6 +62,11 @@ export function statusLabel(status: ContentEntry['status']): string {
   return STATUS[status]
 }
 
+/** «аниме, смотрю» — что это и в каком состоянии. Для дубля и «Похожих». */
+export function kindText(entry: ContentEntry): string {
+  return `${typeLabel(entry.type).toLowerCase()}, ${statusLabel(entry.status)}`
+}
+
 /**
  * Предупреждение под названием: такая запись уже есть. Пусто — совпадений нет.
  *
@@ -70,9 +75,7 @@ export function statusLabel(status: ContentEntry['status']): string {
  */
 export function duplicateText(found: readonly ContentEntry[]): string {
   if (found.length === 0) return ''
-  const list = found
-    .map((entry) => `«${entry.title}» — ${typeLabel(entry.type).toLowerCase()}, ${statusLabel(entry.status)}`)
-    .join('; ')
+  const list = found.map((entry) => `«${entry.title}» — ${kindText(entry)}`).join('; ')
   return found.length === 1 ? `Такая запись уже есть: ${list}.` : `Такие записи уже есть: ${list}.`
 }
 
