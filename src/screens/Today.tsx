@@ -12,6 +12,7 @@ import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
+import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { YearAgo } from './YearAgo.tsx'
 
 export function Today() {
@@ -32,8 +33,10 @@ export function Today() {
         <div className="screen-head__row">
           <h1>Сейчас</h1>
           {/* Справка рядом с настройками (Р-63): непонятное случается здесь,
-              на главном экране, а не в настройках. */}
+              на главном экране, а не в настройках. «Спросить ИИ» — тоже здесь
+              (Я-50 «FamilyCore»): спрятанной в «Настройках» выгрузкой не пользуются. */}
           <div className="screen-head__tools">
+            <AskAiLink />
             <Link className="gear" to="/help" aria-label="Справка">
               <span aria-hidden="true">?</span>
             </Link>

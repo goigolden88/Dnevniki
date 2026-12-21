@@ -1560,6 +1560,8 @@ async function demoScenario() {
     JSON.stringify(pin),
   )
 
+  await askScenario()
+
   await go('/feed')
   const feed = await screen()
   check(
@@ -1595,6 +1597,68 @@ async function demoScenario() {
       !has(back, 'Северный маяк') &&
       !String(bases).includes('dnevniki-demo'),
     `${asked}; базы: ${bases}`,
+  )
+}
+
+/**
+ * «Спросить ИИ» (Я-50 «FamilyCore») — в демо, где записи есть: значок
+ * в шапке «Сейчас» ведёт на `#/ai`; там оба вопроса, чипы периода и пять
+ * чипов разделов, «Собираю записи…» сменяется размером текста, «Скопировать»
+ * активна. На ширине 320 px значки и «Сейчас» — в одну строку.
+ */
+async function askScenario() {
+  await go('/')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const head = await act(`const row = document.querySelector('.screen-head__row')
+    const parts = [row.querySelector('h1'), ...row.querySelectorAll('.gear')]
+    const tops = parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
+    return {
+      count: parts.length,
+      tops,
+      right: Math.max(...parts.map((el) => el.getBoundingClientRect().right)),
+      width: innerWidth,
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }`)
+  check(
+    '320 px: «Сейчас» и три значка шапки — в одну строку, без прокрутки вбок — Я-50 «FamilyCore»',
+    head?.count === 4 &&
+      Math.max(...head.tops) - Math.min(...head.tops) <= 4 &&
+      head.right <= head.width &&
+      head.scroll === 0,
+    JSON.stringify(head),
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  await act(`document.querySelector('a[aria-label="Спросить ИИ"]')?.click()`)
+  await sleep(700)
+  const hash = await run('location.hash')
+  // Записи собираются из базы — ждём, пока подпись сменится.
+  for (let round = 0; round < 10 && has(await screen(), 'Собираю записи'); round++) await sleep(300)
+  const ask = await screen()
+  const chips = await act(`const group = document.querySelector('[role="group"][aria-label="Разделы"]')
+    const copy = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Скопировать')
+    return {
+      sections: group ? [...group.querySelectorAll('.chip')].map((el) => el.textContent.trim()) : [],
+      copy: copy ? !copy.disabled : null,
+    }`)
+  check(
+    '«Спросить ИИ»: значок ведёт на #/ai, вопросы, период, пять разделов — Я-50 «FamilyCore»',
+    hash === '#/ai' &&
+      has(ask, 'Здоровье и тренировки') &&
+      has(ask, 'Что смотреть дальше') &&
+      has(ask, 'Свой вопрос') &&
+      has(ask, '7 дней') &&
+      has(ask, 'Месяц') &&
+      has(ask, 'Квартал') &&
+      chips?.sections.join(', ') === 'Циклы, Болезни, Измерения, Тренировки, Контент',
+    `${hash}; разделы: ${chips?.sections.join(', ')}`,
+  )
+  check(
+    '«Спросить ИИ»: записи собраны — размер текста, «Скопировать» активна',
+    !has(ask, 'Собираю записи') && has(ask, 'знак') && chips?.copy === true,
+    `${line(ask, 'знак')}; скопировать: ${chips?.copy}`,
   )
 }
 
