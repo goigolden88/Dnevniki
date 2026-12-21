@@ -63,6 +63,70 @@ describe('episodeFeed', () => {
   })
 })
 
+/** Неделя 04–10.09.2026: первый и последний день — внутри. */
+const week = { from: '2026-09-04', to: '2026-09-10' }
+
+describe('markdown за период', () => {
+  it('болезнь — задевшая период; идущая, начатая до него, — внутри', () => {
+    const text = episodeMarkdown(
+      [
+        episode('e1', { title: 'Кончилась до', start: '2026-08-01', end: '2026-09-03' }),
+        episode('e2', { title: 'Кончилась в первый день', start: '2026-08-01', end: '2026-09-04' }),
+        episode('e3', { title: 'Идёт', start: '2026-07-01', end: null }),
+        episode('e4', { title: 'Началась в последний день', start: '2026-09-10', end: '2026-09-12' }),
+        episode('e5', { title: 'Кривая', start: 'летом', end: null }),
+      ],
+      tags,
+      day,
+      week,
+    )
+    expect(text).not.toContain('Кончилась до')
+    expect(text).toContain('Кончилась в первый день')
+    expect(text).toContain('Идёт')
+    expect(text).toContain('Началась в последний день')
+    expect(text).not.toContain('Кривая')
+  })
+
+  it('измерения — по дню, кривая дата в период не попадает', () => {
+    const text = measureMarkdown(
+      [
+        { id: 'm1', updatedAt: at, metric: 'weight', date: '2026-09-03', value: 71 },
+        { id: 'm2', updatedAt: at, metric: 'weight', date: '2026-09-04', value: 72 },
+        { id: 'm3', updatedAt: at, metric: 'weight', date: '2026-09-10', value: 73 },
+        { id: 'm4', updatedAt: at, metric: 'weight', date: 'вчера', value: 74 },
+      ],
+      week,
+    )
+    expect(text).not.toContain('71 кг')
+    expect(text).toContain('- 04.09.2026 — 72 кг')
+    expect(text).toContain('- 10.09.2026 — 73 кг')
+    expect(text).not.toContain('74 кг')
+  })
+
+  it('тренировки — по дню', () => {
+    const sessions: Session[] = [
+      { id: 's1', updatedAt: at, activity: 'a1', date: '2026-09-03', durationMin: 10 },
+      { id: 's2', updatedAt: at, activity: 'a1', date: '2026-09-04', durationMin: 20 },
+      { id: 's3', updatedAt: at, activity: 'a1', date: '2026-09-10', durationMin: 30 },
+    ]
+    const text = sessionMarkdown(sessions, tags, week)
+    expect(text).not.toContain('10 мин')
+    expect(text).toContain('- 04.09.2026 — бег · 20 мин')
+    expect(text).toContain('- 10.09.2026 — бег · 30 мин')
+  })
+
+  it('пусто за период — та же строка, что у пустого раздела', () => {
+    const before = { from: '2020-01-01', to: '2020-01-07' }
+    expect(episodeMarkdown([episode('e1')], tags, day, before)).toContain('Эпизодов нет.')
+    expect(
+      measureMarkdown([{ id: 'm1', updatedAt: at, metric: 'weight', date: day, value: 70 }], before),
+    ).toContain('Измерений нет.')
+    expect(
+      sessionMarkdown([{ id: 's1', updatedAt: at, activity: 'a1', date: day }], tags, before),
+    ).toContain('Тренировок нет.')
+  })
+})
+
 describe('measureFeed', () => {
   const measures: Measure[] = [
     { id: 'm1', updatedAt: at, metric: 'weight', date: '2026-09-02', value: 75 },

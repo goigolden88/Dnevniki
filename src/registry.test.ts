@@ -34,8 +34,207 @@ describe('markdown по выбранным разделам — Р-61', () => {
     const some = markdownExport(data, '2026-09-10', ['content', 'cycle'])
     expect(all).toContain('## Циклы')
     expect(some).toContain('## Циклы')
-    expect(some).not.toContain(KINDS.episode.markdown(data, '2026-09-10'))
+    expect(some).not.toContain(KINDS.episode.markdown(data, '2026-09-10', null))
     expect(markdownExport(data, '2026-09-10', ['content'])).not.toContain('## Циклы')
+  })
+})
+
+/**
+ * Всего понемногу: границы недели 04–10.09.2026, кривые даты, месячные даты
+ * контента, «к просмотру», идущая болезнь, отметки без позиции.
+ */
+function rich(): Data {
+  const data = empty()
+  data.tags.push({ id: 'a1', updatedAt: at, name: 'бег', scope: 'activity' })
+  data.items.push(
+    { id: 'i1', updatedAt: at, name: 'Стрижка', cat: 'Гигиена', intervalDays: 30 },
+    { id: 'i2', updatedAt: at, name: 'Фильтр', cat: 'Дом', intervalDays: null },
+  )
+  data.cycleEvents.push(
+    { id: 'c1', updatedAt: at, itemId: 'i1', date: '2026-09-04', price: 500 },
+    { id: 'c2', updatedAt: at, itemId: 'i1', date: '2026-09-03', price: 700 },
+    { id: 'c3', updatedAt: at, itemId: 'i2', date: '2026-08-01' },
+    { id: 'c4', updatedAt: at, itemId: 'x', date: '2026-09-10', note: 'чужая' },
+    { id: 'c5', updatedAt: at, itemId: 'x', date: '2026-07-01' },
+  )
+  data.episodes.push(
+    { id: 'e1', updatedAt: at, title: 'ОРВИ', source: 'self', start: '2026-08-20', end: null, symptoms: [] },
+    { id: 'e2', updatedAt: at, title: 'Мигрень', source: 'doctor', start: '2026-08-01', end: '2026-09-03', symptoms: [] },
+    { id: 'e3', updatedAt: at, title: 'Отравление', source: 'self', start: '2026-09-10', end: '2026-09-10', symptoms: [] },
+    { id: 'e4', updatedAt: at, title: 'Кривая болезнь', source: 'self', start: 'вчера', end: null, symptoms: [] },
+  )
+  data.measures.push(
+    { id: 'm1', updatedAt: at, metric: 'weight', date: '2026-09-04', value: 75 },
+    { id: 'm2', updatedAt: at, metric: 'weight', date: '2026-09-03', value: 76 },
+    { id: 'm3', updatedAt: at, metric: 'bp', date: '2026-09-10', value: 120, value2: 80 },
+    { id: 'm4', updatedAt: at, metric: 'weight', date: 'кривая', value: 77 },
+  )
+  data.sessions.push(
+    { id: 's1', updatedAt: at, activity: 'a1', date: '2026-09-04', durationMin: 30 },
+    { id: 's2', updatedAt: at, activity: 'a1', date: '2026-09-03', durationMin: 40 },
+    { id: 's3', updatedAt: at, activity: 'a1', date: '2026-09-10', durationMin: 50 },
+  )
+  data.content.push(
+    { id: 'k1', updatedAt: at, type: 'film', title: 'Дюна', start: '2026-09', end: null, status: 'done', score: 8 },
+    { id: 'k2', updatedAt: at, type: 'anime', title: 'Фрирен', start: '2026-06-01', end: '2026-07-15', status: 'done', score: 9 },
+    { id: 'k3', updatedAt: at, type: 'series', title: 'Ведьмак', start: '2026-01-10', end: null, status: 'active', score: null },
+    { id: 'k4', updatedAt: at, type: 'book', title: 'Солярис', start: null, end: null, status: 'planned', score: null },
+    { id: 'k5', updatedAt: at, type: 'game', title: 'Кривая игра', start: 'весной', end: null, status: 'done', score: null },
+    { id: 'k6', updatedAt: at, type: 'course', title: 'Курс', start: '2026-08-01', end: '2026-09', status: 'done', score: null },
+    { id: 'k7', updatedAt: at, type: 'film', title: 'Старый фильм', start: '2026-08-20', end: null, status: 'done', score: 6 },
+  )
+  return data
+}
+
+/** Суммы пишутся с неразрывным пробелом; к смыслу проверок он отношения не имеет. */
+const flat = (text: string) => text.split(String.fromCharCode(0xa0)).join(' ')
+
+/** Выгрузка `rich()` за всё время, снятая до того, как у выгрузки появился период. */
+const BEFORE = `${[
+  '# Дневники',
+  '',
+  'Выгрузка от 10.09.2026. Для чтения: обратно в приложение этот файл не загружается,',
+  'для переноса данных есть выгрузка в JSON.',
+  '',
+  '## Циклы',
+  '',
+  '### Гигиена',
+  '',
+  '#### Стрижка',
+  '',
+  'Раз в 30 дней',
+  '',
+  '- 04.09.2026 — 500 ₽',
+  '- 03.09.2026 — 700 ₽',
+  '',
+  'Потрачено: 1 200 ₽ за 2 отметки',
+  '',
+  '### Дом',
+  '',
+  '#### Фильтр',
+  '',
+  '- 01.08.2026',
+  '',
+  '### Без позиции',
+  '',
+  '- 10.09.2026 — чужая',
+  '- 01.07.2026',
+  '',
+  '## Болезни',
+  '',
+  '- Кривая болезнь — дата не разобрана: «вчера»; диагноз: сам',
+  '- ОРВИ — идёт 22-й день, с 20.08.2026; диагноз: сам',
+  '- Отравление — 1 день · 10.09.2026 — 10.09.2026; диагноз: сам',
+  '- Мигрень — 34 дня · 01.08.2026 — 03.09.2026; диагноз: врач',
+  '',
+  '## Измерения',
+  '',
+  '### Вес',
+  '',
+  '- кривая — 77 кг',
+  '- 04.09.2026 — 75 кг',
+  '- 03.09.2026 — 76 кг',
+  '',
+  '### Давление',
+  '',
+  '- 10.09.2026 — 120/80',
+  '',
+  '## Тренировки',
+  '',
+  '- 10.09.2026 — бег · 50 мин',
+  '- 04.09.2026 — бег · 30 мин',
+  '- 03.09.2026 — бег · 40 мин',
+  '',
+  '## Контент',
+  '',
+  '### Сентябрь 2026',
+  '',
+  '- Дюна — фильм · 8 — просмотрено',
+  '',
+  '### Август 2026',
+  '',
+  '- 20.08.2026 · Старый фильм — фильм · 6 — просмотрено',
+  '- 01.08.2026 · Курс — курс — просмотрено',
+  '',
+  '### Июнь 2026',
+  '',
+  '- 01.06.2026 · Фрирен — аниме · 9 — просмотрено',
+  '',
+  '### Январь 2026',
+  '',
+  '- 10.01.2026 · Ведьмак — сериал · смотрю',
+  '',
+  '### Без даты',
+  '',
+  '- Кривая игра — игра — просмотрено — дата не разобрана: «весной»',
+  '',
+  '### К просмотру',
+  '',
+  '- Солярис — книга',
+].join('\n')}\n`
+
+describe('markdown за период — «Спросить ИИ»', () => {
+  it('без периода выгрузка прежняя, до буквы — снимок строки до правки', () => {
+    expect(flat(markdownExport(rich(), '2026-09-10'))).toBe(BEFORE)
+    expect(flat(markdownExport(rich(), '2026-09-10', KIND_ORDER, null))).toBe(BEFORE)
+  })
+
+  // Неделя 04–10.09.2026: первый и последний день — внутри, 03.09 — снаружи.
+  const week = { from: '2026-09-04', to: '2026-09-10' }
+  const text = flat(markdownExport(rich(), '2026-09-10', KIND_ORDER, week))
+
+  it('период назван в шапке', () => {
+    expect(text).toContain(
+      'Период: 4–10 сентября 2026. Записи с неразобранной датой — только в выгрузке за всё время.',
+    )
+  })
+
+  it('границы периода — внутри, день до — снаружи', () => {
+    expect(text).toContain('- 04.09.2026 — бег · 30 мин')
+    expect(text).toContain('- 10.09.2026 — бег · 50 мин')
+    expect(text).not.toContain('03.09.2026 — бег')
+    expect(text).toContain('- 04.09.2026 — 75 кг')
+    expect(text).toContain('- 10.09.2026 — 120/80')
+    expect(text).not.toContain('76 кг')
+  })
+
+  it('кривые даты — только во всём времени', () => {
+    expect(text).not.toContain('Кривая болезнь')
+    expect(text).not.toContain('77 кг')
+    expect(text).not.toContain('Кривая игра')
+  })
+
+  it('болезни — задевшие период, идущая — всегда', () => {
+    expect(text).toContain('ОРВИ — идёт')
+    expect(text).toContain('Отравление')
+    expect(text).not.toContain('Мигрень')
+  })
+
+  it('циклы — отметки периода и сумма за них, срок — по всем', () => {
+    expect(text).toContain('- 04.09.2026 — 500 ₽')
+    expect(text).not.toContain('700 ₽')
+    expect(text).not.toContain('1 200 ₽')
+    expect(text).toContain('Раз в 30 дней')
+    expect(text).not.toContain('Фильтр')
+    expect(text).toContain('- 10.09.2026 — чужая')
+    expect(text).not.toContain('01.07.2026')
+  })
+
+  it('контент — задевший период, «к просмотру» — всегда', () => {
+    expect(text).toContain('Дюна')
+    expect(text).toContain('Ведьмак')
+    expect(text).toContain('Курс')
+    expect(text).toContain('- Солярис — книга')
+    expect(text).not.toContain('Фрирен')
+    expect(text).not.toContain('Старый фильм')
+  })
+
+  it('пусто за период — та же строка, что у пустого раздела', () => {
+    const old = { from: '2020-01-01', to: '2020-01-07' }
+    const none = markdownExport(rich(), '2026-09-10', ['episode', 'measure', 'session', 'cycle'], old)
+    for (const line of ['Позиций нет.', 'Эпизодов нет.', 'Измерений нет.', 'Тренировок нет.']) {
+      expect(none).toContain(line)
+    }
   })
 })
 

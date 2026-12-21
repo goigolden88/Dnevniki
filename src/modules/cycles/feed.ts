@@ -12,7 +12,7 @@
  */
 
 import { escapeMarkdown as md, type FeedItem } from '../../shared/core/feed.ts'
-import { formatDateLoose, type DateStr } from '../../shared/core/dates.ts'
+import { formatDateLoose, inPeriod, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { CycleCategory, CycleEvent, CycleItem } from '../../app/model.ts'
 import { categoryNames, cycleState, priceOf, spent } from './cycles.ts'
 import { CATEGORIES, formatMoney, intervalText, spentText } from './labels.ts'
@@ -60,25 +60,32 @@ export function cycleFeed(items: readonly CycleItem[], events: readonly CycleEve
  *
  * Категории идут в своём порядке (Р-59). Записей категорий нет — слепок
  * старше схемы 2 — порядок стартового набора.
+ *
+ * С периодом — только позиции с отметками в нём и только эти отметки,
+ * сумма — за показанные. Строка срока («каждые …», что дальше) — по всем
+ * отметкам: она про сегодня, а не про период.
  */
 export function cycleMarkdown(
   items: readonly CycleItem[],
   events: readonly CycleEvent[],
   day: DateStr,
   categories: readonly CycleCategory[],
+  period: Period | null = null,
 ): string {
   const live = events.filter((event) => !event.deleted)
+  const picked = period === null ? live : live.filter((event) => inPeriod(event.date, period))
   const byItem = new Map<string, CycleEvent[]>()
-  for (const event of live) {
+  for (const event of picked) {
     const list = byItem.get(event.itemId)
     if (list) list.push(event)
     else byItem.set(event.itemId, [event])
   }
 
   // Удалённая позиция без единой отметки — пустое место, её не пишем.
-  const shown = items.filter((item) => !item.deleted || byItem.has(item.id))
+  // За период — так же любая позиция без отметок в нём.
+  const shown = items.filter((item) => (period === null && !item.deleted) || byItem.has(item.id))
   const lines = ['## Циклы', '']
-  if (shown.length === 0 && live.length === 0) return [...lines, 'Позиций нет.'].join('\n')
+  if (shown.length === 0 && picked.length === 0) return [...lines, 'Позиций нет.'].join('\n')
 
   const own = categoryNames(categories)
   const order: readonly string[] = own.length > 0 ? own : CATEGORIES
@@ -116,7 +123,7 @@ export function cycleMarkdown(
 
   // Отметки, чья позиция не пришла вовсе. Без позиции — но не без записи.
   const known = new Set(items.map((item) => item.id))
-  const orphans = live.filter((event) => !known.has(event.itemId))
+  const orphans = picked.filter((event) => !known.has(event.itemId))
   if (orphans.length > 0) lines.push('### Без позиции', '', ...marks(orphans), '')
 
   return lines.join('\n').trimEnd()

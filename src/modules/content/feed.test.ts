@@ -126,3 +126,56 @@ describe('contentMarkdown', () => {
     expect(text).not.toContain('Удалённое')
   })
 })
+
+describe('contentMarkdown за период', () => {
+  // Неделя 04–10.09.2026: первый и последний день — внутри, 03.09 — снаружи.
+  const week = { from: '2026-09-04', to: '2026-09-10' }
+  const day = '2026-09-10'
+  const list = [
+    entry('a', { title: 'Кончил в первый день', start: '2026-08-01', end: '2026-09-04' }),
+    entry('b', { title: 'Кончил за день до', start: '2026-08-01', end: '2026-09-03' }),
+    entry('c', { title: 'Начал в последний день', start: '2026-09-10', status: 'active', score: null }),
+    entry('d', { title: 'Смотрю с весны', start: '2026-03-01', status: 'active', score: null }),
+    entry('e', { title: 'Месяц сентябрь', start: '2026-09' }),
+    entry('f', { title: 'Месяц август', start: '2026-08' }),
+    entry('g', { title: 'Конец месяцем', start: '2026-07-01', end: '2026-09' }),
+    entry('h', { title: 'Дюна', type: 'book', status: 'planned', start: null, score: null }),
+    entry('i', { title: 'Кривая', start: 'весной' }),
+    entry('j', { title: 'Брошен до', start: '2026-09-03', status: 'dropped', score: null }),
+  ]
+  const text = contentMarkdown(list, day, week)
+
+  it('граница периода — внутри, день до — снаружи', () => {
+    expect(text).toContain('Кончил в первый день')
+    expect(text).toContain('Начал в последний день')
+    expect(text).not.toContain('Кончил за день до')
+    expect(text).not.toContain('Брошен до')
+  })
+
+  it('«смотрю» без конца — по сегодня', () => {
+    expect(text).toContain('Смотрю с весны')
+  })
+
+  it('месячная дата, задевшая период, — внутри', () => {
+    expect(text).toContain('Месяц сентябрь')
+    expect(text).toContain('Конец месяцем')
+    expect(text).not.toContain('Месяц август')
+  })
+
+  it('«к просмотру» — всегда целиком', () => {
+    expect(text).toContain('### К просмотру')
+    expect(text).toContain('- Дюна — книга')
+    expect(contentMarkdown(list, day, { from: '2020-01-01', to: '2020-01-07' })).toContain('- Дюна — книга')
+  })
+
+  it('кривая дата — только во всём времени', () => {
+    expect(text).not.toContain('Кривая')
+    expect(contentMarkdown(list)).toContain('Кривая')
+  })
+
+  it('пусто за период — та же строка', () => {
+    expect(contentMarkdown(list.slice(0, 2), day, { from: '2020-01-01', to: '2020-01-07' })).toContain(
+      'Записей нет.',
+    )
+  })
+})

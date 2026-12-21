@@ -18,7 +18,7 @@
  */
 
 import type { Snapshot } from './shared/core/db.ts'
-import { formatDate, type DateStr } from './shared/core/dates.ts'
+import { formatDate, formatPeriod, type DateStr, type Period } from './shared/core/dates.ts'
 import type { FeedItem } from './shared/core/feed.ts'
 import {
   mergeResults,
@@ -60,7 +60,11 @@ type KindEntry = {
   /** Подпись чипа в ленте и строки вида. */
   label: string
   feed: (data: Data, day: DateStr) => FeedItem[]
-  markdown: (data: Data, day: DateStr) => string
+  /**
+   * Раздел выгрузки. С периодом вид отбирает свои записи по своей дате
+   * (как Р-79 «Делу Время», Р-34 «Трапезы»); `null` — всё время.
+   */
+  markdown: (data: Data, day: DateStr, period: Period | null) => string
   /** Раздел импорта записей (Р-60): описание для промпта и разбор. */
   import: { spec: ImportSpec; run: (raw: unknown, data: Data, ctx: ImportContext) => ImportPlan<StoreRecord> }
 }
@@ -69,31 +73,31 @@ export const KINDS: { readonly [K in EventKind]: KindEntry } = {
   cycle: {
     label: 'Циклы',
     feed: (data) => cycleFeed(data.items, data.cycleEvents),
-    markdown: (data, day) => cycleMarkdown(data.items, data.cycleEvents, day, data.categories),
+    markdown: (data, day, period) => cycleMarkdown(data.items, data.cycleEvents, day, data.categories, period),
     import: { spec: cycleImportSpec, run: importCycles },
   },
   episode: {
     label: 'Болезни',
     feed: (data, day) => episodeFeed(data.episodes, data.tags, day),
-    markdown: (data, day) => episodeMarkdown(data.episodes, data.tags, day),
+    markdown: (data, day, period) => episodeMarkdown(data.episodes, data.tags, day, period),
     import: { spec: episodeImportSpec, run: importEpisodes },
   },
   measure: {
     label: 'Измерения',
     feed: (data) => measureFeed(data.measures),
-    markdown: (data) => measureMarkdown(data.measures),
+    markdown: (data, _day, period) => measureMarkdown(data.measures, period),
     import: { spec: measureImportSpec, run: importMeasures },
   },
   session: {
     label: 'Тренировки',
     feed: (data) => sessionFeed(data.sessions, data.tags),
-    markdown: (data) => sessionMarkdown(data.sessions, data.tags),
+    markdown: (data, _day, period) => sessionMarkdown(data.sessions, data.tags, period),
     import: { spec: sessionImportSpec, run: importSessions },
   },
   content: {
     label: 'Контент',
     feed: (data) => contentFeed(data.content),
-    markdown: (data) => contentMarkdown(data.content),
+    markdown: (data, day, period) => contentMarkdown(data.content, day, period),
     import: { spec: contentImportSpec, run: importContent },
   },
 }
@@ -119,21 +123,32 @@ export function feedItems(data: Data, day: DateStr): FeedItem[] {
  *
  * Читать глазами, а не переносить: обратно файл не загружается (Р-11),
  * для переноса — слепок JSON из тех же «Настроек».
+ *
+ * С периодом — только записи за него («Спросить ИИ», Я-50 «FamilyCore»),
+ * и он назван в шапке. Без периода текст прежний, до буквы.
  */
 export function markdownExport(
   data: Data,
   day: DateStr,
   /** Какие разделы выгружать (Р-61). Порядок всё равно — порядок таблицы. */
   kinds: readonly EventKind[] = KIND_ORDER,
+  period: Period | null = null,
 ): string {
-  const head = [
+  const lines = [
     '# Дневники',
     '',
     `Выгрузка от ${formatDate(day)}. Для чтения: обратно в приложение этот файл не загружается,`,
     'для переноса данных есть выгрузка в JSON.',
-  ].join('\n')
+  ]
+  if (period !== null) {
+    lines.push(
+      '',
+      `Период: ${formatPeriod(period)}. Записи с неразобранной датой — только в выгрузке за всё время.`,
+    )
+  }
+  const head = lines.join('\n')
   const sections = KIND_ORDER.filter((kind) => kinds.includes(kind)).map((kind) =>
-    KINDS[kind].markdown(data, day),
+    KINDS[kind].markdown(data, day, period),
   )
   return `${[head, ...sections].join('\n\n')}\n`
 }
