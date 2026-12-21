@@ -8,6 +8,7 @@ import { EntryCard } from './EntryCard.tsx'
 import { EntryForm } from './EntryForm.tsx'
 import { Suggest } from './Suggest.tsx'
 import { currentMonth, useContent, type Content } from './useContent.ts'
+import { useOpenEntry } from './useOpenEntry.ts'
 
 /**
  * Экран контента: что смотрю, что посмотрел, что собираюсь.
@@ -124,6 +125,7 @@ export function ContentScreen() {
  */
 function NewEntry({ content }: { content: Content }) {
   const [open, setOpen] = useState(false)
+  const openEntry = useOpenEntry()
 
   if (!open) {
     return (
@@ -149,6 +151,10 @@ function NewEntry({ content }: { content: Content }) {
       onSubmit={async (draft) => {
         await content.addEntry(draft)
         setOpen(false)
+      }}
+      onOpen={(id) => {
+        setOpen(false)
+        openEntry(id)
       }}
     />
   )

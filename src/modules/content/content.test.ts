@@ -13,6 +13,9 @@ import {
   parseScore,
   scoreBucket,
   sameTitle,
+  SIMILAR_FROM,
+  SIMILAR_LIMIT,
+  similarTitles,
   sortEntries,
   scoreOf,
   STALE_AFTER_DAYS,
@@ -261,6 +264,70 @@ describe('sameTitle — запись с таким названием уже е�
   })
 })
 
+describe('similarTitles — «Похожие уже есть», Р-101', () => {
+  const ids = (list: ContentEntry[]) => list.map((each) => each.id)
+
+  it('регистр, «ё/е» и лишние пробелы не в счёт', () => {
+    const list = [entry({ id: 'ё', title: 'Ёлки 2' })]
+    expect(ids(similarTitles(list, 'ЕЛКИ'))).toEqual(['ё'])
+    expect(ids(similarTitles(list, '  ёлки   2 '))).toEqual(['ё'])
+    expect(ids(similarTitles([entry({ id: 'е', title: 'Елки' })], 'Ёлки'))).toEqual(['е'])
+  })
+
+  it('ищет внутри названия и оригинального названия', () => {
+    const list = [
+      entry({ id: 'ф', title: 'Фрирен', titleOrig: 'Sousou no Frieren' }),
+      entry({ id: 'б', title: 'Берсерк' }),
+    ]
+    expect(ids(similarTitles(list, 'frieren'))).toEqual(['ф'])
+    expect(ids(similarTitles(list, 'рир'))).toEqual(['ф'])
+    expect(similarTitles(list, 'Монстр')).toEqual([])
+  })
+
+  it('сначала начинающиеся с введённого, внутри — свежие правки выше', () => {
+    const list = [
+      entry({ id: 'внутри-новая', title: 'Новая Битва', updatedAt: '2026-12-01T00:00:00.000Z' }),
+      entry({ id: 'с-начала-старая', title: 'Битва героев', updatedAt: '2026-01-01T00:00:00.000Z' }),
+      entry({ id: 'с-начала-новая', title: 'Битва 2', updatedAt: '2026-06-01T00:00:00.000Z' }),
+      entry({ id: 'внутри-старая', title: 'Магическая битва', updatedAt: '2025-01-01T00:00:00.000Z' }),
+    ]
+    expect(ids(similarTitles(list, 'битва'))).toEqual([
+      'с-начала-новая',
+      'с-начала-старая',
+      'внутри-новая',
+      'внутри-старая',
+    ])
+  })
+
+  it(`не больше ${SIMILAR_LIMIT}`, () => {
+    const many = Array.from({ length: SIMILAR_LIMIT + 3 }, (_, i) =>
+      entry({ id: `n${i}`, title: `Наруто ${i}` }),
+    )
+    expect(similarTitles(many, 'наруто')).toHaveLength(SIMILAR_LIMIT)
+    expect(similarTitles(many, 'наруто', undefined, 2)).toHaveLength(2)
+  })
+
+  it(`меньше ${SIMILAR_FROM} знаков — пусто`, () => {
+    const list = [entry({ id: 'д', title: 'Дюна' })]
+    expect(similarTitles(list, 'д'.repeat(SIMILAR_FROM - 1))).toEqual([])
+    expect(similarTitles(list, ' Д ')).toEqual([])
+    expect(ids(similarTitles(list, 'дю'))).toEqual(['д'])
+  })
+
+  it('точное совпадение тоже входит', () => {
+    expect(ids(similarTitles([entry({ id: 'д', title: 'Дюна' })], 'дюна'))).toEqual(['д'])
+  })
+
+  it('удалённые и сама правимая запись не входят', () => {
+    const list = [
+      entry({ id: 'я', title: 'Дюна' }),
+      entry({ id: 'дубль', title: 'Дюна 2' }),
+      entry({ id: 'удалена', title: 'Дюна 3', deleted: true }),
+    ]
+    expect(ids(similarTitles(list, 'дюна', 'я'))).toEqual(['дубль'])
+  })
+})
+
 describe('watching', () => {
   const all = [
     entry({ id: 'смотрю', status: 'active', score: null }),
@@ -304,6 +371,13 @@ describe('filterEntries', () => {
 
   it('пробелы вокруг запроса не мешают', () => {
     expect(filterEntries(all, { query: '  дюна  ' })).toHaveLength(1)
+  })
+
+  it('«ё» и «е» не различаются — Р-101', () => {
+    const list = [entry({ id: 'ё', title: 'Ёлки' }), entry({ id: 'д', title: 'Дюна' })]
+    for (const query of ['елки', 'ЕЛКИ', ' ёлки ']) {
+      expect(filterEntries(list, { query }).map((each) => each.id)).toEqual(['ё'])
+    }
   })
 
   it('надгробия отсекаются до фильтра, а не в нём', () => {

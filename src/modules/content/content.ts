@@ -103,6 +103,57 @@ export function sameTitle(
   return live(entries).filter((entry) => entry.id !== exceptId && normalize(entry.title) === wanted)
 }
 
+/** Сколько знаков ввести, прежде чем предлагать похожие (Р-101). */
+export const SIMILAR_FROM = 2
+
+/** Сколько похожих показывать под полем названия (Р-101). */
+export const SIMILAR_LIMIT = 5
+
+/** Названия записи, приведённые для поиска: русское и оригинальное. */
+function titlesOf(entry: ContentEntry): string[] {
+  return entry.titleOrig ? [normalize(entry.title), normalize(entry.titleOrig)] : [normalize(entry.title)]
+}
+
+/** Есть ли приведённое `needle` внутри названия или оригинального названия. */
+function titleHas(entry: ContentEntry, needle: string): boolean {
+  return titlesOf(entry).some((each) => each.includes(needle))
+}
+
+/**
+ * «Похожие уже есть» под полем названия (Р-101): живые записи, в названии
+ * или оригинальном названии которых есть введённое.
+ *
+ * В отличие от `sameTitle` оригинальное название здесь сравнивается: это не
+ * предупреждение о дубле, а подсказка «может, ты про эту?» — и «Frieren»,
+ * набранное по памяти, должно найти «Фрирен».
+ *
+ * Сначала те, чьё название начинается с введённого, — это почти наверняка
+ * та самая запись; внутри обеих частей свежие правки выше. Точное совпадение
+ * тоже входит: предупреждение о дубле от этого не пропадает, а тап по строке
+ * ведёт к записи. Короче `SIMILAR_FROM` знаков — пусто: по одной букве подходит
+ * половина списка, и подсказка превращается в шум.
+ */
+export function similarTitles(
+  entries: readonly ContentEntry[],
+  title: string,
+  exceptId?: string,
+  limit: number = SIMILAR_LIMIT,
+): ContentEntry[] {
+  const wanted = normalize(title)
+  if (wanted.length < SIMILAR_FROM) return []
+
+  const starts = (entry: ContentEntry) => titlesOf(entry).some((each) => each.startsWith(wanted))
+  return live(entries)
+    .filter((entry) => entry.id !== exceptId && titleHas(entry, wanted))
+    .sort(
+      (a, b) =>
+        Number(starts(b)) - Number(starts(a)) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.title.localeCompare(b.title, 'ru'),
+    )
+    .slice(0, limit)
+}
+
 /** Что смотрю прямо сейчас — для главного экрана и верха вкладки. */
 export function watching(entries: readonly ContentEntry[]): ContentEntry[] {
   return sortEntries(live(entries).filter((entry) => entry.status === 'active'))
@@ -274,7 +325,9 @@ export function filterEntries(
   entries: readonly ContentEntry[],
   filter: EntryFilter = {},
 ): ContentEntry[] {
-  const needle = (filter.query ?? '').trim().toLowerCase()
+  // Приведение то же, что у ленты и у «Похожих» (Р-101): «Ёлки» находится
+  // и запросом «елки» — на телефоне «ё» набирают через долгое нажатие.
+  const needle = normalize(filter.query ?? '')
 
   return entries.filter((entry) => {
     if (filter.status && entry.status !== filter.status) return false
@@ -291,8 +344,7 @@ export function filterEntries(
     }
 
     if (!needle) return true
-    const titles = `${entry.title} ${entry.titleOrig ?? ''}`.toLowerCase()
-    return titles.includes(needle)
+    return titleHas(entry, needle)
   })
 }
 

@@ -882,6 +882,46 @@ async function scenario() {
     `${entryCards}.length`,
   )
 
+  // ─ Поиск «Записей» закреплён, под названием — «Похожие уже есть» (Р-101).
+  await go('/content')
+  const pinned = await run(
+    `(() => { const pin = document.querySelector('.search-pin'); return pin ? getComputedStyle(pin).position : null })()`,
+  )
+  check('поиск «Записей» прилипает к верху — Р-101', pinned === 'sticky', `position ${pinned}`)
+
+  await act(`byText('button', 'Добавить запись')?.click()`)
+  await sleep(300)
+  // Регистр и пробелы — нарочно чужие: подсказка их не различает.
+  await act(`set(document.querySelector('form input'), '  ВТОРОЙ ')`)
+  await sleep(300)
+  const similar = await run(
+    `[...document.querySelectorAll('.similar__item')].map((el) => el.textContent.trim())`,
+  )
+  check(
+    'под названием — «Похожие уже есть» — Р-101',
+    has(await screen(), 'Похожие уже есть') &&
+      Array.isArray(similar) &&
+      similar.length === 1 &&
+      has(similar[0], 'Второй фильм'),
+    JSON.stringify(similar),
+  )
+  await act(`document.querySelector('.similar__item')?.click()`)
+  await sleep(800)
+  const opened = await act(`return {
+    hash: location.hash,
+    form: Boolean(byText('button', 'Добавить')),
+    focus: document.querySelector('.cycle--focus .cycle__name')?.textContent.trim() ?? null,
+    more: document.querySelector('.cycle--focus .entry__more') !== null,
+  }`)
+  check(
+    'тап по похожей — форма закрыта, открыта та запись — Р-101',
+    has(opened?.hash ?? '', 'open=') &&
+      opened?.form === false &&
+      opened?.focus === 'Второй фильм' &&
+      opened?.more === true,
+    JSON.stringify(opened),
+  )
+
   // ─ Удаление позиции вместе с отметками (Р-74): пробная уходит и из ленты.
   await go('/')
   await act(`byText('button', 'Добавить позицию')?.click()`)
@@ -1508,6 +1548,17 @@ async function demoScenario() {
   await go('/content')
   const content = await screen()
   check('демо «Контент»: записи', has(content, bar) && has(content, 'Северный маяк'), line(content, 'маяк'))
+  // Поиск «Записей» прилипает под полосой демо, а не под неё (Р-101):
+  // отступ сверху — ровно её высота.
+  await unfold('Записи')
+  const pin = await act(`const bar = document.querySelector('.demo-bar')
+    const pin = document.querySelector('.search-pin')
+    return { bar: bar?.offsetHeight ?? null, top: pin ? getComputedStyle(pin).top : null }`)
+  check(
+    'демо: поиск «Записей» прилипает под полосой — Р-101',
+    typeof pin?.bar === 'number' && pin.bar > 0 && parseFloat(pin.top ?? '') === pin.bar,
+    JSON.stringify(pin),
+  )
 
   await go('/feed')
   const feed = await screen()
