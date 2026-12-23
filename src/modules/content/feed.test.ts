@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { finishPatch } from './content.ts'
 import { contentFeed, contentMarkdown } from './feed.ts'
 import { filterFeed } from '../../shared/core/feed.ts'
 import { ulid } from '../../shared/core/id.ts'
@@ -154,6 +155,19 @@ describe('contentMarkdown за период', () => {
 
   it('«смотрю» без конца — по сегодня', () => {
     expect(text).toContain('Смотрю с весны')
+  })
+
+  it('начато до периода, «Досмотрел» нажат в нём — внутри (Р-103)', () => {
+    const watching = entry('k', {
+      title: 'Сериал с ноября',
+      start: '2026-11-02',
+      status: 'active',
+      score: null,
+      updatedAt: '2026-11-02T10:00:00.000Z',
+    })
+    const finished = { ...watching, ...finishPatch(watching, 'done', '2026-12-20') }
+    const lately = { from: '2026-12-17', to: '2026-12-23' }
+    expect(contentMarkdown([finished], '2026-12-23', lately)).toContain('Сериал с ноября')
   })
 
   it('месячная дата, задевшая период, — внутри', () => {

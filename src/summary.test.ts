@@ -160,13 +160,37 @@ describe('срез итогов — Р-91', () => {
     expect(metric(week, KEYS.contentDropped).value).toEqual({ n: 1, unit: 'count' })
     expect(metric(week, KEYS.contentMonthOnly).value).toEqual({ n: 1, unit: 'count' })
     expect(metric(week, KEYS.contentStarted).basis).toContain('строкой «день не записан»')
-    expect(metric(week, KEYS.contentDropped).basis).toBe(
-      'Нынешний статус «брошено» у 1 начатого в отрезке, а не дата окончания',
-    )
 
     const september = periods[3]
     expect(metric(september, KEYS.contentStarted).value).toEqual({ n: 2, unit: 'count' })
     expect(metric(september, KEYS.contentDone).value).toEqual({ n: 1, unit: 'count' })
+  })
+
+  it('основание «из начатого» — знаменатель и не спорит с нулём', () => {
+    const { periods } = summary(filled(), DAY)
+    const week = periods[1]
+    const ofOne = 'Из 1 начатого в отрезке; считается нынешний статус, а не дата окончания'
+    expect(metric(week, KEYS.contentDone)).toMatchObject({ value: { n: 0, unit: 'count' }, basis: ofOne })
+    expect(metric(week, KEYS.contentDropped)).toMatchObject({ value: { n: 1, unit: 'count' }, basis: ofOne })
+    expect(metric(periods[3], KEYS.contentDone).basis).toBe(
+      'Из 2 начатых в отрезке; считается нынешний статус, а не дата окончания',
+    )
+    // Август: начатого нет.
+    expect(metric(periods[2], KEYS.contentDone).basis).toBe('Начатого в отрезке нет')
+    expect(metric(periods[2], KEYS.contentDropped).basis).toBe('Начатого в отрезке нет')
+  })
+
+  it('дата окончания показателей среза не меняет — Р-89, Р-103', () => {
+    const without = filled()
+    const dated = {
+      ...without,
+      content: without.content.map((each) =>
+        each.status === 'done' || each.status === 'dropped' ? { ...each, end: DAY } : each,
+      ),
+    }
+    const body = summary(dated, DAY)
+    expect(body.periods).toEqual(summary(without, DAY).periods)
+    expect(() => checkSummary(buildSummary(body, dated, DAY))).not.toThrow()
   })
 
   it('«требует внимания» — из записей: болезнь не закрыта, просрочено, зависло', () => {
