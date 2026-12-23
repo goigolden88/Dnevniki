@@ -43,15 +43,20 @@ const ZONE = 'Europe/Moscow'
 /**
  * Экраны. `name` — начало имени файла и слово для запуска части; `route` —
  * адрес. Экран одной записи адреса заранее не знает: `link` — начало адреса
- * ссылки, `from` — экран, на котором берётся первая такая.
+ * ссылки, `from` — экран, на котором берётся первая такая. `tap` — кнопка,
+ * которую нажать, открыв экран: первая с такой надписью. Такой экран
+ * снимается только как открылся, зато в обеих темах.
  */
 const SCREENS = [
   { name: 'today', route: '/' },
+  // После «Досмотрел»: запись на месте с «Отменить» (Р-104).
+  { name: 'today-closed', route: '/', tap: 'Досмотрел' },
   { name: 'cycle', from: '/', link: '#/cycle/' },
   { name: 'health', route: '/health' },
   { name: 'health-summary', route: '/health/summary' },
   { name: 'episode', from: '/health', link: '#/episode/' },
   { name: 'content', route: '/content' },
+  { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
   { name: 'feed', route: '/feed' },
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
@@ -72,6 +77,7 @@ const SHOT_WIDTHS = { open: [360, 1280], unfolded: [360] }
 const KNOWN = [
   // «Смотрю сейчас»: название с многоточием.
   { screen: 'today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
+  { screen: 'today-closed', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   // «Тренировки»: таблица шире телефона.
   { screen: 'health', widths: [320], element: 'страница' },
   { screen: 'health', widths: [320], element: 'td.muted «Новый круг вокруг парка»' },
@@ -297,6 +303,12 @@ function measure(width) {
     }
   }
 
+  // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104).
+  for (const el of document.querySelectorAll('.after-tap button')) {
+    const short = 44 - el.getBoundingClientRect().height
+    if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
+  }
+
   // Вместе с виновником за край выходят и его обёртки: называем виновника.
   for (const [el, over] of outside) {
     const deeper = [...el.querySelectorAll('*')].some((each) => outside.has(each))
@@ -376,13 +388,29 @@ async function shoot(file, width) {
 const violations = []
 const files = []
 
+const theme = (value) =>
+  send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+
+/** Нажимает первую кнопку с такой надписью — «Досмотрел» оставляет «Отменить». */
+async function press(label) {
+  const found = await run(`(() => {
+    const button = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+    button?.click()
+    return Boolean(button)
+  })()`)
+  if (!found) throw new Error(`нет кнопки «${label}»`)
+  await settle()
+  if (!(await run(`Boolean(document.querySelector('.after-tap'))`))) throw new Error(`после «${label}» нет «Отменить»`)
+}
+
 async function visit(screen) {
   where = screen.name
   await resize(360, 800)
   await open(await routeOf(screen))
+  if (screen.tap) await press(screen.tap)
   const folds = (await run(`document.querySelectorAll('.fold__btn').length`)) > 0
 
-  for (const view of folds ? ['open', 'unfolded'] : ['open']) {
+  for (const view of folds && !screen.tap ? ['open', 'unfolded'] : ['open']) {
     where = `${screen.name}-${view}`
     if (view === 'unfolded') await unfoldAll()
     for (const width of WIDTHS) {
@@ -394,6 +422,18 @@ async function visit(screen) {
       files.push(`${file} — ${width}×${height}`)
     }
   }
+
+  if (screen.tap) {
+    await theme('dark')
+    await resize(360, 800)
+    const file = `${screen.name}-dark-360.png`
+    files.push(`${file} — 360×${await shoot(file, 360)}`)
+    await theme('light')
+    // Записи демо-базы общие на все экраны: остальные снимаются как были.
+    await run(`document.querySelector('.after-tap button').click()`)
+    await settle()
+    if (await run(`Boolean(document.querySelector('.after-tap'))`)) throw new Error('«Отменить» не вернула запись')
+  }
 }
 
 async function enterDemo() {
@@ -403,7 +443,7 @@ async function enterDemo() {
   await send('Network.setBlockedURLs', { urls: ['*api.github.com*'] })
   await send('Emulation.setTimezoneOverride', { timezoneId: ZONE })
   await send('Emulation.setLocaleOverride', { locale: 'ru-RU' })
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+  await theme('light')
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${freeze})(${Date.parse(NOW)})` })
   await send('Page.navigate', { url: app })
   await sleep(1000)
