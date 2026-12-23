@@ -12,6 +12,7 @@ import {
   monthRanges,
   monthsOf,
   parseScore,
+  reopenPatch,
   scoreBucket,
   sameTitle,
   SIMILAR_FROM,
@@ -28,6 +29,7 @@ import {
   suggestPlanned,
   unrated,
   watching,
+  watchingWith,
   yearsOf,
 } from './content.ts'
 import type { ContentEntry } from '../../app/model.ts'
@@ -372,6 +374,68 @@ describe('watching', () => {
 
   it('надгробия не попадают', () => {
     expect(watching([entry({ status: 'active', deleted: true })])).toHaveLength(0)
+  })
+})
+
+describe('«Смотрю сейчас» с закрытыми здесь — Р-104', () => {
+  const active = (id: string, start: string) => entry({ id, title: id, start, status: 'active', score: null })
+  const all = [active('старая', '2026-01'), active('новая', '2026-03'), active('средняя', '2026-02')]
+  const put = (over: Partial<ContentEntry>) =>
+    all.map((each) => (each.id === 'средняя' ? { ...each, ...over } : each))
+  const ids = (list: ContentEntry[]) => list.map((each) => each.id)
+  const closed = new Set(['средняя'])
+
+  it('закрытая здесь — на прежнем месте, досмотрена она или брошена', () => {
+    const before = ids(watching(all))
+    expect(before).toEqual(['новая', 'средняя', 'старая'])
+    expect(ids(watchingWith(put({ status: 'done', end: '2026-09-11' }), closed))).toEqual(before)
+    expect(ids(watchingWith(put({ status: 'dropped', end: '2026-09-11' }), closed))).toEqual(before)
+  })
+
+  it('удалённая — нет', () => {
+    expect(ids(watchingWith(put({ status: 'done', deleted: true }), closed))).toEqual(['новая', 'старая'])
+  })
+
+  it('вернувшаяся в «смотрю» — один раз', () => {
+    expect(ids(watchingWith(all, closed))).toEqual(['новая', 'средняя', 'старая'])
+  })
+
+  it('ушедшая в «к просмотру» — нет', () => {
+    expect(ids(watchingWith(put({ status: 'planned' }), closed))).toEqual(['новая', 'старая'])
+  })
+
+  it('без закрытых — то же, что watching', () => {
+    const list = put({ status: 'done' })
+    expect(watchingWith(list, new Set())).toEqual(watching(list))
+  })
+})
+
+describe('«Отменить» — Р-104', () => {
+  const TODAY = '2026-09-11'
+  const undo = (before: ContentEntry, now: ContentEntry) => ({ ...now, ...reopenPatch(before.end) })
+
+  it('возвращает «смотрю» и пустое окончание', () => {
+    const before = entry({ status: 'active', start: '2026-09', updatedAt: `${TODAY}T08:00:00.000Z` })
+    const closed = { ...before, ...finishPatch(before, 'done', TODAY) }
+    expect(closed).toMatchObject({ status: 'done', end: TODAY })
+    expect(undo(before, closed)).toEqual(before)
+  })
+
+  it('прежнее окончание возвращается тем же', () => {
+    const before = entry({ status: 'active', start: '2026-09', end: '2026-07' })
+    expect(undo(before, { ...before, ...finishPatch(before, 'dropped', TODAY) })).toEqual(before)
+  })
+
+  it('появившееся после тапа не трогает', () => {
+    const before = entry({ status: 'active', start: '2026-09', score: null })
+    const synced = {
+      ...before,
+      ...finishPatch(before, 'done', TODAY),
+      score: 9,
+      comment: 'с другого устройства',
+      titleOrig: 'Jujutsu Kaisen',
+    }
+    expect(undo(before, synced)).toEqual({ ...synced, status: 'active', end: null })
   })
 })
 

@@ -742,6 +742,15 @@ async function scenario() {
   await go('/content')
   await act(`byText('button', 'Досмотрел')?.click()`)
   await sleep(800)
+  // Последняя запись держит блок, пока не ушли с экрана (Р-104).
+  const justWatched = await screen()
+  check(
+    'досмотренная последней стоит на месте с «Отменить» — Р-104',
+    has(justWatched, 'Смотрю сейчас') && has(justWatched, 'Досмотрено сегодня') && has(justWatched, 'Отменить'),
+    line(justWatched, 'Досмотрено'),
+  )
+  await go('/')
+  await go('/content')
   const watched = await screen()
   check('запись досмотрена', !has(watched, 'Смотрю сейчас'))
   check(
@@ -1486,6 +1495,8 @@ async function scenario() {
     `было: ${seeded}; на «Сейчас»: ${renamed}`,
   )
 
+  await closedScenario()
+
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
   // на свой файл подмена навигации и кеш написаны руками. Проверяется и то,
   // что страницу отдал работник: иначе при непойманном офлайне проверка
@@ -1514,6 +1525,147 @@ async function scenario() {
   })
 
   await demoScenario()
+}
+
+/**
+ * «Досмотрел» и «Бросил» (Р-104): второй тап вдогонку ничего не делает,
+ * запись стоит на месте с «Отменить», соседи не сдвигаются; ушёл с экрана
+ * или свернул приложение — строки нет. На «Сейчас» и на «Контенте».
+ *
+ * Записи приходят слепком: зависшим нужна давняя правка, а форма ставит
+ * время правки «сейчас».
+ */
+async function closedScenario() {
+  const now = new Date().toISOString()
+  const fresh = { updatedAt: now, start: now.slice(0, 7) }
+  const old = { updatedAt: '2026-03-15T10:00:00.000Z' }
+  const watching = { type: 'film', end: null, status: 'active', score: null }
+  const file = join(profile, 'closed.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: now,
+      data: {
+        content: [
+          { id: 'tap-1', title: 'Пара А', ...watching, ...fresh },
+          { id: 'tap-2', title: 'Пара Б', ...watching, ...fresh },
+          { id: 'tap-old-1', title: 'Зависший фильм', ...watching, ...old, start: '2026-03' },
+          { id: 'tap-old-2', title: 'Зависшая книга', ...watching, ...old, start: '2026-02' },
+        ],
+      },
+    }),
+  )
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await sleep(1000)
+
+  // Блок «Смотрю сейчас»: число у заголовка и строки — название, кнопки,
+  // текст, место на экране. Разметка у «Сейчас» и «Контента» своя, вид один.
+  const BLOCK = `
+    const rows = [...document.querySelectorAll('section')]
+      .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === 'Смотрю сейчас')
+    const list = [...(rows?.querySelectorAll('li') ?? [])]
+    const named = (li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim()
+    const pressable = (title, label) => {
+      const li = list.find((each) => named(each) === title)
+      return [...(li?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === label)
+    }`
+  const block = () =>
+    act(`${BLOCK}
+      return {
+        count: Number((rows?.querySelector('.fold__summary')?.textContent ?? '0').replace(/\\D/g, '')),
+        rows: list.map((li) => ({
+          title: named(li),
+          top: Math.round(li.getBoundingClientRect().top),
+          undo: [...li.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Отменить'),
+          text: li.innerText.replace(/\\s+/g, ' '),
+        })),
+      }`)
+  const center = (title, label) =>
+    act(`${BLOCK}
+      pressable(${JSON.stringify(title)}, ${JSON.stringify(label)})?.scrollIntoView({ block: 'center' })`)
+  /** Тапы в одну точку экрана: второй попадает в то, что встало под палец. */
+  const tap = async (title, label, times = 1) => {
+    const hit = await act(`${BLOCK}
+      const box = pressable(${JSON.stringify(title)}, ${JSON.stringify(label)})?.getBoundingClientRect()
+      if (!box) return false
+      const press = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.click()
+      press()
+      if (${times} === 1) return true
+      return new Promise((done) => setTimeout(() => { press(); done(true) }, 120))`)
+    await sleep(700)
+    return hit
+  }
+  const places = (state) => state.rows.map((each) => `${each.title} ${each.top}`).join(', ')
+  const undoable = (state) => state.rows.filter((each) => each.undo).map((each) => each.title).join(', ')
+  const seen = (state) => `смотрю ${state.count}, с «Отменить»: ${undoable(state) || 'нет'}; ${places(state)}`
+
+  for (const [route, title, stale, label, said] of [
+    ['/', 'Пара А', 'Зависший фильм', 'Досмотрел', 'Досмотрено, день не записан'],
+    // Пришли к самой записи: закрытая здесь не должна увести экран в «Записи».
+    ['/content?open=tap-2', 'Пара Б', 'Зависшая книга', 'Бросил', 'Брошено сегодня'],
+  ]) {
+    const name = route === '/' ? '«Сейчас»' : '«Контент»'
+    await go(route)
+    await center(title, 'Досмотрел')
+    const before = await block()
+    await tap(title, 'Досмотрел', 2)
+    const twice = await block()
+    check(
+      `${name}: двойной тап «Досмотрел» закрывает одну запись, соседи на месте — Р-104`,
+      twice.count === before.count - 1 && undoable(twice) === title && places(twice) === places(before),
+      `было ${seen(before)}; стало ${seen(twice)}`,
+    )
+    await tap(title, 'Отменить')
+    const undone = await block()
+    check(
+      `${name}: «Отменить» возвращает «смотрю» — Р-104`,
+      undone.count === before.count && undoable(undone) === '' && places(undone) === places(before),
+      seen(undone),
+    )
+
+    // Карточка зависшей выше обычной на вопрос «Ещё смотришь?» — и не сжимается.
+    await center(stale, label)
+    const asked = await block()
+    await tap(stale, label)
+    const closed = await block()
+    check(
+      `${name}: «${label}» у зависшей — «${said}», соседи на месте — Р-104`,
+      closed.rows.some((each) => each.title === stale && each.text.includes(said)) &&
+        undoable(closed) === stale &&
+        places(closed) === places(asked),
+      `было ${seen(asked)}; стало ${seen(closed)}`,
+    )
+
+    await center(title, 'Досмотрел')
+    await tap(title, 'Досмотрел')
+    const both = undoable(await block())
+    if (route === '/') {
+      await go('/feed')
+      await go('/')
+    } else {
+      // Свернули приложение и вернулись.
+      const visibility = (state) =>
+        run(`Object.defineProperty(document, 'visibilityState', { configurable: true, value: '${state}' })
+          document.dispatchEvent(new Event('visibilitychange'))`)
+      await visibility('hidden')
+      await visibility('visible')
+      await run('delete document.visibilityState')
+      await sleep(300)
+    }
+    const left = await block()
+    check(
+      `${name}: ${route === '/' ? 'ушёл с экрана' : 'свернул приложение'} — закрытых строк нет — Р-104`,
+      both.split(', ').length === 2 &&
+        left.count === before.count - 2 &&
+        !left.rows.some((each) => each.title === title || each.title === stale),
+      `стояли: ${both}; ${seen(left)}`,
+    )
+  }
 }
 
 /**

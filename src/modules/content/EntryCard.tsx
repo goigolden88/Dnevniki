@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { today } from '../../shared/core/dates.ts'
-import { staleDays } from './content.ts'
+import { guardTap } from '../../ui/tapGuard.ts'
+import { AfterTap } from './AfterTap.tsx'
+import { isFinished, staleDays } from './content.ts'
 import { entryText, staleText, statusLabel } from './labels.ts'
 import { EntryForm } from './EntryForm.tsx'
+import type { ClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
 import type { ContentEntry } from '../../app/model.ts'
@@ -11,9 +14,10 @@ import type { ContentEntry } from '../../app/model.ts'
 function actionFor(
   entry: ContentEntry,
   content: Content,
+  finish: () => void,
 ): { label: string; run: () => void } | null {
   if (entry.status === 'active') {
-    return { label: 'Досмотрел', run: () => void content.finishEntry(entry.id) }
+    return { label: 'Досмотрел', run: finish }
   }
   if (entry.status === 'planned') {
     return { label: 'Начал', run: () => void content.startEntry(entry.id) }
@@ -27,20 +31,35 @@ function actionFor(
  * Название раскрывает подробности, а не ведёт на свой экран. Комментарии
  * в перенесённых записях длинные, и держать их развёрнутыми во всём
  * списке значит сделать список нечитаемым.
+ *
+ * `closed` и `onClose` даёт только «Смотрю сейчас»: там карточка после
+ * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104). В «Записях»,
+ * «Без оценки» и «Что посмотреть?» их нет — и карточка обычная.
  */
 export function EntryCard({
   entry,
   content,
   focused = false,
+  closed,
+  onClose,
 }: {
   entry: ContentEntry
   content: Content
   /** К этой записи пришли из ленты: развернуть и прокрутить к ней (Р-56). */
   focused?: boolean
+  /** Запись закрыта на этом экране: какой была до тапа. */
+  closed?: ClosedHere | undefined
+  /** Перед «Досмотрел» и «Бросил»: запись и место под её названием. */
+  onClose?: (entry: ContentEntry, place: HTMLElement | null) => void
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
-  const action = actionFor(entry, content)
+  const body = useRef<HTMLDivElement>(null)
+  const held = isFinished(entry) ? closed : undefined
+  const action = actionFor(entry, content, () => {
+    onClose?.(entry, body.current)
+    void content.finishEntry(entry.id)
+  })
   const stale = staleDays(entry, today())
   const card = useRef<HTMLLIElement>(null)
   const openEntry = useOpenEntry()
@@ -97,36 +116,64 @@ export function EntryCard({
         <button type="button" className="cycle__name plain-btn" onClick={() => setOpen(!open)}>
           {entry.title}
         </button>
-        {/* «Смотрю» стоят только в блоке «Смотрю сейчас» — метка там лишняя (Р-73). */}
-        {entry.status !== 'active' && <span className="cycle__cat muted">{statusLabel(entry.status)}</span>}
-      </div>
-
-      <div className="cycle__foot">
-        <div className="cycle__facts">
-          <span className="cycle__status">{entryText(entry)}</span>
-          {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
-        </div>
-
-        {action && (
-          <button type="button" className="mark" onClick={action.run}>
-            {action.label}
-          </button>
+        {/* «Смотрю» стоят только в блоке «Смотрю сейчас» — метка там лишняя (Р-73).
+            У закрытой здесь — тоже: «Досмотрено сегодня» сказано ниже. */}
+        {entry.status !== 'active' && held === undefined && (
+          <span className="cycle__cat muted">{statusLabel(entry.status)}</span>
         )}
       </div>
 
-      {/* Зависла в «смотрю» (Р-58). У вопроса три ответа: «Досмотрел» —
-          кнопка выше, «Ещё смотрю» и «Бросил» — здесь. */}
-      {stale !== null && (
-        <div className="entry__stale">
-          <p className="muted">{staleText(stale)} — ещё смотришь?</p>
-          <div className="row row--wrap">
-            <button type="button" className="btn" onClick={() => void content.touchEntry(entry.id)}>
-              Ещё смотрю
-            </button>
-            <button type="button" className="btn" onClick={() => void content.dropEntry(entry.id)}>
-              Бросил
-            </button>
+      {held !== undefined ? (
+        // Место под вопросом «Ещё смотришь?» остаётся пустым: сожмись
+        // карточка — соседняя встала бы под палец.
+        <div style={{ minHeight: held.height }}>
+          <AfterTap entry={entry} onUndo={() => void content.reopenEntry(entry.id, held.end)}>
+            {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
+          </AfterTap>
+        </div>
+      ) : (
+        <div ref={body}>
+          <div className="cycle__foot">
+            <div className="cycle__facts">
+              <span className="cycle__status">{entryText(entry)}</span>
+              {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
+            </div>
+
+            {action && (
+              <button type="button" className="mark" onClick={() => guardTap(action.run)}>
+                {action.label}
+              </button>
+            )}
           </div>
+
+          {/* Зависла в «смотрю» (Р-58). У вопроса три ответа: «Досмотрел» —
+              кнопка выше, «Ещё смотрю» и «Бросил» — здесь. */}
+          {stale !== null && (
+            <div className="entry__stale">
+              <p className="muted">{staleText(stale)} — ещё смотришь?</p>
+              <div className="row row--wrap">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => guardTap(() => void content.touchEntry(entry.id))}
+                >
+                  Ещё смотрю
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    guardTap(() => {
+                      onClose?.(entry, body.current)
+                      void content.dropEntry(entry.id)
+                    })
+                  }
+                >
+                  Бросил
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

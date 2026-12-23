@@ -112,6 +112,21 @@ export function entryText(entry: ContentEntry): string {
 }
 
 /**
+ * Что записано по «Досмотрел» или «Бросил» — строка под названием, пока
+ * запись стоит с «Отменить» (Р-104).
+ *
+ * Берётся из самой записи, а не из того, какую кнопку нажали: дату успели
+ * поправить или экран простоял через полночь — строка говорит, что в базе.
+ * Дня нет — так и сказано: у зависшей «Досмотрел» его не ставит (Р-103).
+ */
+export function closedText(entry: ContentEntry, today: string): string {
+  const what = entry.status === 'dropped' ? 'Брошено' : 'Досмотрено'
+  if (entry.end === null) return `${what}, день не записан`
+  if (entry.end === today) return `${what} сегодня`
+  return `${what}: ${formatDateOrMonth(entry.end)}`
+}
+
+/**
  * Сколько за период начато и чем это кончилось.
  *
  * «Закончено» здесь — это `done` и `dropped` вместе, посчитанные по

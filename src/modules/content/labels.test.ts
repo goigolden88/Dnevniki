@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   averageText,
+  closedText,
   contentNotice,
   duplicateText,
   entriesText,
@@ -55,6 +56,24 @@ describe('duplicateText', () => {
     expect(text).toBe(
       'Такие записи уже есть: «Фрирен» — аниме, просмотрено; «фрирен» — сериал, брошено.',
     )
+  })
+})
+
+describe('closedText — строка после «Досмотрел» и «Бросил», Р-104', () => {
+  const TODAY = '2026-09-11'
+
+  it('день тапа — сегодня', () => {
+    expect(closedText(entry({ status: 'done', end: TODAY }), TODAY)).toBe('Досмотрено сегодня')
+    expect(closedText(entry({ status: 'dropped', end: TODAY }), TODAY)).toBe('Брошено сегодня')
+  })
+
+  it('зависшая — день не записан', () => {
+    expect(closedText(entry({ status: 'done', end: null }), TODAY)).toBe('Досмотрено, день не записан')
+  })
+
+  it('другая дата называется как есть', () => {
+    expect(closedText(entry({ status: 'done', end: '2026-09-10' }), TODAY)).toBe('Досмотрено: 10.09.2026')
+    expect(closedText(entry({ status: 'done', end: '2026-07' }), TODAY)).toBe('Досмотрено: июль 2026')
   })
 })
 
