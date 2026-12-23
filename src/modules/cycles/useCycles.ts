@@ -23,6 +23,7 @@ import {
   findCategory,
   initialCategories,
   lastPrice,
+  markAction,
   movePlan,
   nextCategoryOrder,
   nextOrder,
@@ -32,6 +33,7 @@ import {
   sortCategories,
   templateState,
   type CycleState,
+  type MarkAction,
   type TemplateMark,
   type TemplateState,
 } from './cycles.ts'
@@ -76,8 +78,12 @@ export type Cycles = {
   marksOf: (itemId: string) => CycleEvent[]
   /** Отметить сегодня, а если уже отмечена — снять отметку. */
   mark: (item: CycleItem) => Promise<void>
-  /** Отметка задним числом. Повтор в тот же день ничего не меняет. */
-  addMark: (itemId: string, date: DateStr, price?: number | null) => Promise<void>
+  /**
+   * Отметка задним числом. Второй в тот же день не заводит: цена уходит
+   * в стоящую отметку, если у той её нет. Ответ — что сделано (`markAction`).
+   * Из формы: сбой записи — исключением.
+   */
+  addMark: (itemId: string, date: DateStr, price?: number | null) => Promise<MarkAction>
   removeMark: (id: string) => Promise<void>
   /** Цена отметки. `null` убирает её совсем. */
   setMarkPrice: (id: string, price: number | null) => Promise<void>
@@ -253,27 +259,32 @@ export function useCycles(): Cycles {
   )
 
   const addMark = useCallback(
-    async (itemId: string, date: DateStr, price?: number | null) => {
+    async (itemId: string, date: DateStr, price: number | null = null): Promise<MarkAction> => {
       const previous = events
-      if (dateTaken(previous, itemId, date)) return
+      const action = markAction(previous, itemId, date, price)
+      if (action.kind === 'taken' || action.kind === 'bad-date') return action
 
       // Цена необязательна, и пустое поле не должно заводить `price: null`
       // в записи: в модели поле или есть, или его нет.
-      const event: CycleEvent = {
-        id: ulid(),
-        updatedAt: nowIso(),
-        itemId,
-        date,
-        ...(price === undefined || price === null ? {} : { price }),
-      }
-      const saved = await apply(
-        () => setEvents([...previous, event]),
+      const event: CycleEvent =
+        action.kind === 'price'
+          ? { ...action.mark, price: action.price }
+          : {
+              id: ulid(),
+              updatedAt: nowIso(),
+              itemId,
+              date,
+              ...(price === null ? {} : { price }),
+            }
+      const saved = await commit(
+        () => setEvents(upsert(previous, [event])),
         () => setEvents(previous),
         () => db.put('cycleEvents', event),
       )
-      if (saved) setEvents((current) => current.map((each) => (each.id === saved.id ? saved : each)))
+      setEvents((current) => current.map((each) => (each.id === saved.id ? saved : each)))
+      return action
     },
-    [events, apply],
+    [events, commit],
   )
 
   const removeMark = useCallback(
@@ -345,8 +356,16 @@ export function useCycles(): Cycles {
       const markedToday = events.find(
         (event) => event.itemId === item.id && event.date === day && !event.deleted,
       )
-      if (markedToday) await removeMark(markedToday.id)
-      else await addMark(item.id, day)
+      if (markedToday) {
+        await removeMark(markedToday.id)
+        return
+      }
+      // Под кнопкой формы нет: сбой — строкой сверху экрана.
+      try {
+        await addMark(item.id, day)
+      } catch (failure) {
+        setError(describe(failure))
+      }
     },
     [events, day, addMark, removeMark],
   )

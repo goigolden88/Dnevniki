@@ -1,17 +1,19 @@
 import { useState, type FormEvent } from 'react'
-import { duplicateText, formatScore, kindText, statusLabel, TYPES } from './labels.ts'
+import { duplicateText, formatScore, kindText, SCORE_NOTE, statusLabel, TYPES } from './labels.ts'
 import {
   datesAsked,
   entryChanges,
   parseScore,
   SCORE_MAX,
   SCORE_MIN,
+  scoreRejected,
   sameTitle,
   similarTitles,
   startForStatus,
 } from './content.ts'
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
@@ -124,6 +126,9 @@ export function EntryForm({
   const { type, title, status, start, end } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  const [checked, setChecked] = useState(false)
+  // Нетронутая оценка не проверяется: кривая из файла не запирает форму.
+  const badScore = touched.includes('score') && scoreRejected(form.score)
 
   // Предупреждение, а не запрет: сохранить можно и с ним.
   const duplicate = duplicateText(sameTitle(entries, title, selfId))
@@ -148,6 +153,9 @@ export function EntryForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
+    setChecked(badScore)
+    if (badScore) return
+
     const clean = title.trim()
     if (!clean) return
 
@@ -283,6 +291,7 @@ export function EntryForm({
           placeholder={`${SCORE_MIN}–${SCORE_MAX}, можно с десятыми`}
           onChange={(event) => edit({ score: event.target.value })}
         />
+        <FieldNote text={checked && badScore && SCORE_NOTE} />
       </label>
 
       <label className="field">

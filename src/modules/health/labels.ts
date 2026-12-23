@@ -50,6 +50,37 @@ export function measureText(metric: string, value: number, value2?: number): str
   return unit ? `${value} ${unit}` : String(value)
 }
 
+// ─── Ввод чисел ────────────────────────────────────────────────────────────
+
+/** Замечания под числами, которые не удалось прочитать, и под датами эпизода. */
+export const NOTES = {
+  value: 'Значение — число, например 72,5',
+  upper: 'Верхнее давление — число, например 120',
+  lower: 'Нижнее давление — число, например 80',
+  minutes: 'Минуты — число, например 40. Не мерил — оставь пустым',
+  km: 'Километры — число, например 7,5. Не мерил — оставь пустым',
+  endBeforeStart: 'Окончание раньше начала — поправь одну из дат',
+} as const
+
+/** Число из поля ввода, запятая или точка. Пусто — null, непонятое — 'bad'. */
+export function parseNumber(text: string): number | null | 'bad' {
+  const clean = text.trim().replace(',', '.')
+  if (!clean) return null
+  const value = Number(clean)
+  return Number.isFinite(value) ? value : 'bad'
+}
+
+/**
+ * Минуты или километры тренировки. Пусто и ноль — null, «не мерил»;
+ * отрицательных не бывает — это опечатка.
+ */
+export function parseAmount(text: string): number | null | 'bad' {
+  const value = parseNumber(text)
+  if (value === 'bad' || value === null) return value
+  if (value < 0) return 'bad'
+  return value === 0 ? null : value
+}
+
 const SOURCE: Record<Episode['source'], string> = {
   self: 'сам',
   doctor: 'врач',

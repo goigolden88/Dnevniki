@@ -44,17 +44,83 @@ const ZONE = 'Europe/Moscow'
  * Экраны. `name` — начало имени файла и слово для запуска части; `route` —
  * адрес. Экран одной записи адреса заранее не знает: `link` — начало адреса
  * ссылки, `from` — экран, на котором берётся первая такая. `tap` — кнопка,
- * которую нажать, открыв экран: первая с такой надписью. Такой экран
- * снимается только как открылся, зато в обеих темах.
+ * которую нажать, открыв экран: первая с такой надписью. `fill` — шаги
+ * ввода, который не поймут: в кадре замечания под полями, в базу ничего не
+ * пишется. Такие экраны снимаются только как открылись, зато в обеих темах.
+ *
+ * Экраны с `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
+ * помнит, и чужие таблицы попали бы в кадр.
  */
 const SCREENS = [
+  {
+    name: 'today-notes',
+    route: '/',
+    fill: [
+      `press('Добавить позицию')`,
+      `const form = document.querySelector('form')
+       set(form.querySelector('input'), 'Фильтр')
+       set(form.querySelector('[placeholder="по истории"]'), '4,5')`,
+      `press('Добавить')`,
+    ],
+  },
   { name: 'today', route: '/' },
   // После «Досмотрел»: запись на месте с «Отменить» (Р-104).
   { name: 'today-closed', route: '/', tap: 'Досмотрел' },
+  {
+    name: 'cycle-notes',
+    from: '/',
+    link: '#/cycle/',
+    fill: [
+      `const form = section('Отметка задним числом')
+       set(form.querySelector('input[type=date]'), '')
+       set(form.querySelector('.price-input'), 'семьсот')
+       set(section('Позиция').querySelector('[placeholder="по истории"]'), '4,5')`,
+      `press('Добавить', section('Отметка задним числом'))
+       press('Сохранить', section('Позиция'))`,
+    ],
+  },
   { name: 'cycle', from: '/', link: '#/cycle/' },
+  {
+    name: 'health-notes',
+    route: '/health',
+    fill: [
+      `press('Записать тренировку')
+       press('Давление')`,
+      `const session = document.querySelector('[placeholder="мин"]').closest('form')
+       set(session.querySelector('input[type=date]'), '')
+       set(session.querySelector('[placeholder="мин"]'), '40 мин')
+       set(session.querySelector('[placeholder="км"]'), 'пять')
+       const measure = document.querySelector('[placeholder="низ"]').closest('form')
+       set(measure.querySelector('input[type=date]'), '')
+       set(measure.querySelector('[placeholder="низ"]'), 'много')`,
+      `press('Записать', document.querySelector('[placeholder="мин"]').closest('form'))
+       press('Записать', document.querySelector('[placeholder="низ"]').closest('form'))`,
+    ],
+  },
   { name: 'health', route: '/health' },
   { name: 'health-summary', route: '/health/summary' },
+  {
+    name: 'episode-notes',
+    from: '/health',
+    link: '#/episode/',
+    fill: [
+      `const [start, end] = document.querySelectorAll('form input[type=date]')
+       set(start, '2026-06-10')
+       set(end, '2026-06-09')`,
+      `press('Сохранить')`,
+    ],
+  },
   { name: 'episode', from: '/health', link: '#/episode/' },
+  {
+    name: 'content-notes',
+    route: '/content',
+    fill: [
+      `press('Добавить запись')`,
+      `set(document.querySelector('form input'), 'Новая запись')
+       set(document.querySelector('.score-input'), '8/10')`,
+      `press('Добавить')`,
+    ],
+  },
   { name: 'content', route: '/content' },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
   { name: 'feed', route: '/feed' },
@@ -76,6 +142,7 @@ const SHOT_WIDTHS = { open: [360, 1280], unfolded: [360] }
  */
 const KNOWN = [
   // «Смотрю сейчас»: название с многоточием.
+  { screen: 'today-notes', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today-closed', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   // «Тренировки»: таблица шире телефона.
@@ -92,6 +159,9 @@ const KNOWN = [
   { screen: 'episode', widths: [320, 360], element: 'страница' },
   { screen: 'episode', widths: [320, 360], element: 'button.btn «Добавить»' },
   { screen: 'episode', widths: [320, 360], element: 'a.tab «Лента»' },
+  { screen: 'episode-notes', widths: [320, 360], element: 'страница' },
+  { screen: 'episode-notes', widths: [320, 360], element: 'button.btn «Добавить»' },
+  { screen: 'episode-notes', widths: [320, 360], element: 'a.tab «Лента»' },
   // «Быстрые кнопки»: названия вещей наезжают на цену.
   { screen: 'settings', widths: [320], element: 'span.quick__item «Смена постельного белья»' },
   { screen: 'settings', widths: [320], element: 'span.quick__item «Картридж, первая ступень»' },
@@ -403,14 +473,39 @@ async function press(label) {
   if (!(await run(`Boolean(document.querySelector('.after-tap'))`))) throw new Error(`после «${label}» нет «Отменить»`)
 }
 
+/**
+ * Проходит шаги `fill`. Между шагами экран перерисовывается: форма,
+ * открытая одним, заполняется следующим. Пишет в поле, как человек: React
+ * слушает событие, а не присваивание.
+ */
+async function fillIn(steps) {
+  for (const step of steps) {
+    await run(`(() => {
+      const set = (el, value) => {
+        Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, value)
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      const press = (label, inside = document) =>
+        [...inside.querySelectorAll('button')].find((el) => el.textContent.trim() === label).click()
+      const section = (title) =>
+        [...document.querySelectorAll('h2')].find((el) => el.textContent === title).closest('section')
+      ${step}
+    })()`)
+    await settle()
+  }
+  if (!(await run(`Boolean(document.querySelector('.field__error'))`))) throw new Error('замечаний под полями нет')
+}
+
 async function visit(screen) {
   where = screen.name
   await resize(360, 800)
   await open(await routeOf(screen))
   if (screen.tap) await press(screen.tap)
+  if (screen.fill) await fillIn(screen.fill)
+  const staged = Boolean(screen.tap || screen.fill)
   const folds = (await run(`document.querySelectorAll('.fold__btn').length`)) > 0
 
-  for (const view of folds && !screen.tap ? ['open', 'unfolded'] : ['open']) {
+  for (const view of folds && !staged ? ['open', 'unfolded'] : ['open']) {
     where = `${screen.name}-${view}`
     if (view === 'unfolded') await unfoldAll()
     for (const width of WIDTHS) {
@@ -423,12 +518,15 @@ async function visit(screen) {
     }
   }
 
-  if (screen.tap) {
+  if (staged) {
     await theme('dark')
     await resize(360, 800)
     const file = `${screen.name}-dark-360.png`
     files.push(`${file} — 360×${await shoot(file, 360)}`)
     await theme('light')
+  }
+
+  if (screen.tap) {
     // Записи демо-базы общие на все экраны: остальные снимаются как были.
     await run(`document.querySelector('.after-tap button').click()`)
     await settle()

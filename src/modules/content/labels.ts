@@ -10,6 +10,8 @@ import { days, formatDateOrMonth, formatMonth, MONTHS_SHORT, monthName, plural }
 import type { ContentEntry } from '../../app/model.ts'
 import {
   monthRanges,
+  SCORE_MAX,
+  SCORE_MIN,
   scoreOf,
   startOf,
   type ContentStats,
@@ -88,6 +90,9 @@ export function duplicateText(found: readonly ContentEntry[]): string {
 export function formatScore(score: number): string {
   return Number.isInteger(score) ? String(score) : String(score).replace('.', ',')
 }
+
+/** Замечание под оценкой, которую не удалось прочитать. */
+export const SCORE_NOTE = `Оценка — число от ${SCORE_MIN} до ${SCORE_MAX}, можно с десятыми: 8,5`
 
 /**
  * Строка под названием записи: тип, когда это было, оценка.

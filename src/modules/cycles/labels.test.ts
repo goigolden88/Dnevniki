@@ -4,7 +4,9 @@ import type { CycleEvent, CycleItem, Template } from '../../app/model.ts'
 import {
   divergence,
   formatMoney,
+  markNote,
   overdueNotice,
+  parseInterval,
   parsePrice,
   spentText,
   statusText,
@@ -92,6 +94,50 @@ describe('parsePrice', () => {
 
   it('копейки округляет до двух знаков', () => {
     expect(parsePrice('10,555')).toBe(10.56)
+  })
+})
+
+describe('parseInterval', () => {
+  it('целое число дней, пробелы по краям и слово после числа', () => {
+    for (const text of ['45', ' 45 ', '45 дней', '45 дн.', '45дн']) expect(parseInterval(text)).toBe(45)
+    expect(parseInterval('1 день')).toBe(1)
+    expect(parseInterval('2 дня')).toBe(2)
+  })
+
+  it('пустое поле — срок по истории', () => {
+    expect(parseInterval('')).toBeNull()
+    expect(parseInterval('   ')).toBeNull()
+  })
+
+  it('остальное — не понято, а не «по истории»', () => {
+    for (const text of ['4,5', '4.5', '0', '-3', 'месяц', '45 лет', '1e3']) {
+      expect(parseInterval(text)).toBe('bad')
+    }
+  })
+})
+
+describe('markNote — что сказать под «Отметкой задним числом»', () => {
+  const mark = { ...event('2026-12-23'), price: 500 }
+
+  it('новая отметка — молчит', () => {
+    expect(markNote({ kind: 'new' }, '2026-12-23', 700)).toBe('')
+  })
+
+  it('цена ушла в стоящую отметку', () => {
+    expect(markNote({ kind: 'price', mark, price: 700 }, '2026-12-23', 700)).toBe(
+      `Цена 700${NBSP}₽ — у отметки 23.12.2026`,
+    )
+  })
+
+  it('день занят: с ценой — называет её и где поправить', () => {
+    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', 700)).toBe(
+      `На 23.12.2026 отметка уже есть, цена 500${NBSP}₽. Поправить — тапом по цене в «Истории»`,
+    )
+  })
+
+  it('день занят, цену не вводили — без цены', () => {
+    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', null)).toBe('На 23.12.2026 отметка уже есть')
+    expect(markNote({ kind: 'taken', price: null }, '2026-12-23', null)).toBe('На 23.12.2026 отметка уже есть')
   })
 })
 

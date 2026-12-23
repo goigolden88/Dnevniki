@@ -160,6 +160,25 @@ export function episodeState(episode: Episode, now: DateStr = today()): EpisodeS
 }
 
 /**
+ * Что не так с датами формы эпизода; null — сохранять можно.
+ *
+ * Проверяется только то, что человек менял (`touched`): у старой записи
+ * с кривой датой правка названия сохраняется. Сравнить конец с началом
+ * можно, лишь когда обе даты читаются. Один и тот же день — можно.
+ */
+export function episodeDatesProblem(
+  { start, end }: { start: string; end: string | null },
+  touched: readonly string[],
+): 'no-start' | 'end-before-start' | null {
+  const startTouched = touched.includes('start')
+  if (startTouched && !isDateStr(start)) return 'no-start'
+  if (!startTouched && !touched.includes('end')) return null
+  // `YYYY-MM-DD` сравнивается строками ровно как датами.
+  if (end !== null && isDateStr(start) && isDateStr(end) && end < start) return 'end-before-start'
+  return null
+}
+
+/**
  * Эпизоды новыми сверху. Открытые идут первыми при любой дате начала:
  * «болею сейчас» — это то, ради чего экран открывают.
  */

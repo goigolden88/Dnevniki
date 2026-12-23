@@ -4,6 +4,7 @@ import {
   editedEpisode,
   editedMeasure,
   editedSession,
+  episodeDatesProblem,
   episodeState,
   episodeStates,
   healthStats,
@@ -151,6 +152,30 @@ describe('episodeState', () => {
 
   it('начало в будущем даёт ноль, а не минус', () => {
     expect(episodeState(episode({ start: '2026-12-01', end: null }), NOW).durationDays).toBe(0)
+  })
+})
+
+describe('episodeDatesProblem — даты в форме болезни', () => {
+  it('без начала не сохраняется', () => {
+    expect(episodeDatesProblem({ start: '', end: null }, ['start'])).toBe('no-start')
+  })
+
+  it('конец раньше начала не сохраняется, какую бы дату ни меняли', () => {
+    const dates = { start: '2026-12-10', end: '2026-12-09' }
+    expect(episodeDatesProblem(dates, ['end'])).toBe('end-before-start')
+    expect(episodeDatesProblem(dates, ['start'])).toBe('end-before-start')
+  })
+
+  it('один день, открытая болезнь и обычные даты — можно', () => {
+    expect(episodeDatesProblem({ start: '2026-12-10', end: '2026-12-10' }, ['end'])).toBeNull()
+    expect(episodeDatesProblem({ start: '2026-12-10', end: null }, ['start'])).toBeNull()
+    expect(episodeDatesProblem({ start: '2026-12-10', end: '2026-12-12' }, ['start', 'end'])).toBeNull()
+  })
+
+  it('старая запись с кривыми датами: правка названия не заперта', () => {
+    expect(episodeDatesProblem({ start: '', end: null }, ['title'])).toBeNull()
+    expect(episodeDatesProblem({ start: '2026-12-10', end: '2026-12-09' }, ['title'])).toBeNull()
+    expect(episodeDatesProblem({ start: '2025-05', end: '2025-04-01' }, ['end'])).toBeNull()
   })
 })
 

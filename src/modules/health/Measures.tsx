@@ -1,11 +1,13 @@
 import { Fragment, useState, type FormEvent } from 'react'
-import { formatDate, formatDateLoose, today } from '../../shared/core/dates.ts'
+import { formatDate, formatDateLoose, isDateStr, today } from '../../shared/core/dates.ts'
 import type { Measure } from '../../app/model.ts'
 import { metricsOf, RECENT_LIMIT, recentWithFocus, resolveMetric, series } from './health.ts'
-import { measureText, METRICS, metricLabel, metricUnit } from './labels.ts'
+import { measureText, METRICS, metricLabel, metricUnit, NOTES, parseNumber } from './labels.ts'
 import { Chart } from './Chart.tsx'
 import { ScrollRow } from './ScrollRow.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { FieldNote } from '../../ui/FieldNote.tsx'
+import { DATE_NOTE } from '../../ui/notes.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import type { Health, MeasureDraft } from './useHealth.ts'
 
@@ -181,6 +183,11 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
   )
 }
 
+/** Число записи в поле формы; нет числа — пустое поле. */
+function text(value: number | undefined): string {
+  return value === undefined ? '' : String(value)
+}
+
 function isPreset(metric: string): boolean {
   return METRICS.some((each) => each.key === metric)
 }
@@ -203,27 +210,45 @@ function MeasureForm({
   measure?: Measure
   onDone?: () => void
 }) {
-  const [date, setDate] = useState(measure?.date ?? today())
-  const [value, setValue] = useState(measure === undefined ? '' : String(measure.value))
-  const [second, setSecond] = useState(measure?.value2 === undefined ? '' : String(measure.value2))
-  const [note, setNote] = useState(measure?.note ?? '')
+  /** Запись, какой её открыли: по ней видно, что человек менял. */
+  const [was] = useState(measure)
+  const [date, setDate] = useState(was?.date ?? today())
+  const [value, setValue] = useState(text(was?.value))
+  const [second, setSecond] = useState(text(was?.value2))
+  const [note, setNote] = useState(was?.note ?? '')
+  /**
+   * Нажимали «Записать» с непонятым вводом: замечания видны, пока он не
+   * поправлен. Помнится метрика — под соседней им делать нечего.
+   */
+  const [checked, setChecked] = useState<string | null>(null)
 
   // Своя метрика пары не имеет: у неё в списке нет записи вовсе.
   const paired = typeof METRICS.find((each) => each.key === metric)?.second === 'string'
 
+  // Нетронутое не проверяется и остаётся, как в записи: кривая дата или
+  // число из старого файла не запирают правку заметки.
+  const first = was && value === text(was.value) ? was.value : parseNumber(value)
+  const other = !paired
+    ? null
+    : second === text(was?.value2)
+      ? (was?.value2 ?? null)
+      : parseNumber(second)
+  const badDate = !isDateStr(date) && date !== was?.date
+  const noted = checked === metric
+
   function submit(event: FormEvent) {
     event.preventDefault()
-    const first = Number(value.replace(',', '.'))
-    if (!value.trim() || !Number.isFinite(first)) return
-
-    const other = Number(second.replace(',', '.'))
-    const hasSecond = paired && second.trim() !== '' && Number.isFinite(other)
+    if (first === null || first === 'bad' || other === 'bad' || badDate) {
+      setChecked(metric)
+      return
+    }
+    setChecked(null)
 
     const draft: MeasureDraft = {
       metric,
       date,
       value: first,
-      ...(hasSecond ? { value2: other } : {}),
+      ...(other === null ? {} : { value2: other }),
       ...(note.trim() ? { note: note.trim() } : {}),
     }
 
@@ -260,6 +285,15 @@ function MeasureForm({
     </>
   )
 
+  const badValue = first === null || first === 'bad'
+  const notes = (
+    <>
+      <FieldNote text={noted && badDate && DATE_NOTE} />
+      <FieldNote text={noted && badValue && (paired ? NOTES.upper : NOTES.value)} />
+      <FieldNote text={noted && other === 'bad' && NOTES.lower} />
+    </>
+  )
+
   if (!measure) {
     return (
       <form className="row row--wrap" onSubmit={submit}>
@@ -267,13 +301,17 @@ function MeasureForm({
         <button type="submit" className="btn">
           Записать
         </button>
+        {notes}
       </form>
     )
   }
 
   return (
     <form className="form block" onSubmit={submit}>
-      <div className="row row--wrap">{fields}</div>
+      <div className="row row--wrap">
+        {fields}
+        {notes}
+      </div>
 
       <label className="field">
         <span>Заметка</span>

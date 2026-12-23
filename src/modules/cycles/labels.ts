@@ -10,10 +10,12 @@ import {
   MIN_INTERVALS,
   type CycleState,
   type CycleStatus,
+  type MarkAction,
   type Spent,
   type TemplateState,
 } from './cycles.ts'
-import { days, formatDate, plural } from '../../shared/core/dates.ts'
+import { days, formatDate, formatDateLoose, plural } from '../../shared/core/dates.ts'
+import { DATE_NOTE } from '../../ui/notes.ts'
 
 /**
  * Стартовый набор категорий из 01-Проект. С Р-59 категории — записи в базе;
@@ -111,6 +113,25 @@ export function intervalText(state: CycleState): string {
   return `раз в ${days(state.interval)}${source}`
 }
 
+/** Замечание под интервалом, который не удалось прочитать. */
+export const INTERVAL_NOTE = 'Интервал — целое число дней, например 45. Пусто — по истории'
+
+/**
+ * Разбор интервала из поля ввода: целое число дней от одного.
+ *
+ * Терпит слово после числа — «45 дней», «45 дн.»: так интервал и говорят.
+ * Пустое поле — null, срок по истории. Остальное — 'bad': молча принять
+ * «4,5» за «по истории» значило бы записать не то, что ввели.
+ */
+export function parseInterval(text: string): number | null | 'bad' {
+  const clean = text.trim()
+  if (!clean) return null
+
+  const found = /^(\d+)\s*(?:день|дня|дней|дн\.?)?$/i.exec(clean)
+  const value = found ? Number(found[1]) : 0
+  return value >= 1 ? value : 'bad'
+}
+
 /**
  * Заполнение полосы в процентах.
  *
@@ -151,6 +172,29 @@ export function parsePrice(text: string): number | null {
   // Копейки округляются сразу: дальше эти числа складываются, и хвост
   // двоичной дроби вылез бы в сумме по категории.
   return Math.round(value * 100) / 100
+}
+
+/** Замечание под ценой, которую не удалось прочитать. */
+export const PRICE_NOTE = 'Цена — число, например 700. Нет цены — оставь пустым'
+
+/**
+ * Что сказать под полями, когда новая отметка не завелась. Пусто — завелась.
+ * `price` — что ввели; null — поле цены было пустым.
+ */
+export function markNote(action: MarkAction, date: string, price: number | null): string {
+  switch (action.kind) {
+    case 'new':
+      return ''
+    case 'price':
+      return `Цена ${formatMoney(action.price)} — у отметки ${formatDateLoose(date)}`
+    case 'bad-date':
+      return DATE_NOTE
+    case 'taken': {
+      const taken = `На ${formatDateLoose(date)} отметка уже есть`
+      if (price === null || action.price === null) return taken
+      return `${taken}, цена ${formatMoney(action.price)}. Поправить — тапом по цене в «Истории»`
+    }
+  }
 }
 
 /**

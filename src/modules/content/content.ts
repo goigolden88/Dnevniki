@@ -664,6 +664,14 @@ export function parseScore(text: string): number | null {
 }
 
 /**
+ * Ввели что-то, из чего оценки не вышло. Для `parseScore` это null, как и
+ * пустое поле, но сохранить его за «без оценки» значило бы стереть прежнюю.
+ */
+export function scoreRejected(text: string): boolean {
+  return text.trim() !== '' && parseScore(text) === null
+}
+
+/**
  * В какой столбик распределения попадает оценка. Индекс 0 — единицы.
  *
  * Округление вниз, а не к ближайшему (Р-26 требует группировки по целым,
