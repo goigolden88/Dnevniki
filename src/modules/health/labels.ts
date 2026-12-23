@@ -26,28 +26,48 @@ export function metricUnit(metric: string): string {
 }
 
 /**
- * «40 мин · 7.5 км» — длительность и дистанция тренировки.
+ * Число на экран и в выгрузку: «77,3», «75». Десятичная запятая — по-русски
+ * пишут так. Не для полей ввода: там число стоит, как в записи.
+ */
+export function numberText(value: number): string {
+  return String(value).replace('.', ',')
+}
+
+/** Изменение за наблюдение, со знаком: «+0,4 кг», «−1,1 кг». */
+export function changeText(metric: string, delta: number): string {
+  const sign = delta < 0 ? '−' : '+'
+  return `${sign}${numberText(Math.abs(delta))} ${metricUnit(metric)}`.trim()
+}
+
+/** Размах ряда: «75,2–78,4». */
+export function rangeText(min: number, max: number): string {
+  return `${numberText(min)}–${numberText(max)}`
+}
+
+/**
+ * «40 мин · 7,5 км» — длительность и дистанция тренировки.
  * Ноль не показывается: его не записывали, а «0 км» у зарядки — неправда.
  */
 export function sessionText(minutes: number, km: number): string {
   const parts: string[] = []
-  if (minutes > 0) parts.push(`${minutes} мин`)
-  if (km > 0) parts.push(`${km} км`)
+  if (minutes > 0) parts.push(`${numberText(minutes)} мин`)
+  if (km > 0) parts.push(`${numberText(km)} км`)
   return parts.join(' · ')
 }
 
 /**
- * Значение измерения с единицей: «75 кг», «120/80».
+ * Значение измерения с единицей: «75 кг», «77,3 кг», «120/80».
  *
  * У давления без нижнего числа — «120/—», а не «120» (Р-56): голое число
  * читалось как потеря данных, хотя нижнее просто не вводили.
  */
 export function measureText(metric: string, value: number, value2?: number): string {
-  if (value2 !== undefined) return `${value}/${value2}`
+  const number = numberText(value)
+  if (value2 !== undefined) return `${number}/${numberText(value2)}`
   const paired = typeof METRICS.find((each) => each.key === metric)?.second === 'string'
-  if (paired) return `${value}/—`
+  if (paired) return `${number}/—`
   const unit = metricUnit(metric)
-  return unit ? `${value} ${unit}` : String(value)
+  return unit ? `${number} ${unit}` : number
 }
 
 // ─── Ввод чисел ────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { episodeState, recentSymptoms } from './health.ts'
 import {
+  changeText,
   episodeText,
   gapText,
   healthyText,
@@ -8,6 +9,8 @@ import {
   measureText,
   parseAmount,
   parseNumber,
+  rangeText,
+  sessionText,
   statsText,
   symptomNames,
 } from './labels.ts'
@@ -98,6 +101,29 @@ describe('measureText', () => {
 
   it('своя метрика идёт без единицы', () => {
     expect(measureText('пульс', 60)).toBe('60')
+  })
+
+  it('дробное — с запятой', () => {
+    expect(measureText('weight', 77.3)).toBe('77,3 кг')
+    expect(measureText('сахар', 5.4)).toBe('5,4')
+  })
+})
+
+describe('дробные числа — с запятой, целые без хвоста', () => {
+  it('дистанция тренировки', () => {
+    expect(sessionText(40, 7.5)).toBe('40 мин · 7,5 км')
+    expect(sessionText(0, 5)).toBe('5 км')
+  })
+
+  it('изменение — со знаком', () => {
+    expect(changeText('weight', -1.1)).toBe('−1,1 кг')
+    expect(changeText('weight', 2)).toBe('+2 кг')
+    expect(changeText('пульс', 0.5)).toBe('+0,5')
+  })
+
+  it('размах', () => {
+    expect(rangeText(75.2, 78.4)).toBe('75,2–78,4')
+    expect(rangeText(75, 80)).toBe('75–80')
   })
 })
 

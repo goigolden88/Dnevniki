@@ -1,6 +1,7 @@
 import { formatDate } from '../../shared/core/dates.ts'
 import { chart, type Box } from './chart.ts'
 import type { Series } from './health.ts'
+import { numberText } from './labels.ts'
 
 /**
  * График ряда измерений. Своё на SVG (Р-40).
@@ -28,7 +29,7 @@ export function Chart({ series }: { series: Series }) {
       className="chart"
       viewBox={`0 0 ${box.width} ${box.height}`}
       role="img"
-      aria-label={`График: ${series.points.length} измерений, от ${series.min} до ${series.max}`}
+      aria-label={`График: ${series.points.length} измерений, от ${numberText(series.min)} до ${numberText(series.max)}`}
     >
       {/* Рамка снизу и слева: две линии вместо сетки — на ста двадцати
           пикселях высоты сетка превращается в шум. */}
@@ -67,5 +68,5 @@ export function Chart({ series }: { series: Series }) {
 
 /** Подпись оси: доли грамма на ней не нужны. */
 function round(value: number): string {
-  return String(Math.round(value * 10) / 10)
+  return numberText(Math.round(value * 10) / 10)
 }
