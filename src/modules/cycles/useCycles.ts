@@ -41,6 +41,7 @@ import { CATEGORIES } from './labels.ts'
 import { db } from '../../app/core.ts'
 import { isDateStr, nowIso, today, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
+import { useToday } from '../../shared/ui/useToday.ts'
 import type { CycleCategory, CycleEvent, CycleItem, Template } from '../../app/model.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
@@ -152,7 +153,15 @@ export function useCycles(): Cycles {
   const [categories, setCategories] = useState<CycleCategory[]>([])
   const [status, setStatus] = useState<Status>('loading')
   const [error, setError] = useState('')
-  const [day, setDay] = useState<DateStr>(today())
+
+  /**
+   * День экрана: `useToday` перерисовывает в полночь и по возврату из фона,
+   * а сам день берётся на каждой перерисовке. Таймер спящего устройства
+   * опаздывает, и без этого отметка, поставленная уже новым днём, легла бы
+   * на экран со вчерашним сроком.
+   */
+  useToday()
+  const day = today()
 
   useEffect(() => {
     let cancelled = false
@@ -200,19 +209,6 @@ export function useCycles(): Cycles {
       cancelled = true
       unsubscribe()
     }
-  }, [])
-
-  /**
-   * Приложение живёт установленным и неделями не перезапускается: вкладка
-   * просто уходит в фон. Без этого «сегодня» застыло бы на дне установки,
-   * и наутро экран показывал бы вчерашнюю срочность.
-   */
-  useEffect(() => {
-    function refreshDay() {
-      if (document.visibilityState === 'visible') setDay(today())
-    }
-    document.addEventListener('visibilitychange', refreshDay)
-    return () => document.removeEventListener('visibilitychange', refreshDay)
   }, [])
 
   const states = useMemo(() => cycleStates(items, events, day), [items, events, day])
@@ -350,11 +346,15 @@ export function useCycles(): Cycles {
     [events, apply],
   )
 
-  /** Тап по кнопке отметки: поставить сегодняшнюю или снять её. */
+  /**
+   * Тап по кнопке отметки: поставить сегодняшнюю или снять её. День — на
+   * момент тапа, а не тот, на который нарисован экран.
+   */
   const mark = useCallback(
     async (item: CycleItem) => {
+      const now = today()
       const markedToday = events.find(
-        (event) => event.itemId === item.id && event.date === day && !event.deleted,
+        (event) => event.itemId === item.id && event.date === now && !event.deleted,
       )
       if (markedToday) {
         await removeMark(markedToday.id)
@@ -362,12 +362,12 @@ export function useCycles(): Cycles {
       }
       // Под кнопкой формы нет: сбой — строкой сверху экрана.
       try {
-        await addMark(item.id, day)
+        await addMark(item.id, now)
       } catch (failure) {
         setError(describe(failure))
       }
     },
-    [events, day, addMark, removeMark],
+    [events, addMark, removeMark],
   )
 
   /**
@@ -520,13 +520,18 @@ export function useCycles(): Cycles {
    *
    * Отмечено уже всё — тап снимает сегодняшние отметки этих позиций, как
    * повторный тап по карточке. Отмечена часть — тап доставляет остальные.
+   *
+   * «Отмечено» считается заново на день тапа: `pressed` посчитан на день
+   * экрана, и сразу после полуночи это ещё вчера.
    */
   const pressTemplate = useCallback(
-    async (state: TemplateState) => {
+    async (pressed: TemplateState) => {
       const previous = events
+      const now = today()
+      const state = templateState(pressed.template, items, previous, now)
       const ids = new Set(state.marks.map((mark) => mark.item.id))
       const todays = previous.filter(
-        (event) => !event.deleted && event.date === day && ids.has(event.itemId),
+        (event) => !event.deleted && event.date === now && ids.has(event.itemId),
       )
 
       if (state.doneToday) {
@@ -547,7 +552,7 @@ export function useCycles(): Cycles {
           id: ulid(),
           updatedAt: nowIso(),
           itemId: mark.item.id,
-          date: day,
+          date: now,
           ...(mark.price === null ? {} : { price: mark.price }),
         }))
       if (added.length === 0) return
@@ -562,7 +567,7 @@ export function useCycles(): Cycles {
         setEvents((current) => current.map((event) => byId.get(event.id) ?? event))
       }
     },
-    [events, day, apply],
+    [events, items, apply],
   )
 
   const writeTemplate = useCallback(

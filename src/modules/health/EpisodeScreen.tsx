@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { EpisodeForm } from './HealthScreen.tsx'
 import { episodeText, sourceText, symptomNames } from './labels.ts'
 import { useHealth } from './useHealth.ts'
+import { guardTap } from '../../ui/tapGuard.ts'
 
 /** Эпизод целиком: что было, сколько длилось, правка и удаление. */
 export function EpisodeScreen() {
@@ -52,11 +53,19 @@ export function EpisodeScreen() {
       <section className="block">
         <div className="row">
           {state.open ? (
-            <button type="button" className="btn btn--primary" onClick={() => void health.closeEpisode(id)}>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => guardTap(() => void health.closeEpisode(id))}
+            >
               Выздоровел сегодня
             </button>
           ) : (
-            <button type="button" className="btn" onClick={() => void health.reopenEpisode(id)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => guardTap(() => void health.reopenEpisode(id))}
+            >
               Снова открыть
             </button>
           )}

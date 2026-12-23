@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { episodeText } from './labels.ts'
 import { useHealth } from './useHealth.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { guardTap } from '../../ui/tapGuard.ts'
 
 /**
  * Открытые эпизоды на главном экране.
@@ -30,7 +31,7 @@ export function OpenEpisodes() {
               <button
                 type="button"
                 className="mark"
-                onClick={() => void health.closeEpisode(state.episode.id)}
+                onClick={() => guardTap(() => void health.closeEpisode(state.episode.id))}
               >
                 Выздоровел
               </button>

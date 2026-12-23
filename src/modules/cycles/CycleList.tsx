@@ -24,6 +24,7 @@ import {
 import { QuickRow } from './Quick.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { FieldNote } from '../../ui/FieldNote.tsx'
+import { guardTap } from '../../ui/tapGuard.ts'
 import { useCycles, type ItemDraft } from './useCycles.ts'
 
 export function CycleList() {
@@ -148,6 +149,8 @@ function CycleCard({
 }) {
   // Отмечено сегодня — единственный случай, когда кнопка снимает отметку.
   // Это и есть отмена ошибочного тапа: другой отмены на экране нет.
+  // Второй тап вдогонку гасит `guardTap`: карточка уходит в свою категорию,
+  // и под пальцем уже соседняя.
   const markedToday = state.daysSince === 0
   const interval = intervalText(state)
 
@@ -176,7 +179,7 @@ function CycleCard({
         <button
           type="button"
           className={markedToday ? 'mark mark--done' : 'mark'}
-          onClick={() => void onMark(state.item)}
+          onClick={() => guardTap(() => void onMark(state.item))}
         >
           {markedToday ? 'Отмечено' : 'Отметить'}
         </button>

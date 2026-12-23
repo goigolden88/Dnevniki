@@ -3,6 +3,7 @@ import type { TemplateMark, TemplateState } from './cycles.ts'
 import { formatMoney, parsePrice, templateButtonText, templateLabel } from './labels.ts'
 import { useCycles } from './useCycles.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { guardTap } from '../../ui/tapGuard.ts'
 
 /**
  * Быстрые кнопки (Р-49): одна кнопка отмечает сегодня одну или несколько
@@ -49,7 +50,7 @@ export function QuickRow({
             // повторным тапом: это отмена ошибочного нажатия.
             className={state.doneToday ? 'mark mark--done' : 'mark'}
             aria-pressed={state.doneToday}
-            onClick={() => void onPress(state)}
+            onClick={() => guardTap(() => void onPress(state))}
           >
             {state.doneToday && '✓ '}
             {templateButtonText(state)}
