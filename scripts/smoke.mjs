@@ -754,6 +754,28 @@ async function scenario() {
     has(watched, 'по 1 записи'),
     line(watched, 'Средняя оценка'),
   )
+
+  // «Досмотрел» записал сегодняшний день — виден в «Правке» (Р-103).
+  // Карточка потом сворачивается обратно: шаги ниже ждут прежний экран.
+  const probe = `[...document.querySelectorAll('li.cycle')]
+    .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === 'Пробное аниме')`
+  await act(`const card = ${probe}
+    card?.querySelector('.cycle__name')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Правка')?.click()`)
+  await sleep(300)
+  const endValue = await run(
+    `[...document.querySelectorAll('form .field')]
+      .find((el) => el.querySelector('span')?.textContent.startsWith('Окончание'))
+      ?.querySelector('input')?.value ?? null`,
+  )
+  check('«Досмотрел» ставит окончанием сегодня — Р-103', endValue === todayValue, `в поле ${endValue}`)
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(300)
+  await act(`const card = ${probe}
+    card?.querySelector('.cycle__name')?.click()`)
+  await sleep(300)
+
   // Месяц берётся от сегодняшней даты, а не зашит: прогон должен быть
   // зелёным в любой месяц года. Дата у скрипта и у браузера одна — машина одна.
   const nowDate = new Date()

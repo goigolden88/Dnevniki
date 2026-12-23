@@ -253,6 +253,25 @@ export function staleWatching(entries: readonly ContentEntry[], today: DateStr):
   return stale.sort((a, b) => b.days - a.days)
 }
 
+// ─── «Досмотрел» и «Бросил» (Р-103) ────────────────────────────────────────
+
+/**
+ * Что записать по тапу «Досмотрел» (`done`) или «Бросил» (`dropped`).
+ *
+ * Окончание — день тапа: он известен наверняка (Р-51). Кроме «Досмотрел»
+ * у зависшей в «смотрю»: досмотрено когда-то за эти месяцы, и сегодняшний
+ * день был бы выдумкой (Р-25) — `end` в правку не входит, прежний остаётся.
+ * Бросить — решение, и принято оно сегодня, сколько бы запись ни висела.
+ */
+export function finishPatch(
+  entry: ContentEntry,
+  status: 'done' | 'dropped',
+  today: DateStr,
+): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'end'>> {
+  if (status === 'done' && staleDays(entry, today) !== null) return { status }
+  return { status, end: today }
+}
+
 // ─── Просмотренное без оценки ──────────────────────────────────────────────
 
 /** День последней правки записи. Null — время правки не читается. */

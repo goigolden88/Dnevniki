@@ -3,6 +3,7 @@ import {
   contentInPeriod,
   contentStats,
   filterEntries,
+  finishPatch,
   freshUnrated,
   groupByMonth,
   hasUndated,
@@ -136,6 +137,35 @@ describe('зависшее в «смотрю» — Р-58', () => {
       TODAY,
     )
     expect(list.map((each) => each.entry.id)).toEqual(['jan', 'may'])
+  })
+})
+
+describe('«Досмотрел» и «Бросил» — Р-103', () => {
+  const TODAY = '2026-09-11'
+  const OLD = '2026-01-01T10:00:00.000Z'
+  const active = (over: Partial<ContentEntry>) => entry({ status: 'active', score: null, updatedAt: OLD, ...over })
+  // Порог — ровно STALE_AFTER_DAYS: с 13 июня 90 дней, с 14-го — 89.
+  const fresh = active({ start: '2026-06-14' })
+  const stale = active({ start: '2026-06-13' })
+
+  it('«Досмотрел» у независшей — окончание сегодня, днём', () => {
+    expect(finishPatch(fresh, 'done', TODAY)).toEqual({ status: 'done', end: TODAY })
+  })
+
+  it('прежнее окончание у независшей заменяется на сегодня', () => {
+    const dated = { ...fresh, end: '2026-07' }
+    expect({ ...dated, ...finishPatch(dated, 'done', TODAY) }).toMatchObject({ status: 'done', end: TODAY })
+  })
+
+  it('«Досмотрел» у зависшей даты не ставит, прежняя остаётся', () => {
+    expect(staleDays(stale, TODAY)).toBe(STALE_AFTER_DAYS)
+    expect(finishPatch(stale, 'done', TODAY)).toEqual({ status: 'done' })
+    const dated = { ...stale, end: '2026-07' }
+    expect({ ...dated, ...finishPatch(dated, 'done', TODAY) }).toMatchObject({ status: 'done', end: '2026-07' })
+  })
+
+  it('«Бросил» — сегодня и у зависшей', () => {
+    expect(finishPatch(stale, 'dropped', TODAY)).toEqual({ status: 'dropped', end: TODAY })
   })
 })
 

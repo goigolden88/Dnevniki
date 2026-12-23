@@ -192,11 +192,12 @@ function contentMetrics(data: SummaryData, period: SummaryPeriod): Metric[] {
       ? `; ещё ${content.monthOnly} ${plural(content.monthOnly, ENTRIES)} ${plural(content.monthOnly, STARTED)} месяцем, ` +
         'который задевает отрезок, — не в счёте'
       : ''
-  const ofStarted = (status: string) =>
+  // Знаменатель, а не утверждение о статусе: значение бывает и 0.
+  const ofStarted =
     content.started === 0
       ? 'Начатого в отрезке нет'
-      : `Нынешний статус «${status}» у ${content.started} ${plural(content.started, OF_STARTED)} в отрезке, ` +
-        'а не дата окончания'
+      : `Из ${content.started} ${plural(content.started, OF_STARTED)} в отрезке; ` +
+        'считается нынешний статус, а не дата окончания'
 
   const metrics: Metric[] = [
     {
@@ -209,13 +210,13 @@ function contentMetrics(data: SummaryData, period: SummaryPeriod): Metric[] {
       key: KEYS.contentDone,
       label: `Контент: из начатого ${statusLabel('done')}`,
       value: { n: content.done, unit: 'count' },
-      basis: ofStarted(statusLabel('done')),
+      basis: ofStarted,
     },
     {
       key: KEYS.contentDropped,
       label: `Контент: из начатого ${statusLabel('dropped')}`,
       value: { n: content.dropped, unit: 'count' },
-      basis: ofStarted(statusLabel('dropped')),
+      basis: ofStarted,
     },
   ]
   if (week) {

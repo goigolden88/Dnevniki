@@ -14,6 +14,7 @@ import { db } from '../../app/core.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
+import { finishPatch } from './content.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -43,9 +44,12 @@ export type Content = {
   removeEntry: (id: string) => Promise<void>
   /** Начать смотреть: статус `active` и дата начала, если её ещё нет. */
   startEntry: (id: string) => Promise<void>
-  /** Досмотрел. Оценка ставится отдельно — её в момент нажатия ещё нет. */
+  /**
+   * Досмотрел: окончание — сегодня, кроме зависшей в «смотрю» (Р-103).
+   * Оценка ставится отдельно — её в момент нажатия ещё нет.
+   */
   finishEntry: (id: string) => Promise<void>
-  /** Бросил. Это результат, а не пауза (Р-42). */
+  /** Бросил, сегодня (Р-103). Это результат, а не пауза (Р-42). */
   dropEntry: (id: string) => Promise<void>
   /**
    * «Ещё смотрю» (Р-58): правка без изменений. Сдвигает `updatedAt`,
@@ -218,15 +222,19 @@ export function useContent(): Content {
     [entries, patchEntry],
   )
 
-  const finishEntry = useCallback(
-    async (id: string) => patchEntry(id, { status: 'done' }),
-    [patchEntry],
+  // День берётся в момент тапа, а не отрисовки: экран мог простоять
+  // открытым через полночь.
+  const closeEntry = useCallback(
+    async (id: string, status: 'done' | 'dropped') => {
+      const current = entries.find((each) => each.id === id)
+      if (current) await patchEntry(id, finishPatch(current, status, today()))
+    },
+    [entries, patchEntry],
   )
 
-  const dropEntry = useCallback(
-    async (id: string) => patchEntry(id, { status: 'dropped' }),
-    [patchEntry],
-  )
+  const finishEntry = useCallback(async (id: string) => closeEntry(id, 'done'), [closeEntry])
+
+  const dropEntry = useCallback(async (id: string) => closeEntry(id, 'dropped'), [closeEntry])
 
   const touchEntry = useCallback(async (id: string) => patchEntry(id, {}), [patchEntry])
 
