@@ -1101,6 +1101,26 @@ async function scenario() {
     `в поле ${afterFailure}`,
   )
 
+  // «8/10» — не оценка: форма открыта, под полем сказано, прежняя 7,5 цела.
+  await editProbe()
+  await act(`set(${fieldOf('Оценка')}, '7,5')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  await editProbe()
+  await act(`set(${fieldOf('Оценка')}, '8/10')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  const scoreForm = await run(`${fieldOf('Оценка')}?.value ?? null`)
+  const scoreText = await screen()
+  const scored = await stored('content', 'title', 'Проба статуса')
+  check(
+    'оценка «8/10» — форма открыта с замечанием, прежняя оценка цела',
+    scoreForm === '8/10' && has(scoreText, 'Оценка — число от') && scored?.score === 7.5,
+    `в поле ${scoreForm}; ${line(scoreText, 'Оценка — число')}; ${JSON.stringify(scored)}`,
+  )
+
   await editProbe()
   await act(`
     set(${fieldOf('Комментарий')}, '')
@@ -1184,6 +1204,205 @@ async function scenario() {
   await sleep(300)
   await act(`byText('button', 'Удалить и отметки')?.click()`)
   await sleep(800)
+
+  // ─ Введённое не пропадает молча: цена на занятый день уходит в стоящую
+  // отметку, непонятое не пишется, а на экране сказано почему.
+  await go('/')
+  await act(`byText('button', 'Добавить позицию')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба цены')
+    set(${fieldOf('Интервал')}, '4,5')
+    byText('button', 'Добавить')?.click()
+  `)
+  await sleep(500)
+  /** Замечания под полями — то, что прочтёт и программа чтения с экрана. */
+  const notes = () =>
+    run(`[...document.querySelectorAll('.field__error[role=alert]')].map((el) => el.innerText).join(' | ')`)
+  const intervalNote = await notes()
+  const notAdded = await stored('items', 'name', 'Проба цены')
+  check(
+    'новая позиция с интервалом «4,5» не заводится, сказано почему',
+    has(intervalNote, 'Интервал — целое число дней') && notAdded === null,
+    `${intervalNote}; ${JSON.stringify(notAdded)}`,
+  )
+  await act(`set(${fieldOf('Интервал')}, '45 дней')`)
+  await sleep(200)
+  const fixedNote = await notes()
+  await act(`byText('button', 'Добавить')?.click()`)
+  await sleep(600)
+  const pricedItem = await stored('items', 'name', 'Проба цены')
+  check(
+    'замечание исчезает с поправленным вводом, «45 дней» — это 45',
+    fixedNote === '' && pricedItem?.intervalDays === 45,
+    `${fixedNote}; ${JSON.stringify(pricedItem)}`,
+  )
+
+  await go(`/cycle/${pricedItem?.id}`)
+  await act(`byText('button', 'Отметить')?.click()`)
+  await sleep(600)
+  const marksShown = () => run(`document.querySelectorAll('button[aria-label^="Удалить отметку"]').length`)
+  /** «Отметка задним числом»: цена и, если дана, дата — потом «Добавить». */
+  const addMark = async (price, date = null) => {
+    await act(`
+      const form = byText('h2', 'Отметка задним числом').closest('section')
+      ${date === null ? '' : `set(form.querySelector('input[type=date]'), '${date}')`}
+      set(form.querySelector('.price-input'), '${price}')
+    `)
+    await sleep(200)
+    await act(`byText('button', 'Добавить')?.click()`)
+    await sleep(700)
+    return run(`(() => {
+      const form = [...document.querySelectorAll('h2')]
+        .find((el) => el.textContent === 'Отметка задним числом').closest('section')
+      return { text: form.innerText, price: form.querySelector('.price-input').value }
+    })()`)
+  }
+  const todayText = todayValue.split('-').reverse().join('.')
+
+  const intoMark = await addMark('700')
+  const markPrice = await run(
+    `document.querySelector('button[aria-label="Цена отметки ${todayText}"]')?.textContent ?? ''`,
+  )
+  check(
+    'цена на сегодня, где отметка уже есть, вписалась в неё',
+    (await marksShown()) === 1 &&
+      has(markPrice, '700 ₽') &&
+      has(intoMark.text, `Цена 700 ₽ — у отметки ${todayText}`) &&
+      intoMark.price === '',
+    `отметок ${await marksShown()}, цена «${markPrice}»; ${intoMark.text.replace(/\s+/g, ' ')}`,
+  )
+
+  const busyDay = await addMark('900')
+  check(
+    'у отметки цена уже есть — не меняется, введённое на месте, сказано почему',
+    (await marksShown()) === 1 &&
+      has(busyDay.text, `На ${todayText} отметка уже есть, цена 700 ₽`) &&
+      busyDay.price === '900',
+    `отметок ${await marksShown()}; ${busyDay.text.replace(/\s+/g, ' ')}`,
+  )
+
+  const badPrice = await addMark('семьсот', '2026-06-01')
+  check(
+    'цена словами — отметка не записана, замечание под полями',
+    (await marksShown()) === 1 && has(badPrice.text, 'Цена — число') && badPrice.price === 'семьсот',
+    `отметок ${await marksShown()}; ${badPrice.text.replace(/\s+/g, ' ')}`,
+  )
+
+  const noDate = await addMark('700', '')
+  check(
+    'без даты отметка не записана, замечание под полями',
+    (await marksShown()) === 1 && has(noDate.text, 'Дата пустая') && noDate.price === '700',
+    `отметок ${await marksShown()}; ${noDate.text.replace(/\s+/g, ' ')}`,
+  )
+
+  // Сбой записи: введённое на месте, причина под полями.
+  await run(`void (window.smokePut = IDBObjectStore.prototype.put,
+    IDBObjectStore.prototype.put = () => { throw new Error('сбой прогона') })`)
+  const failedMark = await addMark('650', '2026-06-01')
+  await run('void (IDBObjectStore.prototype.put = window.smokePut)')
+  check(
+    'сбой записи отметки — цена остаётся в поле, причина под ним',
+    (await marksShown()) === 1 && has(failedMark.text, 'не записалось') && failedMark.price === '650',
+    `отметок ${await marksShown()}; ${failedMark.text.replace(/\s+/g, ' ')}`,
+  )
+
+  await act(`set(${fieldOf('Интервал')}, 'месяц')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(500)
+  const wordNote = await notes()
+  const sameItem = await stored('items', 'name', 'Проба цены')
+  check(
+    'интервал «месяц» у позиции — замечание, прежний цел',
+    has(wordNote, 'Интервал — целое число дней') && sameItem?.intervalDays === 45,
+    `${wordNote}; ${JSON.stringify(sameItem)}`,
+  )
+  await act(`byText('button', 'Удалить')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Удалить и отметки')?.click()`)
+  await sleep(800)
+
+  // То же в «Здоровье»: болезнь с концом раньше начала, тренировка и
+  // измерение с непонятыми числами и без даты.
+  await go('/health')
+  await act(`byText('button', 'Завести эпизод')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба дат')
+    set(${fieldOf('Начало')}, '2026-06-10')
+    set(${fieldOf('Окончание')}, '2026-06-09')
+  `)
+  await sleep(200)
+  await act(`byText('button', 'Завести')?.click()`)
+  await sleep(500)
+  const endNote = await notes()
+  await act(`set(${fieldOf('Начало')}, '')`)
+  await sleep(200)
+  const startNote = await notes()
+  const badEpisode = await stored('episodes', 'title', 'Проба дат')
+  check(
+    'болезнь с концом раньше начала и без начала не сохраняется',
+    has(endNote, 'Окончание раньше начала') && has(startNote, 'Дата пустая') && badEpisode === null,
+    `${endNote}; ${startNote}; ${JSON.stringify(badEpisode)}`,
+  )
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(300)
+
+  await unfold('Тренировки')
+  await act(`byText('button', 'Записать тренировку')?.click()`)
+  await sleep(300)
+  await act(`
+    const form = document.querySelector('input[placeholder="бег, зал, растяжка"]').closest('form')
+    set(form.querySelector('input[placeholder="бег, зал, растяжка"]'), 'проба ввода')
+    set(form.querySelector('input[type=date]'), '')
+    set(form.querySelector('input[placeholder="мин"]'), '40 мин')
+    set(form.querySelector('input[placeholder="км"]'), 'пять')
+  `)
+  await sleep(200)
+  await act(`document.querySelector('input[placeholder="бег, зал, растяжка"]').closest('form')
+    .querySelector('button[type=submit]').click()`)
+  await sleep(500)
+  const sessionNote = await notes()
+  const badKind = await stored('tags', 'name', 'проба ввода')
+  check(
+    'тренировка с «40 мин», «пять» и без даты не записана, сказано про всё',
+    has(sessionNote, 'Дата пустая') &&
+      has(sessionNote, 'Минуты — число') &&
+      has(sessionNote, 'Километры — число') &&
+      badKind === null,
+    `${sessionNote}; ${JSON.stringify(badKind)}`,
+  )
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(300)
+
+  await unfold('Измерения')
+  await act(`document.querySelector('input[placeholder="кг"]').closest('form')
+    .querySelector('button[type=submit]').click()`)
+  await sleep(500)
+  const emptyNote = await notes()
+  await act(`byText('button.chip', 'Давление')?.click()`)
+  await sleep(300)
+  await act(`
+    const form = document.querySelector('input[placeholder="низ"]').closest('form')
+    set(form.querySelector('input[placeholder="верх"]'), '120')
+    set(form.querySelector('input[placeholder="низ"]'), 'восемьдесят')
+    set(form.querySelector('input[type=date]'), '')
+  `)
+  await sleep(200)
+  await act(`document.querySelector('input[placeholder="низ"]').closest('form')
+    .querySelector('button[type=submit]').click()`)
+  await sleep(500)
+  const lowerNote = await notes()
+  const badMeasure = await stored('measures', 'metric', 'bp')
+  check(
+    'измерение без значения, с непонятым нижним и без даты не записано, сказано почему',
+    has(emptyNote, 'Значение — число') &&
+      has(lowerNote, 'Нижнее давление — число') &&
+      has(lowerNote, 'Дата пустая') &&
+      badMeasure === null,
+    `${emptyNote}; ${lowerNote}; ${JSON.stringify(badMeasure)}`,
+  )
 
   // ─ Удаление позиции вместе с отметками (Р-74): пробная уходит и из ленты.
   await go('/')

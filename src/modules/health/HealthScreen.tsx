@@ -6,8 +6,10 @@ import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { changedFields } from '../../ui/edits.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
-import type { EpisodeState } from './health.ts'
-import { episodeText, sourceText, symptomNames } from './labels.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
+import { DATE_NOTE } from '../../ui/notes.ts'
+import { episodeDatesProblem, type EpisodeState } from './health.ts'
+import { episodeText, NOTES, sourceText, symptomNames } from './labels.ts'
 import { Measures } from './Measures.tsx'
 import { Sessions } from './Sessions.tsx'
 import { Stats } from './Stats.tsx'
@@ -201,6 +203,9 @@ export function EpisodeForm({
   const { source, start, end, symptoms } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Нажимали «Сохранить» с кривыми датами: замечание видно, пока их не поправят. */
+  const [checked, setChecked] = useState(false)
+  const problem = episodeDatesProblem(form, touched)
 
   /**
    * Одна запись за раз (Я-49 ядра): второй тап, пока идёт первый, ничего
@@ -208,6 +213,9 @@ export function EpisodeForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
+    setChecked(problem !== null)
+    if (problem !== null) return
+
     const title = form.title.trim()
     if (!title) return
 
@@ -277,6 +285,7 @@ export function EpisodeForm({
           />
           <TodayButton value={start} onPick={(day) => edit({ start: day })} />
         </div>
+        <FieldNote text={checked && problem === 'no-start' && DATE_NOTE} />
       </div>
 
       <div className="field">
@@ -298,6 +307,7 @@ export function EpisodeForm({
             {end === null ? 'Ещё болею' : 'Сбросить'}
           </button>
         </div>
+        <FieldNote text={checked && problem === 'end-before-start' && NOTES.endBeforeStart} />
       </div>
 
       <SymptomPicker

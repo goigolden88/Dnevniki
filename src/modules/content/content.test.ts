@@ -23,6 +23,7 @@ import {
   similarTitles,
   sortEntries,
   scoreOf,
+  scoreRejected,
   STALE_AFTER_DAYS,
   staleDays,
   staleWatching,
@@ -850,6 +851,11 @@ describe('оценки', () => {
     expect(parseScore('0')).toBeNull()
     expect(parseScore('10.5')).toBeNull()
     expect(parseScore('-7')).toBeNull()
+  })
+
+  it('scoreRejected отличает мусор от пустого поля', () => {
+    for (const text of ['8/10', 'отлично', '0', '10,5', '-7']) expect(scoreRejected(text)).toBe(true)
+    for (const text of ['', '   ', '7,5', '7.5', '1', '10']) expect(scoreRejected(text)).toBe(false)
   })
 
   it('parseScore округляет до шага 0.1, а не хранит хвост дроби', () => {

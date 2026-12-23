@@ -12,9 +12,11 @@ import {
 import type { CycleEvent } from '../../app/model.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { changedFields } from '../../ui/edits.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
+import { DATE_NOTE } from '../../ui/notes.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
-import type { CycleState } from './cycles.ts'
+import type { CycleState, MarkAction } from './cycles.ts'
 import { knownGroups, lastPrice, MIN_INTERVALS, spent } from './cycles.ts'
 import { CategoryField, GroupField } from './CategoryField.tsx'
 import { QuickSection } from './Quick.tsx'
@@ -23,8 +25,12 @@ import {
   detailText,
   divergence,
   formatMoney,
+  INTERVAL_NOTE,
   intervalText,
+  markNote,
+  parseInterval,
   parsePrice,
+  PRICE_NOTE,
   spentText,
   statusText,
 } from './labels.ts'
@@ -440,20 +446,62 @@ function DateForm({
   )
 }
 
-/** Ввод задним числом: дату выбирают, а не вспоминают формат. */
+/**
+ * Ввод задним числом: дату выбирают, а не вспоминают формат.
+ *
+ * Поле цены чистится, только когда цена записана. День занят, ввод не
+ * понят или запись сорвалась — введённое на месте, под полями сказано
+ * почему.
+ */
 function AddMark({
   itemId,
   onAdd,
 }: {
   itemId: string
-  onAdd: (itemId: string, date: string, price?: number | null) => Promise<void>
+  onAdd: (itemId: string, date: string, price: number | null) => Promise<MarkAction>
 }) {
   const [date, setDate] = useState(today())
   const [price, setPrice] = useState('')
+  /** Нажимали «Добавить» с непонятым вводом: замечания видны, пока он не поправлен. */
+  const [checked, setChecked] = useState(false)
+  /** Чем кончилось прошлое «Добавить». К другой дате или цене уже не относится. */
+  const [note, setNote] = useState('')
+  const [done, setDone] = useState('')
+  const { busy, once } = useOnce()
+
+  const parsed = parsePrice(price)
+  const badDate = !isDateStr(date)
+  const badPrice = parsed === null && price.trim() !== ''
+
+  function forget() {
+    setNote('')
+    setDone('')
+  }
+
+  function pickDate(day: string) {
+    setDate(day)
+    forget()
+  }
 
   function add() {
-    void onAdd(itemId, date, parsePrice(price))
-    setPrice('')
+    forget()
+    setChecked(badDate || badPrice)
+    if (badDate || badPrice) return
+
+    void once(async () => {
+      try {
+        const action = await onAdd(itemId, date, parsed)
+        const said = markNote(action, date, parsed)
+        if (action.kind === 'price') setDone(said)
+        else setNote(said)
+        // Набрали другое, пока шла запись, — оно остаётся.
+        if (action.kind === 'new' || action.kind === 'price') {
+          setPrice((now) => (now === price ? '' : now))
+        }
+      } catch (error) {
+        setNote(notSaved(error))
+      }
+    })
   }
 
   return (
@@ -461,20 +509,31 @@ function AddMark({
       <h2>Отметка задним числом</h2>
       <div className="row row--wrap">
         {/* type="date" отдаёт ровно YYYY-MM-DD — тот же формат, что в модели. */}
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <TodayButton value={date} onPick={setDate} />
+        <input type="date" value={date} onChange={(e) => pickDate(e.target.value)} />
+        <TodayButton value={date} onPick={pickDate} />
         {/* Цена необязательна: у стрижки она есть, у мытья окон её нет. */}
         <input
           className="price-input"
           value={price}
           inputMode="decimal"
           placeholder="цена, ₽"
-          onChange={(e) => setPrice(e.target.value)}
+          onChange={(e) => {
+            setPrice(e.target.value)
+            forget()
+          }}
         />
-        <button type="button" className="btn" onClick={add}>
+        <button type="button" className="btn" onClick={add} disabled={busy}>
           Добавить
         </button>
       </div>
+      <FieldNote text={checked && badDate && DATE_NOTE} />
+      <FieldNote text={checked && badPrice && PRICE_NOTE} />
+      <FieldNote text={note} />
+      {done && (
+        <p className="muted" role="status">
+          {done}
+        </p>
+      )}
     </section>
   )
 }
@@ -517,16 +576,24 @@ function ItemForm({
   })
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  const [checked, setChecked] = useState(false)
+
+  // Нетронутый интервал не проверяется: дробный из старой записи не должен
+  // запирать правку названия.
+  const interval = parseInterval(form.intervalDays)
+  const badInterval = interval === 'bad' && touched.includes('intervalDays')
 
   /** Одна запись за раз, сбой оставляет набранное и строку под формой (Я-49 ядра). */
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
+    setChecked(badInterval)
+    if (badInterval) return
+
     const trimmed = form.name.trim()
     if (!trimmed) return
 
-    const parsed = Number(form.intervalDays)
-    const intervalDays =
-      form.intervalDays.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    // Непонятый здесь — только нетронутый, и в запись он не попадёт.
+    const intervalDays = interval === 'bad' ? draft.intervalDays : interval
 
     // Стёртая группа записывается пустой строкой, а не пропускается:
     // иначе куст нельзя было бы расформировать, только переименовать.
@@ -585,6 +652,7 @@ function ItemForm({
             inputMode="numeric"
             placeholder="по истории"
           />
+          <FieldNote text={checked && badInterval && INTERVAL_NOTE} />
         </label>
 
         <div className="form__actions">

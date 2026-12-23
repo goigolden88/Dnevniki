@@ -6,6 +6,8 @@ import {
   healthyText,
   illnessNotice,
   measureText,
+  parseAmount,
+  parseNumber,
   statsText,
   symptomNames,
 } from './labels.ts'
@@ -63,6 +65,25 @@ describe('symptomNames', () => {
   it('незнакомый id не теряет место в списке', () => {
     // Тег мог приехать с другого устройства позже своего эпизода.
     expect(symptomNames(['t1', 'чужой'], tags)).toEqual(['горло', '?'])
+  })
+})
+
+describe('ввод чисел', () => {
+  it('значение: запятая и точка, пусто — null, мусор — не понято', () => {
+    expect(parseNumber('72,5')).toBe(72.5)
+    expect(parseNumber(' 72.5 ')).toBe(72.5)
+    expect(parseNumber('0')).toBe(0)
+    expect(parseNumber('')).toBeNull()
+    expect(parseNumber('много')).toBe('bad')
+    expect(parseNumber('120/80')).toBe('bad')
+  })
+
+  it('минуты и километры: пусто и ноль — «не мерил», остальное непонятое — не понято', () => {
+    expect(parseAmount('40')).toBe(40)
+    expect(parseAmount('7,5')).toBe(7.5)
+    expect(parseAmount('')).toBeNull()
+    expect(parseAmount('0')).toBeNull()
+    for (const text of ['40 мин', 'пять', '-5']) expect(parseAmount(text)).toBe('bad')
   })
 })
 

@@ -12,6 +12,7 @@ import {
   lastPrice,
   MIN_INTERVALS,
   intervals,
+  markAction,
   markDates,
   marksOfItem,
   median,
@@ -45,6 +46,55 @@ describe('marksOfItem — Р-74', () => {
   it('надгробия и чужие позиции не попадают', () => {
     expect(marksOfItem(events, 'i2').map((event) => event.id)).toEqual(['d'])
     expect(marksOfItem(events, 'нет-такой')).toEqual([])
+  })
+})
+
+describe('markAction — что сделать с отметкой на дату', () => {
+  const at = '2026-09-07T00:00:00.000Z'
+  const bare: CycleEvent = { id: 'a', updatedAt: at, itemId: 'i1', date: '2026-12-23', note: 'заметка' }
+  const priced: CycleEvent = { id: 'b', updatedAt: at, itemId: 'i1', date: '2026-03-10', price: 500 }
+  const events: CycleEvent[] = [
+    bare,
+    priced,
+    { id: 'c', updatedAt: at, itemId: 'i1', date: '2026-02-10', price: 300, deleted: true },
+    { id: 'd', updatedAt: at, itemId: 'i2', date: '2026-04-10' },
+  ]
+
+  it('дня с отметкой нет — новая, с ценой и без', () => {
+    expect(markAction(events, 'i1', '2026-05-01', 700)).toEqual({ kind: 'new' })
+    expect(markAction(events, 'i1', '2026-05-01', null)).toEqual({ kind: 'new' })
+  })
+
+  it('день занят отметкой без цены — цена уходит в неё', () => {
+    expect(markAction(events, 'i1', '2026-12-23', 700)).toEqual({ kind: 'price', mark: bare, price: 700 })
+    expect(markAction(events, 'i1', '2026-12-23', 0)).toEqual({ kind: 'price', mark: bare, price: 0 })
+  })
+
+  it('день занят, цена не введена — занято', () => {
+    expect(markAction(events, 'i1', '2026-12-23', null)).toEqual({ kind: 'taken', price: null })
+  })
+
+  it('цена у отметки уже есть — занято, хоть другая, хоть та же', () => {
+    expect(markAction(events, 'i1', '2026-03-10', 700)).toEqual({ kind: 'taken', price: 500 })
+    expect(markAction(events, 'i1', '2026-03-10', 500)).toEqual({ kind: 'taken', price: 500 })
+    // Ноль — тоже цена: замена по гарантии.
+    const free = [{ ...priced, price: 0 }]
+    expect(markAction(free, 'i1', '2026-03-10', 500)).toEqual({ kind: 'taken', price: 0 })
+  })
+
+  it('две отметки на день съехались с двух устройств — решает та, что с ценой', () => {
+    const both = [bare, { ...priced, date: bare.date }]
+    expect(markAction(both, 'i1', bare.date, 700)).toEqual({ kind: 'taken', price: 500 })
+  })
+
+  it('надгробие и чужая позиция день не занимают', () => {
+    expect(markAction(events, 'i1', '2026-02-10', 700)).toEqual({ kind: 'new' })
+    expect(markAction(events, 'i1', '2026-04-10', 700)).toEqual({ kind: 'new' })
+  })
+
+  it('пустая и несуществующая дата — отказ', () => {
+    expect(markAction(events, 'i1', '', 700)).toEqual({ kind: 'bad-date' })
+    expect(markAction(events, 'i1', '2026-02-30', null)).toEqual({ kind: 'bad-date' })
   })
 })
 

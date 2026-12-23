@@ -1,12 +1,14 @@
 import { Fragment, useId, useState, type FormEvent } from 'react'
-import { formatDateLoose, plural, today } from '../../shared/core/dates.ts'
+import { formatDateLoose, isDateStr, plural, today } from '../../shared/core/dates.ts'
 import type { Session } from '../../app/model.ts'
 import { activityTotals, RECENT_LIMIT, recentWithFocus } from './health.ts'
-import { sessionText } from './labels.ts'
+import { NOTES, parseAmount, sessionText } from './labels.ts'
 import { ScrollRow } from './ScrollRow.tsx'
 import type { Health, SessionDraft } from './useHealth.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
+import { DATE_NOTE } from '../../ui/notes.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 
 /**
@@ -178,13 +180,15 @@ function SessionForm({
   onSubmit: (draft: SessionDraft) => Promise<void>
   onDone: () => void
 }) {
+  /** Запись, какой её открыли: по ней видно, что человек менял. */
+  const [was] = useState(session)
   const [activity, setActivity] = useState(
-    () => health.tags.find((tag) => tag.id === session?.activity)?.name ?? '',
+    () => health.tags.find((tag) => tag.id === was?.activity)?.name ?? '',
   )
-  const [date, setDate] = useState(session?.date ?? today())
-  const [minutes, setMinutes] = useState(text(session?.durationMin))
-  const [km, setKm] = useState(text(session?.distanceKm))
-  const [note, setNote] = useState(session?.note ?? '')
+  const [date, setDate] = useState(was?.date ?? today())
+  const [minutes, setMinutes] = useState(text(was?.durationMin))
+  const [km, setKm] = useState(text(was?.distanceKm))
+  const [note, setNote] = useState(was?.note ?? '')
   // Правка открывается внутри списка, пока форма ввода может быть открыта
   // выше: подсказкам видов нужны разные id.
   const kindsId = useId()
@@ -192,6 +196,14 @@ function SessionForm({
   const kinds = health.tags.filter((tag) => tag.scope === 'activity')
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Нажимали «Записать» с непонятым вводом: замечания видны, пока он не поправлен. */
+  const [checked, setChecked] = useState(false)
+
+  // Нетронутое не проверяется и остаётся, как в записи: кривая дата или
+  // число из старого файла не запирают правку заметки.
+  const durationMin = minutes === text(was?.durationMin) ? (was?.durationMin ?? null) : parseAmount(minutes)
+  const distanceKm = km === text(was?.distanceKm) ? (was?.distanceKm ?? null) : parseAmount(km)
+  const badDate = !isDateStr(date) && date !== was?.date
 
   /**
    * Одна запись за раз (Я-49 ядра). Флаг стоит и на заведении вида: вид
@@ -201,6 +213,10 @@ function SessionForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
+    const bad = badDate || durationMin === 'bad' || distanceKm === 'bad'
+    setChecked(bad)
+    if (bad) return
+
     const name = activity.trim()
     if (!name) return
 
@@ -212,8 +228,8 @@ function SessionForm({
         await onSubmit({
           activity: tagId,
           date,
-          ...(number(minutes) === null ? {} : { durationMin: number(minutes) as number }),
-          ...(number(km) === null ? {} : { distanceKm: number(km) as number }),
+          ...(durationMin === null ? {} : { durationMin }),
+          ...(distanceKm === null ? {} : { distanceKm }),
           ...(note.trim() ? { note: note.trim() } : {}),
         })
         onDone()
@@ -261,6 +277,9 @@ function SessionForm({
           placeholder="км"
           onChange={(event) => setKm(event.target.value)}
         />
+        <FieldNote text={checked && badDate && DATE_NOTE} />
+        <FieldNote text={checked && durationMin === 'bad' && NOTES.minutes} />
+        <FieldNote text={checked && distanceKm === 'bad' && NOTES.km} />
       </div>
 
       {/* Заметка, как у эпизода и контента: самочувствие, темп, где бегал. */}
@@ -289,12 +308,4 @@ function SessionForm({
 /** Число записи в поле формы; нет числа — пустое поле. */
 function text(value: number | undefined): string {
   return value === undefined ? '' : String(value)
-}
-
-/** Пустое поле — это «не мерил», а не ноль. */
-function number(text: string): number | null {
-  const clean = text.trim().replace(',', '.')
-  if (!clean) return null
-  const value = Number(clean)
-  return Number.isFinite(value) && value > 0 ? value : null
 }

@@ -14,13 +14,16 @@ import { CategoryField, GroupField } from './CategoryField.tsx'
 import {
   barPercent,
   detailText,
+  INTERVAL_NOTE,
   intervalText,
   MARKS_FOR_INTERVAL,
+  parseInterval,
   spentText,
   statusText,
 } from './labels.ts'
 import { QuickRow } from './Quick.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { FieldNote } from '../../ui/FieldNote.tsx'
 import { useCycles, type ItemDraft } from './useCycles.ts'
 
 export function CycleList() {
@@ -287,6 +290,8 @@ function AddItem({
   const [cat, setCat] = useState<string>(categories[0] ?? '')
   const [group, setGroup] = useState('')
   const [interval, setInterval] = useState('')
+  const [checked, setChecked] = useState(false)
+  const intervalDays = parseInterval(interval)
 
   if (!open) {
     return (
@@ -298,12 +303,12 @@ function AddItem({
 
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
+    // Пустой интервал — не ошибка: тогда он посчитается по истории отметок.
+    setChecked(intervalDays === 'bad')
+    if (intervalDays === 'bad') return
+
     const trimmed = name.trim()
     if (!trimmed) return
-
-    // Пустой интервал — не ошибка: тогда он посчитается по истории отметок.
-    const parsed = Number(interval)
-    const intervalDays = interval.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : null
 
     const inGroup = group.trim()
     void onAdd({ name: trimmed, cat: cat.trim(), intervalDays, ...(inGroup ? { group: inGroup } : {}) })
@@ -331,6 +336,7 @@ function AddItem({
           inputMode="numeric"
           placeholder="по истории"
         />
+        <FieldNote text={checked && intervalDays === 'bad' && INTERVAL_NOTE} />
       </label>
 
       <div className="form__actions">

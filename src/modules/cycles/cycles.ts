@@ -136,6 +136,41 @@ export function dateTaken(
   )
 }
 
+/**
+ * Что сделать с отметкой на дату: завести новую, вписать цену в стоящую
+ * или ничего — день занят либо дата не читается.
+ */
+export type MarkAction =
+  | { kind: 'new' }
+  | { kind: 'price'; mark: CycleEvent; price: number }
+  | { kind: 'taken'; price: number | null }
+  | { kind: 'bad-date' }
+
+/**
+ * Вторая отметка в тот же день не заводится, но введённая цена не пропадает:
+ * у стоящей отметки цены нет — она вписывается туда. Цена уже есть — не
+ * трогается ничего: поправить её — тапом в «Истории», а не вторым вводом.
+ * Отметок на день две (съехались с двух устройств) — решает та, что с ценой.
+ */
+export function markAction(
+  events: readonly CycleEvent[],
+  itemId: string,
+  date: string,
+  price: number | null,
+): MarkAction {
+  if (!isDateStr(date)) return { kind: 'bad-date' }
+
+  const sameDay = events.filter(
+    (event) => event.itemId === itemId && event.date === date && !event.deleted,
+  )
+  const mark = sameDay.find((event) => priceOf(event) !== null) ?? sameDay[0]
+  if (mark === undefined) return { kind: 'new' }
+
+  const known = priceOf(mark)
+  if (known === null && price !== null) return { kind: 'price', mark, price }
+  return { kind: 'taken', price: known }
+}
+
 /** Промежутки между соседними отметками в днях. На входе — выход `markDates`. */
 export function intervals(dates: DateStr[]): number[] {
   const result: number[] = []
