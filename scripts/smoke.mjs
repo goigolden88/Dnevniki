@@ -1861,6 +1861,20 @@ async function scenario() {
     `уведомления: «${shown}»`,
   )
 
+  // «Недавно удалённое» (Я-54 «FamilyCore»): раньше прогон удалил позицию
+  // вместе с отметкой. Сам возврат проверяет ядро: вернувшаяся позиция
+  // изменила бы «Сейчас» для шагов ниже.
+  await unfold('Недавно удалённое')
+  await sleep(500)
+  const deletedSection = await run(`[...document.querySelectorAll('section')]
+    .find((each) => each.querySelector('.fold__btn')?.textContent === 'Недавно удалённое')
+    ?.innerText.replace(/\\s+/g, ' ') ?? 'раздела нет'`)
+  check(
+    'удалённая позиция — понятной строкой с «Вернуть»',
+    has(deletedSection, 'Позиция циклов: Проба цены') && has(deletedSection, 'Вернуть'),
+    deletedSection.slice(0, 200),
+  )
+
   // Карточка зависшей записи спрашивает сама; «Ещё смотрю» снимает вопрос.
   await go('/content')
   const staleCard = await screen()
