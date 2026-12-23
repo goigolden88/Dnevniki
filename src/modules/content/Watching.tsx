@@ -1,9 +1,12 @@
 import { Link } from 'react-router-dom'
 import { today } from '../../shared/core/dates.ts'
-import { staleDays, watching } from './content.ts'
-import { entryText, staleText } from './labels.ts'
-import { useContent } from './useContent.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { guardTap } from '../../ui/tapGuard.ts'
+import { AfterTap } from './AfterTap.tsx'
+import { isFinished, staleDays, watching, watchingWith } from './content.ts'
+import { entryText, staleText } from './labels.ts'
+import { useClosedHere } from './useClosedHere.ts'
+import { useContent } from './useContent.ts'
 
 /**
  * «Смотрю сейчас» на главном экране.
@@ -19,35 +22,59 @@ import { Fold } from '../../shared/ui/Fold.tsx'
  * Строками, а не карточками (Р-73): здесь это напоминание, а пять крупных
  * карточек занимали весь первый экран и уводили просроченное под сгиб.
  * Карточки целиком — на вкладке «Контент».
+ *
+ * Досмотренная строка стоит на месте с «Отменить», пока не ушли с экрана
+ * (Р-104). В числе у заголовка её уже нет, но последняя держит блок.
  */
 export function Watching() {
   const content = useContent()
+  const { closed, hold } = useClosedHere(content.entries)
   if (content.status !== 'ready') return null
 
-  const active = watching(content.entries)
-  if (active.length === 0) return null
+  const shown = watchingWith(content.entries, closed)
+  if (shown.length === 0) return null
   const day = today()
 
   return (
-    <Fold id="today:watching" title="Смотрю сейчас" summary={active.length}>
+    <Fold id="today:watching" title="Смотрю сейчас" summary={watching(content.entries).length}>
       <ul className="watch">
-        {active.map((entry) => {
+        {shown.map((entry) => {
+          // Название ведёт к самой записи, а не просто на вкладку (Р-56).
+          // У зависшей там же ответы на «Ещё смотришь?» (Р-58).
+          const title = (
+            <Link className="watch__title" to={`/content?open=${entry.id}`}>
+              {entry.title}
+            </Link>
+          )
+          const held = closed.get(entry.id)
+          if (held !== undefined && isFinished(entry)) {
+            return (
+              <li className="watch__row" key={entry.id} style={{ minHeight: held.height }}>
+                <AfterTap entry={entry} onUndo={() => void content.reopenEntry(entry.id, held.end)}>
+                  {title}
+                </AfterTap>
+              </li>
+            )
+          }
+
           const stale = staleDays(entry, day)
           return (
             <li className="watch__row" key={entry.id}>
               <div className="watch__main">
-                {/* Название ведёт к самой записи, а не просто на вкладку (Р-56).
-                    У зависшей там же ответы на «Ещё смотришь?» (Р-58). */}
-                <Link className="watch__title" to={`/content?open=${entry.id}`}>
-                  {entry.title}
-                </Link>
+                {title}
                 <span className="muted">{entryText(entry)}</span>
                 {stale !== null && <span className="error">{staleText(stale)} — ещё смотришь?</span>}
               </div>
               <button
                 type="button"
                 className="mark"
-                onClick={() => void content.finishEntry(entry.id)}
+                onClick={(event) => {
+                  const row = event.currentTarget.closest('li')
+                  guardTap(() => {
+                    hold(entry, row)
+                    void content.finishEntry(entry.id)
+                  })
+                }}
               >
                 Досмотрел
               </button>

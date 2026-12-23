@@ -159,6 +159,30 @@ export function watching(entries: readonly ContentEntry[]): ContentEntry[] {
   return sortEntries(live(entries).filter((entry) => entry.status === 'active'))
 }
 
+/** Досмотрено или брошено. */
+export function isFinished(entry: ContentEntry): boolean {
+  return entry.status === 'done' || entry.status === 'dropped'
+}
+
+/**
+ * Что показать в «Смотрю сейчас»: что смотрю и что закрыто здесь же, на
+ * этом экране (`closed` — номера), — на прежнем месте, с «Отменить» (Р-104).
+ *
+ * Место сохраняется само: порядок — по началу, а его «Досмотрел» не меняет.
+ * Закрытую запись успели удалить или вернуть в «смотрю» с другого
+ * устройства — она ведёт себя как любая другая.
+ */
+export function watchingWith(
+  entries: readonly ContentEntry[],
+  closed: { has: (id: string) => boolean },
+): ContentEntry[] {
+  return sortEntries(
+    live(entries).filter(
+      (entry) => entry.status === 'active' || (isFinished(entry) && closed.has(entry.id)),
+    ),
+  )
+}
+
 // ─── «Что посмотреть?» ─────────────────────────────────────────────────────
 
 /** Сколько записей «к просмотру» предлагать за раз. */
@@ -270,6 +294,15 @@ export function finishPatch(
 ): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'end'>> {
   if (status === 'done' && staleDays(entry, today) !== null) return { status }
   return { status, end: today }
+}
+
+/**
+ * Что записать по «Отменить» (Р-104): снова «смотрю» и окончание, какое
+ * было до тапа. Только эти два поля: оценка и комментарий, появившиеся
+ * после тапа — руками или синхронизацией, — остаются.
+ */
+export function reopenPatch(end: ContentEntry['end']): Pick<ContentEntry, 'status' | 'end'> {
+  return { status: 'active', end }
 }
 
 // ─── Просмотренное без оценки ──────────────────────────────────────────────

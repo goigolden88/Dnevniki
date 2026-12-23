@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { unrated, watching } from './content.ts'
+import { unrated, watching, watchingWith } from './content.ts'
 import { Archive, type MonthJump } from './Archive.tsx'
 import { ContentStats } from './ContentStats.tsx'
 import { EntryCard } from './EntryCard.tsx'
 import { EntryForm } from './EntryForm.tsx'
 import { Suggest } from './Suggest.tsx'
+import { useClosedHere } from './useClosedHere.ts'
 import { currentMonth, useContent, type Content } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
 
@@ -34,13 +35,19 @@ export function ContentScreen() {
   // Месяц, по столбику которого тапнули в «Итогах»: «Записи» выставляют
   // его периодом и сбрасывают сюда null — следующий тап снова новость.
   const [jump, setJump] = useState<MonthJump | null>(null)
+  const { closed, hold } = useClosedHere(content.entries)
+  // Цель перехода, закрытая здесь же, в «Смотрю сейчас»: её карточка стоит
+  // на месте (Р-104). Без этого та же запись в «Записях» стала бы целью,
+  // и экран уехал бы к ней из-под пальца.
+  const [met, setMet] = useState<string | null>(null)
+  useEffect(() => setMet(null), [focusId])
 
   if (content.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (content.status === 'failed') {
     return <p className="error">База не открылась: {content.error}</p>
   }
 
-  const active = watching(content.entries)
+  const shown = watchingWith(content.entries, closed)
   const rate = unrated(content.entries)
   const focus = focusId === null ? null : content.entryOf(focusId)
 
@@ -61,20 +68,27 @@ export function ContentScreen() {
         </p>
       )}
 
-      {active.length > 0 && (
+      {/* Закрытая здесь стоит на месте с «Отменить», пока не ушли с экрана
+          (Р-104); в числе у заголовка её уже нет, но блок она держит. */}
+      {shown.length > 0 && (
         <Fold
           id="content:watching"
           title="Смотрю сейчас"
-          summary={active.length}
+          summary={watching(content.entries).length}
           reveal={focus?.status === 'active'}
         >
           <ul className="cycles">
-            {active.map((entry) => (
+            {shown.map((entry) => (
               <EntryCard
                 key={entry.id}
                 entry={entry}
                 content={content}
                 focused={entry.id === focus?.id}
+                closed={closed.get(entry.id)}
+                onClose={(each, place) => {
+                  hold(each, place)
+                  if (each.id === focusId) setMet(focusId)
+                }}
               />
             ))}
           </ul>
@@ -103,12 +117,13 @@ export function ContentScreen() {
         onMonth={(year, month) => setJump({ year, month })}
       />
 
-      {/* Ключ по записи: переход к другой записи заново выставляет фильтры. */}
+      {/* Ключ по записи: переход к другой записи заново выставляет фильтры.
+          Закрытая наверху целью перехода здесь не становится (`met`). */}
       <Archive
         key={focus?.id ?? ''}
         entries={content.entries}
         content={content}
-        focus={focus}
+        focus={focus?.id === met ? null : focus}
         jump={jump}
         onJumped={() => setJump(null)}
       />

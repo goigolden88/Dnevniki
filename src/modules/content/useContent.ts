@@ -14,7 +14,7 @@ import { db } from '../../app/core.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
-import { finishPatch } from './content.ts'
+import { finishPatch, reopenPatch } from './content.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -51,6 +51,8 @@ export type Content = {
   finishEntry: (id: string) => Promise<void>
   /** Бросил, сегодня (Р-103). Это результат, а не пауза (Р-42). */
   dropEntry: (id: string) => Promise<void>
+  /** «Отменить» после «Досмотрел» и «Бросил» (Р-104); `end` — окончание до тапа. */
+  reopenEntry: (id: string, end: ContentEntry['end']) => Promise<void>
   /**
    * «Ещё смотрю» (Р-58): правка без изменений. Сдвигает `updatedAt`,
    * и отсчёт до вопроса «Ещё смотришь?» начинается заново — на всех
@@ -236,6 +238,11 @@ export function useContent(): Content {
 
   const dropEntry = useCallback(async (id: string) => closeEntry(id, 'dropped'), [closeEntry])
 
+  const reopenEntry = useCallback(
+    async (id: string, end: ContentEntry['end']) => patchEntry(id, reopenPatch(end)),
+    [patchEntry],
+  )
+
   const touchEntry = useCallback(async (id: string) => patchEntry(id, {}), [patchEntry])
 
   return {
@@ -249,6 +256,7 @@ export function useContent(): Content {
     startEntry,
     finishEntry,
     dropEntry,
+    reopenEntry,
     touchEntry,
   }
 }
