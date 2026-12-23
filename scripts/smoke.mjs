@@ -2147,15 +2147,15 @@ async function tapScenario() {
     items: [
       { id: 'pair-1', name: 'Проба А', ...item },
       { id: 'pair-2', name: 'Проба Б', ...item },
+      { id: 'pair-3', name: 'Проба В', ...item },
     ],
     cycleEvents: [
       { id: 'pair-mark-1', updatedAt: now, itemId: 'pair-1', date: weekAgo },
       { id: 'pair-mark-2', updatedAt: now, itemId: 'pair-2', date: weekAgo },
+      { id: 'pair-mark-3', updatedAt: now, itemId: 'pair-3', date: weekAgo },
     ],
-    episodes: [
-      { id: 'ill-1', title: 'Болезнь А', ...ill },
-      { id: 'ill-2', title: 'Болезнь Б', ...ill },
-    ],
+    // Пока одна: закрылась — под палец встаёт блок ниже. Ещё две приедут потом.
+    episodes: [{ id: 'ill-1', title: 'Болезнь А', ...ill }],
     content: [
       { id: 'near-1', title: 'Соседний фильм', type: 'film', status: 'active', score: null, start: now.slice(0, 7), end: null, updatedAt: now },
     ],
@@ -2205,46 +2205,58 @@ async function tapScenario() {
     `нажата: была ${quickBefore}, после двойного ${quickTwice}, после ещё одного ${await pressed()}`,
   )
 
-  await go('/cycle/pair-2')
+  // Позиция своя, которую проверка выше задеть не могла.
+  await go('/cycle/pair-3')
   const own = `document.querySelector('.cycle__foot .mark')`
   await tap(own, 2)
-  const ownTwice = `${await marks('pair-2', day)}, «${await label(own)}»`
+  const ownTwice = `${await marks('pair-3', day)}, «${await label(own)}»`
   await tap(own)
-  const ownUndone = `${await marks('pair-2', day)}, «${await label(own)}»`
+  const ownUndone = `${await marks('pair-3', day)}, «${await label(own)}»`
   check(
     'экран позиции: двойной тап оставляет отметку, повторный позже — снимает',
     ownTwice === '1, «Отмечено»' && ownUndone === '0, «Отметить»',
     `после двойного: ${ownTwice}; после повторного: ${ownUndone}`,
   )
 
-  await go('/health')
-  await tap(card('Болезнь А'), 2)
-  check(
-    '«Здоровье»: двойной тап «Выздоровел» закрывает одну болезнь',
-    (await endOf('ill-1')) === day && (await endOf('ill-2')) === null,
-    `окончания: ${await endOf('ill-1')}, ${await endOf('ill-2')}`,
-  )
-
+  // Прежние болезни прогона закрываются: блок ниже поднимется, только если
+  // в «Болею сейчас» не осталось никого.
+  for (const other of (await storedAll('episodes')).filter((each) => each.end === null && each.id !== 'ill-1')) {
+    await go(`/episode/${other.id}`)
+    await tap(`byText('button', 'Выздоровел сегодня')`)
+  }
   await go('/')
   const filmsBefore = await watched()
-  await tap(card('Болезнь Б'), 2)
+  await tap(card('Болезнь А'), 2)
   const filmsAfter = await watched()
   check(
     '«Сейчас»: двойной тап «Выздоровел» не задевает «Досмотрел» из блока ниже',
-    (await endOf('ill-2')) === day && filmsAfter === filmsBefore && filmsAfter.includes('Соседний фильм'),
-    `окончание ${await endOf('ill-2')}; смотрю: было ${filmsBefore}, стало ${filmsAfter}`,
+    (await endOf('ill-1')) === day && filmsAfter === filmsBefore && filmsAfter.includes('Соседний фильм'),
+    `окончание ${await endOf('ill-1')}; смотрю: было ${filmsBefore}, стало ${filmsAfter}`,
   )
 
-  await go('/episode/ill-2')
+  await go('/episode/ill-1')
   await tap(`byText('button', 'Снова открыть')`, 2)
-  const reopened = await endOf('ill-2')
+  const reopened = await endOf('ill-1')
   await tap(`byText('button', 'Выздоровел сегодня')`, 2)
   check(
     'экран болезни: двойной тап «Снова открыть» и «Выздоровел сегодня» — как один',
-    reopened === null && (await endOf('ill-2')) === day,
-    `окончание: ${reopened}, потом ${await endOf('ill-2')}`,
+    reopened === null && (await endOf('ill-1')) === day,
+    `окончание: ${reopened}, потом ${await endOf('ill-1')}`,
   )
-  await tap(`byText('button', 'Снова открыть')`)
+
+  await restore('taps-ill.json', {
+    episodes: [
+      { id: 'ill-2', title: 'Болезнь Б', ...ill },
+      { id: 'ill-3', title: 'Болезнь В', ...ill },
+    ],
+  })
+  await go('/health')
+  await tap(card('Болезнь Б'), 2)
+  check(
+    '«Здоровье»: двойной тап «Выздоровел» закрывает одну болезнь',
+    (await endOf('ill-2')) === day && (await endOf('ill-3')) === null,
+    `окончания: ${await endOf('ill-2')}, ${await endOf('ill-3')}`,
+  )
 
   // ─ Полночь. Часы страницы подменяются: `ahead` — на сколько они спешат.
   const clock = (ahead) =>
@@ -2262,17 +2274,17 @@ async function tapScenario() {
   const DAY = 24 * 60 * 60 * 1000
 
   // Экран открыт вчера и не перерисован: таймер полуночи о подмене не знает.
-  await go('/cycle/pair-2')
+  await go('/cycle/pair-3')
   await clock(DAY)
   await tap(own)
   const history = await screen()
   check(
     'экран открыт со вчера: «Отметить» пишет новый день, и на кнопке «Отмечено»',
-    (await marks('pair-2', tomorrow)) === 1 &&
-      (await marks('pair-2', day)) === 0 &&
+    (await marks('pair-3', tomorrow)) === 1 &&
+      (await marks('pair-3', day)) === 0 &&
       has(history, tomorrow.split('-').reverse().join('.')) &&
       (await label(own)) === 'Отмечено',
-    `новым днём ${await marks('pair-2', tomorrow)}, вчерашним ${await marks('pair-2', day)}; на кнопке «${await label(own)}»`,
+    `новым днём ${await marks('pair-3', tomorrow)}, вчерашним ${await marks('pair-3', day)}; на кнопке «${await label(own)}»`,
   )
   await tap(own)
   await clock(0)
@@ -2281,15 +2293,15 @@ async function tapScenario() {
   await go('/')
   await clock(DAY)
   await tap(quick)
-  await tap(card('Болезнь Б'))
+  await tap(card('Болезнь В'))
   check(
     'экран открыт со вчера: быстрая кнопка и «Выздоровел» пишут новый день, вчерашняя отметка цела',
-    (await marks(cut, tomorrow)) === 1 && (await marks(cut, day)) === 1 && (await endOf('ill-2')) === tomorrow,
-    `отметок новым днём ${await marks(cut, tomorrow)}, вчерашним ${await marks(cut, day)}; окончание ${await endOf('ill-2')}`,
+    (await marks(cut, tomorrow)) === 1 && (await marks(cut, day)) === 1 && (await endOf('ill-3')) === tomorrow,
+    `отметок новым днём ${await marks(cut, tomorrow)}, вчерашним ${await marks(cut, day)}; окончание ${await endOf('ill-3')}`,
   )
   await tap(quick)
   await clock(0)
-  await go('/episode/ill-2')
+  await go('/episode/ill-3')
   await tap(`byText('button', 'Снова открыть')`)
 
   // Экран открыт за три секунды до полуночи, и его никто не трогает.
@@ -2297,8 +2309,8 @@ async function tapScenario() {
   await go('/')
   const facts = async () => ({
     head: await run(`document.querySelector('.screen-head p')?.textContent ?? ''`),
-    item: await act(`return (${card('Проба Б')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
-    ill: await act(`return (${card('Болезнь Б')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
+    item: await act(`return (${card('Проба В')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
+    ill: await act(`return (${card('Болезнь В')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
   })
   const evening = await facts()
   await sleep(4500)
