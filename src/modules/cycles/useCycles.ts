@@ -52,6 +52,9 @@ export type ItemDraft = {
   note?: string
 }
 
+/** Правка позиции: только то, что меняется. */
+export type ItemPatch = Partial<ItemDraft & { archived: boolean }>
+
 /** Чем кончился перенос отметки. 'kept' — переносить было нечего или запись не прошла. */
 export type MoveResult = 'moved' | 'taken' | 'kept'
 
@@ -81,7 +84,10 @@ export type Cycles = {
   /** Дата отметки. 'taken' — на неё у позиции уже есть другая отметка. */
   setMarkDate: (id: string, date: DateStr) => Promise<MoveResult>
   addItem: (draft: ItemDraft) => Promise<CycleItem | null>
-  updateItem: (id: string, patch: Partial<ItemDraft & { archived: boolean }>) => Promise<void>
+  /** Из формы, только изменённое: сбой записи — исключением, форма показывает его под собой. */
+  updateItem: (id: string, patch: ItemPatch) => Promise<void>
+  /** `updateItem` с кнопки, а не из формы: сбой — строкой сверху экрана. */
+  patchItem: (id: string, patch: ItemPatch) => Promise<void>
   /** `withMarks` — и все её отметки надгробиями (Р-74). */
   removeItem: (id: string, withMarks?: boolean) => Promise<void>
   /** Все живые отметки позиции, в том числе уже удалённой (Р-74). */
@@ -218,9 +224,10 @@ export function useCycles(): Cycles {
   /**
    * Общий путь оптимистичной записи: сначала состояние, потом база.
    * Тап должен отзываться в том же кадре, а IndexedDB отвечает хоть и
-   * быстро, но не мгновенно. Не прошло — состояние откатывается целиком.
+   * быстро, но не мгновенно. Не прошло — состояние откатывается целиком,
+   * а сбой уходит наверх: форма показывает его под собой (Я-49 ядра).
    */
-  const apply = useCallback(async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
+  const commit = useCallback(async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
     try {
       optimistic()
       const result = await write()
@@ -228,10 +235,22 @@ export function useCycles(): Cycles {
       return result
     } catch (failure) {
       revert()
-      setError(describe(failure))
-      return null
+      throw failure
     }
   }, [])
+
+  /** `commit` без формы: сбой — строкой сверху экрана. */
+  const apply = useCallback(
+    async <T>(optimistic: () => void, revert: () => void, write: () => Promise<T>) => {
+      try {
+        return await commit(optimistic, revert, write)
+      } catch (failure) {
+        setError(describe(failure))
+        return null
+      }
+    },
+    [commit],
+  )
 
   const addMark = useCallback(
     async (itemId: string, date: DateStr, price?: number | null) => {
@@ -383,7 +402,7 @@ export function useCycles(): Cycles {
   )
 
   const updateItem = useCallback(
-    async (id: string, patch: Partial<ItemDraft & { archived: boolean }>) => {
+    async (id: string, patch: ItemPatch) => {
       const previous = items
       const previousCats = categories
       const current = previous.find((each) => each.id === id)
@@ -397,7 +416,7 @@ export function useCycles(): Cycles {
         ...(resolved ? { cat: resolved.name } : {}),
         updatedAt: nowIso(),
       }
-      const saved = await apply(
+      const saved = await commit(
         () => {
           setItems(previous.map((each) => (each.id === id ? updated : each)))
           if (created) setCategories(upsert(previousCats, [created]))
@@ -411,9 +430,20 @@ export function useCycles(): Cycles {
           return db.put('items', updated)
         },
       )
-      if (saved) setItems((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      setItems((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [items, categories, resolveCat, apply],
+    [items, categories, resolveCat, commit],
+  )
+
+  const patchItem = useCallback(
+    async (id: string, patch: ItemPatch) => {
+      try {
+        await updateItem(id, patch)
+      } catch (failure) {
+        setError(describe(failure))
+      }
+    },
+    [updateItem],
   )
 
   /**
@@ -679,6 +709,7 @@ export function useCycles(): Cycles {
     setMarkDate,
     addItem,
     updateItem,
+    patchItem,
     removeItem,
     removeMarksOf,
     quick,

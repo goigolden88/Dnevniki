@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   contentInPeriod,
   contentStats,
+  editedEntry,
+  entryChanges,
   filterEntries,
   finishPatch,
   freshUnrated,
@@ -12,6 +14,7 @@ import {
   monthRanges,
   monthsOf,
   parseScore,
+  placedEntries,
   reopenPatch,
   scoreBucket,
   sameTitle,
@@ -23,6 +26,7 @@ import {
   STALE_AFTER_DAYS,
   staleDays,
   staleWatching,
+  startForStatus,
   startOf,
   statusForMonth,
   SUGGEST_COUNT,
@@ -436,6 +440,96 @@ describe('«Отменить» — Р-104', () => {
       titleOrig: 'Jujutsu Kaisen',
     }
     expect(undo(before, synced)).toEqual({ ...synced, status: 'active', end: null })
+  })
+})
+
+describe('правка записи', () => {
+  const ext = { source: 'shikimori', id: '52991' }
+  const before = entry({
+    status: 'active',
+    start: '2023-05-14',
+    titleOrig: 'Jujutsu Kaisen',
+    comment: 'до середины',
+    refs: ['e1'],
+    ext,
+  })
+
+  it('стёртое пропадает из записи совсем, остальное цело', () => {
+    const after = editedEntry(before, { comment: '', titleOrig: '' })
+    expect(after).not.toHaveProperty('comment')
+    expect(after).not.toHaveProperty('titleOrig')
+    expect(after).toEqual(entry({ status: 'active', start: '2023-05-14', refs: ['e1'], ext }))
+  })
+
+  it('стёрто одно — второе остаётся', () => {
+    const after = editedEntry(before, { comment: '' })
+    expect(after).not.toHaveProperty('comment')
+    expect(after.titleOrig).toBe('Jujutsu Kaisen')
+  })
+
+  it('кнопки присылают статус и даты — текст, ссылки и внешний номер на месте', () => {
+    const closed = editedEntry(before, finishPatch(before, 'dropped', '2026-09-11'))
+    expect(closed).toEqual({ ...before, status: 'dropped', end: '2026-09-11' })
+    expect(editedEntry(closed, reopenPatch(null))).toEqual(before)
+    expect(editedEntry(before, {})).toEqual(before)
+  })
+})
+
+describe('что запишет форма', () => {
+  const MONTH = '2026-09'
+  const done = entry({ status: 'done', start: '2023-05-14', end: '2023-06-01' })
+
+  it('статус туда и обратно — даты прежние, менять нечего', () => {
+    const there = startForStatus('planned', done.start, done.start, MONTH)
+    const back = startForStatus('done', there, done.start, MONTH)
+    expect(back).toBe('2023-05-14')
+    expect(entryChanges(done, { ...done, start: back }, [])).toEqual({})
+  })
+
+  it('сохранил «к просмотру» — дат у записи нет', () => {
+    expect(entryChanges(done, { ...done, status: 'planned' }, ['status'])).toEqual({
+      status: 'planned',
+      start: null,
+      end: null,
+    })
+  })
+
+  it('вернул в «смотрю» — окончания нет, начало прежнее', () => {
+    expect(entryChanges(done, { ...done, status: 'active' }, ['status'])).toEqual({
+      status: 'active',
+      end: null,
+    })
+  })
+
+  it('начала не было — месяц подставляется, у «к просмотру» убирается', () => {
+    expect(startForStatus('active', null, null, MONTH)).toBe(MONTH)
+    expect(startForStatus('done', '2024-03', null, MONTH)).toBe('2024-03')
+    expect(startForStatus('planned', MONTH, null, MONTH)).toBeNull()
+  })
+
+  it('статус не менялся — дата, которой в форме не видно, цела', () => {
+    const odd = entry({ status: 'active', start: '2026-01', end: '2026-07' })
+    expect(entryChanges(odd, { ...odd, title: 'Другое' }, ['title'])).toEqual({ title: 'Другое' })
+    // Окончание набрали у «просмотрено» и вернули «смотрю»: набранное не пишется.
+    expect(entryChanges(odd, { ...odd, end: '2026-08' }, ['end'])).toEqual({})
+  })
+
+  it('поправленная дата пишется', () => {
+    expect(entryChanges(done, { ...done, end: null }, ['end'])).toEqual({ end: null })
+  })
+})
+
+describe('место карточки, пока открыта форма', () => {
+  it('статус сменился с другого устройства — в списке запись там же', () => {
+    const opened = entry({ id: 'a', status: 'active' })
+    const now = [entry({ id: 'a', status: 'done', score: null }), entry({ id: 'b', status: 'active' })]
+    expect(watching(placedEntries(now, new Map([['a', opened]]))).map((each) => each.id)).toEqual(['a', 'b'])
+    expect(placedEntries(now, new Map())).toEqual(now)
+  })
+
+  it('удалённая уходит и с открытой формой', () => {
+    const opened = entry({ id: 'a', status: 'active' })
+    expect(placedEntries([], new Map([['a', opened]]))).toEqual([])
   })
 })
 

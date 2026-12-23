@@ -8,7 +8,7 @@ import { EntryCard } from './EntryCard.tsx'
 import { EntryForm } from './EntryForm.tsx'
 import { Suggest } from './Suggest.tsx'
 import { useClosedHere } from './useClosedHere.ts'
-import { currentMonth, useContent, type Content } from './useContent.ts'
+import { currentMonth, useContent, type Content, type EntryDraft } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
 
 /**
@@ -35,7 +35,8 @@ export function ContentScreen() {
   // Месяц, по столбику которого тапнули в «Итогах»: «Записи» выставляют
   // его периодом и сбрасывают сюда null — следующий тап снова новость.
   const [jump, setJump] = useState<MonthJump | null>(null)
-  const { closed, hold } = useClosedHere(content.entries)
+  // Списки карточек — по `placed`: запись с открытой формой стоит, где стояла.
+  const { closed, hold } = useClosedHere(content.placed)
   // Цель перехода, закрытая здесь же, в «Смотрю сейчас»: её карточка стоит
   // на месте (Р-104). Без этого та же запись в «Записях» стала бы целью,
   // и экран уехал бы к ней из-под пальца.
@@ -47,8 +48,8 @@ export function ContentScreen() {
     return <p className="error">База не открылась: {content.error}</p>
   }
 
-  const shown = watchingWith(content.entries, closed)
-  const rate = unrated(content.entries)
+  const shown = watchingWith(content.placed, closed)
+  const rate = unrated(content.placed)
   const focus = focusId === null ? null : content.entryOf(focusId)
 
   return (
@@ -121,7 +122,7 @@ export function ContentScreen() {
           Закрытая наверху целью перехода здесь не становится (`met`). */}
       <Archive
         key={focus?.id ?? ''}
-        entries={content.entries}
+        entries={content.placed}
         content={content}
         focus={focus?.id === met ? null : focus}
         jump={jump}
@@ -139,12 +140,26 @@ export function ContentScreen() {
  * задним числом переключаются одним тапом в самой форме.
  */
 function NewEntry({ content }: { content: Content }) {
-  const [open, setOpen] = useState(false)
+  /** Заготовка — на момент открытия формы: месяц в ней не сдвигается полночью. */
+  const [draft, setDraft] = useState<EntryDraft | null>(null)
   const openEntry = useOpenEntry()
 
-  if (!open) {
+  if (draft === null) {
     return (
-      <button type="button" className="btn btn--wide" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn btn--wide"
+        onClick={() =>
+          setDraft({
+            type: 'anime',
+            title: '',
+            start: currentMonth(),
+            end: null,
+            status: 'active',
+            score: null,
+          })
+        }
+      >
         Добавить запись
       </button>
     )
@@ -153,22 +168,15 @@ function NewEntry({ content }: { content: Content }) {
   return (
     <EntryForm
       entries={content.entries}
-      draft={{
-        type: 'anime',
-        title: '',
-        start: currentMonth(),
-        end: null,
-        status: 'active',
-        score: null,
-      }}
+      draft={draft}
       submitLabel="Добавить"
-      onCancel={() => setOpen(false)}
-      onSubmit={async (draft) => {
-        await content.addEntry(draft)
-        setOpen(false)
+      onCancel={() => setDraft(null)}
+      onSubmit={async (entry) => {
+        await content.addEntry(entry)
+        setDraft(null)
       }}
       onOpen={(id) => {
-        setOpen(false)
+        setDraft(null)
         openEntry(id)
       }}
     />

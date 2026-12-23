@@ -381,6 +381,21 @@ export function illnessInPeriod(episodes: Episode[], period: DayPeriod, day: Dat
   return { days, episodes: spans.length, started, open }
 }
 
+/** Что правят у эпизода форма и кнопки. */
+export type EpisodeFields = Pick<Episode, 'title' | 'source' | 'start' | 'end' | 'symptoms' | 'note'>
+
+/**
+ * Эпизод после правки. В `fields` — только изменённое: кнопка «Выздоровел»
+ * присылает один `end`, и заметка остаётся. Стёртая заметка приходит пустой
+ * строкой, и тогда поля в записи нет совсем. Не `editedMeasure`: тому форма
+ * присылает все поля, и отсутствующее там значит «стёрто».
+ */
+export function editedEpisode(current: Episode, fields: Partial<EpisodeFields>): Episode {
+  const next: Episode = { ...current, ...fields }
+  if ('note' in fields && !fields.note) delete next.note
+  return next
+}
+
 // ─── Измерения ─────────────────────────────────────────────────────────────
 
 export type Point = {

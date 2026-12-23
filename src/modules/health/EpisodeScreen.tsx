@@ -69,6 +69,7 @@ export function EpisodeScreen() {
       <section className="block">
         <h2>Правка</h2>
         <EpisodeForm
+          key={id}
           health={health}
           draft={{
             title: episode.title,
@@ -79,7 +80,7 @@ export function EpisodeScreen() {
             ...(episode.note === undefined ? {} : { note: episode.note }),
           }}
           submitLabel="Сохранить"
-          onSubmit={(draft) => health.updateEpisode(id, draft)}
+          onSubmit={(_, changed) => health.updateEpisode(id, changed)}
         />
       </section>
 

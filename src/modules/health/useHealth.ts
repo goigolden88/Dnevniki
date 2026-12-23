@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  editedEpisode,
   editedMeasure,
   editedSession,
   episodeStates,
@@ -69,8 +70,8 @@ export type Health = {
   episodeOf: (id: string) => EpisodeState | null
   /** Из формы: сбой записи — исключением, форма показывает его под собой. */
   addEpisode: (draft: EpisodeDraft) => Promise<Episode>
-  /** Из формы, как `addEpisode`. */
-  updateEpisode: (id: string, patch: Partial<EpisodeDraft>) => Promise<void>
+  /** Из формы, как `addEpisode`. В правке — только изменённое; стёртая заметка — пустой строкой. */
+  updateEpisode:(id: string, patch: Partial<EpisodeDraft>) => Promise<void>
   /** Закрыть эпизод датой окончания. По умолчанию сегодняшней. */
   closeEpisode: (id: string, end?: DateStr) => Promise<void>
   /** Снова открыть: выздоровление отмечено по ошибке или вернулось. */
@@ -228,7 +229,7 @@ export function useHealth(): Health {
       const current = previous.find((each) => each.id === id)
       if (!current) return
 
-      const updated: Episode = { ...current, ...patch, updatedAt: nowIso() }
+      const updated: Episode = { ...editedEpisode(current, patch), updatedAt: nowIso() }
       const saved = await commit(
         () => setEpisodes(previous.map((each) => (each.id === id ? updated : each))),
         () => setEpisodes(previous),

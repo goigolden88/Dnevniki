@@ -37,7 +37,7 @@ function actionFor(
  * «Без оценки» и «Что посмотреть?» их нет — и карточка обычная.
  */
 export function EntryCard({
-  entry,
+  entry: placed,
   content,
   focused = false,
   closed,
@@ -54,6 +54,8 @@ export function EntryCard({
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
+  // Список даёт запись по её месту (`content.placed`), показывать надо нынешнюю.
+  const entry = content.entryOf(placed.id) ?? placed
   const body = useRef<HTMLDivElement>(null)
   const held = isFinished(entry) ? closed : undefined
   const action = actionFor(entry, content, () => {
@@ -71,6 +73,14 @@ export function EntryCard({
     setOpen(true)
     card.current?.scrollIntoView({ block: 'center' })
   }, [focused])
+
+  // Пока форма открыта, карточка стоит, где стояла: переехала бы в другой
+  // блок — форма закрылась бы вместе с набранным.
+  const { pin } = content
+  useEffect(() => {
+    if (editing) return pin(placed)
+    // Место — на момент открытия формы, а не каждой новой версии записи.
+  }, [editing, pin])
 
   if (editing) {
     return (
@@ -90,8 +100,8 @@ export function EntryCard({
           }}
           submitLabel="Сохранить"
           onCancel={() => setEditing(false)}
-          onSubmit={async (draft) => {
-            await content.updateEntry(entry.id, draft)
+          onSubmit={async (_, changed) => {
+            await content.updateEntry(entry.id, changed)
             setEditing(false)
           }}
           onOpen={(id) => {

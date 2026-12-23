@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { today } from '../../shared/core/dates.ts'
-import type { Episode } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { changedFields } from '../../ui/edits.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { useEdits } from '../../ui/useEdits.ts'
 import type { EpisodeState } from './health.ts'
 import { episodeText, sourceText, symptomNames } from './labels.ts'
 import { Measures } from './Measures.tsx'
@@ -140,11 +141,18 @@ function EpisodeCard({
  * записываешь задним числом.
  */
 function NewEpisode({ health }: { health: Health }) {
-  const [open, setOpen] = useState(false)
+  /** Заготовка — на момент открытия формы: «сегодня» в ней не сдвигается полночью. */
+  const [draft, setDraft] = useState<EpisodeDraft | null>(null)
 
-  if (!open) {
+  if (draft === null) {
     return (
-      <button type="button" className="btn btn--wide" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn btn--wide"
+        onClick={() =>
+          setDraft({ title: '', source: 'self', start: today(), end: null, symptoms: [] })
+        }
+      >
         Завести эпизод
       </button>
     )
@@ -153,18 +161,12 @@ function NewEpisode({ health }: { health: Health }) {
   return (
     <EpisodeForm
       health={health}
-      draft={{
-        title: '',
-        source: 'self',
-        start: today(),
-        end: null,
-        symptoms: [],
-      }}
+      draft={draft}
       submitLabel="Завести"
-      onCancel={() => setOpen(false)}
-      onSubmit={async (draft) => {
-        await health.addEpisode(draft)
-        setOpen(false)
+      onCancel={() => setDraft(null)}
+      onSubmit={async (episode) => {
+        await health.addEpisode(episode)
+        setDraft(null)
       }}
     />
   )
@@ -176,6 +178,9 @@ function NewEpisode({ health }: { health: Health }) {
  * «Болею сейчас» — это отсутствие даты окончания, а не отдельное поле:
  * в модели открытость эпизода выражена `end: null`, и второе состояние
  * рядом с ней разъехалось бы с первым.
+ *
+ * Помнит только поменянные поля (`useEdits`): остальные показывают запись,
+ * какая она сейчас, — кнопка рядом и синхронизация меняют её под формой.
  */
 export function EpisodeForm({
   health,
@@ -187,15 +192,13 @@ export function EpisodeForm({
   health: Health
   draft: EpisodeDraft
   submitLabel: string
-  onSubmit: (draft: EpisodeDraft) => Promise<void>
+  /** Заведению нужна форма целиком, правке — только `changed`. */
+  onSubmit: (draft: EpisodeDraft, changed: Partial<EpisodeDraft>) => Promise<void>
   onCancel?: () => void
 }) {
-  const [title, setTitle] = useState(draft.title)
-  const [source, setSource] = useState<Episode['source']>(draft.source)
-  const [start, setStart] = useState(draft.start)
-  const [end, setEnd] = useState<string | null>(draft.end)
-  const [symptoms, setSymptoms] = useState<string[]>(draft.symptoms)
-  const [note, setNote] = useState(draft.note ?? '')
+  const record: Required<EpisodeDraft> = { ...draft, note: draft.note ?? '' }
+  const { form, touched, edit, saved } = useEdits(record)
+  const { source, start, end, symptoms } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
 
@@ -205,21 +208,17 @@ export function EpisodeForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
-    const clean = title.trim()
-    if (!clean) return
+    const title = form.title.trim()
+    if (!title) return
 
-    const next: EpisodeDraft = {
-      title: clean,
-      source,
-      start,
-      end,
-      symptoms,
-      ...(note.trim() ? { note: note.trim() } : {}),
-    }
+    const note = form.note.trim()
+    const next: EpisodeDraft = { title, source, start, end, symptoms, ...(note ? { note } : {}) }
+    const changed = changedFields(record, { ...form, title, note }, touched)
     void once(async () => {
       setFailure('')
       try {
-        await onSubmit(next)
+        await onSubmit(next, changed)
+        saved()
       } catch (error) {
         setFailure(notSaved(error))
       }
@@ -241,10 +240,10 @@ export function EpisodeForm({
       <label className="field">
         <span>Что за эпизод</span>
         <input
-          value={title}
+          value={form.title}
           placeholder="ОРВИ, поясница, зуб"
           autoFocus
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => edit({ title: event.target.value })}
         />
       </label>
 
@@ -254,14 +253,14 @@ export function EpisodeForm({
           <button
             type="button"
             className={source === 'self' ? 'btn btn--primary' : 'btn'}
-            onClick={() => setSource('self')}
+            onClick={() => edit({ source: 'self' })}
           >
             Сам
           </button>
           <button
             type="button"
             className={source === 'doctor' ? 'btn btn--primary' : 'btn'}
-            onClick={() => setSource('doctor')}
+            onClick={() => edit({ source: 'doctor' })}
           >
             Врач
           </button>
@@ -271,8 +270,12 @@ export function EpisodeForm({
       <div className="field">
         <span>Начало</span>
         <div className="row">
-          <input type="date" value={start} onChange={(event) => setStart(event.target.value)} />
-          <TodayButton value={start} onPick={setStart} />
+          <input
+            type="date"
+            value={start}
+            onChange={(event) => edit({ start: event.target.value })}
+          />
+          <TodayButton value={start} onPick={(day) => edit({ start: day })} />
         </div>
       </div>
 
@@ -282,11 +285,16 @@ export function EpisodeForm({
           <input
             type="date"
             value={end ?? ''}
-            onChange={(event) => setEnd(event.target.value || null)}
+            onChange={(event) => edit({ end: event.target.value || null })}
           />
           {/* Здесь «сегодня» — это «выздоровел сегодня» прямо из формы. */}
-          <TodayButton value={end} onPick={setEnd} />
-          <button type="button" className="btn" onClick={() => setEnd(null)} disabled={end === null}>
+          <TodayButton value={end} onPick={(day) => edit({ end: day })} />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => edit({ end: null })}
+            disabled={end === null}
+          >
             {end === null ? 'Ещё болею' : 'Сбросить'}
           </button>
         </div>
@@ -296,13 +304,17 @@ export function EpisodeForm({
         selected={symptoms}
         tags={health.tags}
         episodes={health.episodes.map((state) => state.episode)}
-        onChange={setSymptoms}
+        onChange={(ids) => edit({ symptoms: ids })}
         onCreate={createSymptom}
       />
 
       <label className="field">
         <span>Заметка</span>
-        <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+        <textarea
+          rows={2}
+          value={form.note}
+          onChange={(event) => edit({ note: event.target.value })}
+        />
       </label>
 
       <div className="form__actions">

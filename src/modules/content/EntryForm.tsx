@@ -1,9 +1,19 @@
 import { useState, type FormEvent } from 'react'
 import { duplicateText, formatScore, kindText, statusLabel, TYPES } from './labels.ts'
-import { parseScore, SCORE_MAX, SCORE_MIN, sameTitle, similarTitles } from './content.ts'
+import {
+  datesAsked,
+  entryChanges,
+  parseScore,
+  SCORE_MAX,
+  SCORE_MIN,
+  sameTitle,
+  similarTitles,
+  startForStatus,
+} from './content.ts'
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { useEdits } from '../../ui/useEdits.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 
 const STATUSES: ContentEntry['status'][] = ['planned', 'active', 'done', 'dropped']
@@ -30,23 +40,21 @@ function PrecisionDate({
 }) {
   // Точность выводится из самого значения, отдельного поля нет — ровно
   // по той причине, по которой его нет и в модели: забыть невозможно.
-  const [precise, setPrecise] = useState(value !== null && value.length > 7)
+  // Помнится только просьба «Уточнить день», пока дня ещё нет: значение
+  // под полем меняет и синхронизация, и поле показывает его как есть.
+  const [asked, setAsked] = useState(false)
+  const precise = asked || (value !== null && value.length > 7)
 
   function toggle() {
-    if (precise) {
-      // День → месяц: хвост отрезается, месяц остаётся.
-      onChange(value === null ? null : value.slice(0, 7))
-      setPrecise(false)
-    } else {
-      setPrecise(true)
-    }
+    // День → месяц: хвост отрезается, месяц остаётся.
+    if (precise) onChange(value === null ? null : value.slice(0, 7))
+    setAsked(!precise)
   }
 
-  // «Сегодня» ставит день, а не месяц (Р-51): месяц по умолчанию нужен
-  // там, где день забыт, а сегодняшний день известен наверняка.
-  function pickToday(day: string) {
-    setPrecise(true)
-    onChange(day)
+  function pick(next: string | null) {
+    // Стёр день — поле остаётся полем дня, а не превращается в месяц.
+    setAsked(precise)
+    onChange(next)
   }
 
   return (
@@ -56,9 +64,11 @@ function PrecisionDate({
         <input
           type={precise ? 'date' : 'month'}
           value={precise ? (value ?? '') : (value ?? '').slice(0, 7)}
-          onChange={(event) => onChange(event.target.value || null)}
+          onChange={(event) => pick(event.target.value || null)}
         />
-        <TodayButton value={value} onPick={pickToday} />
+        {/* «Сегодня» ставит день, а не месяц (Р-51): месяц по умолчанию нужен
+            там, где день забыт, а сегодняшний день известен наверняка. */}
+        <TodayButton value={value} onPick={onChange} />
         <button type="button" className="btn" onClick={toggle}>
           {precise ? 'Только месяц' : 'Уточнить день'}
         </button>
@@ -74,6 +84,9 @@ function PrecisionDate({
  * по определению (Р-21), и поле для неё не показывается вовсе. Дата
  * окончания спрашивается только у законченного — и остаётся
  * необязательной: у всех перенесённых записей её нет, и это нормально (Р-42).
+ *
+ * Помнит только поменянные поля (`useEdits`): остальные показывают запись,
+ * какая она сейчас, — синхронизация меняет её под открытой формой.
  */
 export function EntryForm({
   draft,
@@ -90,7 +103,8 @@ export function EntryForm({
   /** Правимая запись: о самой себе форма не предупреждает. */
   selfId?: string
   submitLabel: string
-  onSubmit: (draft: EntryDraft) => Promise<void>
+  /** Заведению нужна форма целиком, правке — только `changed`. */
+  onSubmit: (draft: EntryDraft, changed: Partial<EntryDraft>) => Promise<void>
   onCancel?: () => void
   /**
    * Тап по строке «Похожие уже есть» (Р-101): форма закрывается без записи,
@@ -98,14 +112,16 @@ export function EntryForm({
    */
   onOpen?: (id: string) => void
 }) {
-  const [type, setType] = useState(draft.type)
-  const [title, setTitle] = useState(draft.title)
-  const [titleOrig, setTitleOrig] = useState(draft.titleOrig ?? '')
-  const [status, setStatus] = useState(draft.status)
-  const [start, setStart] = useState(draft.start)
-  const [end, setEnd] = useState(draft.end)
-  const [score, setScore] = useState(draft.score === null ? '' : formatScore(draft.score))
-  const [comment, setComment] = useState(draft.comment ?? '')
+  const record: Required<EntryDraft> = {
+    ...draft,
+    titleOrig: draft.titleOrig ?? '',
+    comment: draft.comment ?? '',
+  }
+  const { form, touched, edit, saved } = useEdits({
+    ...record,
+    score: draft.score === null ? '' : formatScore(draft.score),
+  })
+  const { type, title, status, start, end } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
 
@@ -114,20 +130,16 @@ export function EntryForm({
   // «Может, ты про эту?» (Р-101): то, что уже заведено под похожим именем.
   const similar = onOpen ? similarTitles(entries, title, selfId) : []
 
-  const showStart = status !== 'planned'
-  const showEnd = status === 'done' || status === 'dropped'
+  const asked = datesAsked(status)
 
   /**
-   * Смена статуса чинит дату, а не оставляет её в противоречии.
-   *
-   * «К просмотру» с датой начала — это не намерение, а начатое; начатое
-   * без даты потеряет год и уедет в `undated.json` (Р-34). Оба случая
-   * лечатся здесь, а не проверкой на сохранении.
+   * Смена статуса чинит дату, а не оставляет её в противоречии: начатое без
+   * даты потеряет год и уедет в `undated.json` (Р-34). Дату, которая у записи
+   * уже есть, она не трогает — статус можно вернуть обратно.
    */
   function pickStatus(next: ContentEntry['status']) {
-    setStatus(next)
-    if (next === 'planned') setStart(null)
-    else if (start === null) setStart(currentMonth())
+    const recorded = selfId === undefined ? null : record.start
+    edit({ status: next, start: startForStatus(next, start, recorded, currentMonth()) })
   }
 
   /**
@@ -139,20 +151,27 @@ export function EntryForm({
     const clean = title.trim()
     if (!clean) return
 
-    const next: EntryDraft = {
+    const titleOrig = form.titleOrig.trim()
+    const comment = form.comment.trim()
+    const after = {
       type,
       title: clean,
-      ...(titleOrig.trim() ? { titleOrig: titleOrig.trim() } : {}),
-      start: showStart ? start : null,
-      end: showEnd ? end : null,
+      start: asked.start ? start : null,
+      end: asked.end ? end : null,
       status,
-      score: parseScore(score),
-      ...(comment.trim() ? { comment: comment.trim() } : {}),
+      score: parseScore(form.score),
     }
+    const next: EntryDraft = {
+      ...after,
+      ...(titleOrig ? { titleOrig } : {}),
+      ...(comment ? { comment } : {}),
+    }
+    const changed = entryChanges(record, { ...after, titleOrig, comment }, touched)
     void once(async () => {
       setFailure('')
       try {
-        await onSubmit(next)
+        await onSubmit(next, changed)
+        saved()
       } catch (error) {
         setFailure(notSaved(error))
       }
@@ -170,7 +189,7 @@ export function EntryForm({
               type="button"
               className={each.key === type ? 'chip chip--on' : 'chip'}
               aria-pressed={each.key === type}
-              onClick={() => setType(each.key)}
+              onClick={() => edit({ type: each.key })}
             >
               {each.label}
             </button>
@@ -184,7 +203,7 @@ export function EntryForm({
           value={title}
           placeholder="Фрирен"
           autoFocus
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => edit({ title: event.target.value })}
         />
         {duplicate && (
           <small className="field__warn" role="status">
@@ -221,9 +240,9 @@ export function EntryForm({
       <label className="field">
         <span>Оригинальное название</span>
         <input
-          value={titleOrig}
+          value={form.titleOrig}
           placeholder="необязательно"
-          onChange={(event) => setTitleOrig(event.target.value)}
+          onChange={(event) => edit({ titleOrig: event.target.value })}
         />
       </label>
 
@@ -244,23 +263,35 @@ export function EntryForm({
         </div>
       </div>
 
-      {showStart && <PrecisionDate label="Начало" value={start} onChange={setStart} />}
-      {showEnd && <PrecisionDate label="Окончание, если помнишь" value={end} onChange={setEnd} />}
+      {asked.start && (
+        <PrecisionDate label="Начало" value={start} onChange={(value) => edit({ start: value })} />
+      )}
+      {asked.end && (
+        <PrecisionDate
+          label="Окончание, если помнишь"
+          value={end}
+          onChange={(value) => edit({ end: value })}
+        />
+      )}
 
       <label className="field">
         <span>Оценка</span>
         <input
           className="score-input"
-          value={score}
+          value={form.score}
           inputMode="decimal"
           placeholder={`${SCORE_MIN}–${SCORE_MAX}, можно с десятыми`}
-          onChange={(event) => setScore(event.target.value)}
+          onChange={(event) => edit({ score: event.target.value })}
         />
       </label>
 
       <label className="field">
         <span>Комментарий</span>
-        <textarea rows={3} value={comment} onChange={(event) => setComment(event.target.value)} />
+        <textarea
+          rows={3}
+          value={form.comment}
+          onChange={(event) => edit({ comment: event.target.value })}
+        />
       </label>
 
       <div className="form__actions">

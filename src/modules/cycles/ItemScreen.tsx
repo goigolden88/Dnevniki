@@ -10,7 +10,10 @@ import {
   type DateStr,
 } from '../../shared/core/dates.ts'
 import type { CycleEvent } from '../../app/model.ts'
+import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { changedFields } from '../../ui/edits.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { useEdits } from '../../ui/useEdits.ts'
 import type { CycleState } from './cycles.ts'
 import { knownGroups, lastPrice, MIN_INTERVALS, spent } from './cycles.ts'
 import { CategoryField, GroupField } from './CategoryField.tsx'
@@ -135,7 +138,7 @@ export function ItemScreen() {
               интервал — задай его руками ниже, позиция заработает сразу.
             </p>
           )}
-          <Divergence state={state} onUseHistory={() => cycles.updateItem(id, { intervalDays: null })} />
+          <Divergence state={state} onUseHistory={() => cycles.patchItem(id, { intervalDays: null })} />
         </section>
       )}
 
@@ -158,17 +161,18 @@ export function ItemScreen() {
       />
 
       <ItemForm
+        key={id}
         draft={{
           name: state.item.name,
           cat: state.item.cat,
           intervalDays: state.item.intervalDays,
-          ...(state.item.group === undefined ? {} : { group: state.item.group }),
-          ...(state.item.note === undefined ? {} : { note: state.item.note }),
+          group: state.item.group ?? '',
         }}
         groups={knownGroups(cycles.items)}
         categories={cycles.catNames}
         archived={state.item.archived === true}
-        onSave={(patch) => cycles.updateItem(id, patch)}
+        onSave={(changed) => cycles.updateItem(id, changed)}
+        onArchive={(on) => cycles.patchItem(id, { archived: on })}
         onRemove={(withMarks) => cycles.removeItem(id, withMarks)}
         name={state.item.name}
         marks={marks.length}
@@ -475,6 +479,14 @@ function AddMark({
   )
 }
 
+/** Поля позиции, которые правит форма. Заметку она не знает и не трогает. */
+type ItemFields = Required<Omit<ItemDraft, 'note'>>
+
+/**
+ * Правка позиции. Помнит только поменянные поля (`useEdits`): остальные
+ * показывают запись, какая она сейчас, — «Считать по истории» и синхронизация
+ * меняют её под формой.
+ */
 function ItemForm({
   draft,
   archived,
@@ -483,39 +495,52 @@ function ItemForm({
   groups,
   categories,
   onSave,
+  onArchive,
   onRemove,
 }: {
-  draft: ItemDraft
+  draft: ItemFields
   archived: boolean
   name: string
   /** Сколько у позиции живых отметок: от этого зависит, о чём спросить при удалении. */
   marks: number
   groups: string[]
   categories: string[]
-  onSave: (patch: Partial<ItemDraft & { archived: boolean }>) => Promise<void>
+  onSave: (changed: Partial<ItemFields>) => Promise<void>
+  onArchive: (on: boolean) => Promise<void>
   onRemove: (withMarks: boolean) => Promise<void>
 }) {
   const navigate = useNavigate()
   const [asking, setAsking] = useState(false)
-  const [form, setForm] = useState({
-    name: draft.name,
-    cat: draft.cat,
-    group: draft.group ?? '',
-    interval: draft.intervalDays === null ? '' : String(draft.intervalDays),
+  const { form, touched, edit, saved } = useEdits({
+    ...draft,
+    intervalDays: draft.intervalDays === null ? '' : String(draft.intervalDays),
   })
+  const { busy, once } = useOnce()
+  const [failure, setFailure] = useState('')
 
+  /** Одна запись за раз, сбой оставляет набранное и строку под формой (Я-49 ядра). */
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
     const trimmed = form.name.trim()
     if (!trimmed) return
 
-    const parsed = Number(form.interval)
+    const parsed = Number(form.intervalDays)
     const intervalDays =
-      form.interval.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : null
+      form.intervalDays.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : null
 
-    // Пустая группа записывается пустой строкой, а не пропускается:
+    // Стёртая группа записывается пустой строкой, а не пропускается:
     // иначе куст нельзя было бы расформировать, только переименовать.
-    void onSave({ name: trimmed, cat: form.cat.trim(), group: form.group.trim(), intervalDays })
+    const after = { name: trimmed, cat: form.cat.trim(), group: form.group.trim(), intervalDays }
+    const changed = changedFields(draft, after, touched)
+    void once(async () => {
+      setFailure('')
+      try {
+        await onSave(changed)
+        saved()
+      } catch (error) {
+        setFailure(notSaved(error))
+      }
+    })
   }
 
   function remove(withMarks: boolean) {
@@ -537,40 +562,45 @@ function ItemForm({
       <form className="form" onSubmit={submit}>
         <label className="field">
           <span>Название</span>
-          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input value={form.name} onChange={(e) => edit({ name: e.target.value })} />
         </label>
 
         <CategoryField
           value={form.cat}
           options={categories}
-          onChange={(cat) => setForm({ ...form, cat })}
+          onChange={(cat) => edit({ cat })}
         />
 
         <GroupField
           value={form.group}
           options={groups}
-          onChange={(group) => setForm({ ...form, group })}
+          onChange={(group) => edit({ group })}
         />
 
         <label className="field">
           <span>Интервал, дней</span>
           <input
-            value={form.interval}
-            onChange={(e) => setForm({ ...form, interval: e.target.value })}
+            value={form.intervalDays}
+            onChange={(e) => edit({ intervalDays: e.target.value })}
             inputMode="numeric"
             placeholder="по истории"
           />
         </label>
 
         <div className="form__actions">
-          <button type="submit" className="btn btn--primary">
+          <button type="submit" className="btn btn--primary" disabled={busy}>
             Сохранить
           </button>
         </div>
+        {failure && (
+          <p className="error" role="alert">
+            {failure}
+          </p>
+        )}
       </form>
 
       <div className="row row--end">
-        <button type="button" className="btn" onClick={() => void onSave({ archived: !archived })}>
+        <button type="button" className="btn" onClick={() => void onArchive(!archived)}>
           {archived ? 'Вернуть из архива' : 'В архив'}
         </button>
         <button type="button" className="btn btn--danger" onClick={ask}>

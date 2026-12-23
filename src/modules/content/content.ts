@@ -33,6 +33,7 @@ import {
 } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
 import type { ContentEntry } from '../../app/model.ts'
+import { changedFields } from '../../ui/edits.ts'
 
 export type EntryType = ContentEntry['type']
 export type EntryStatus = ContentEntry['status']
@@ -160,7 +161,7 @@ export function watching(entries: readonly ContentEntry[]): ContentEntry[] {
 }
 
 /** Досмотрено или брошено. */
-export function isFinished(entry: ContentEntry): boolean {
+export function isFinished(entry: Pick<ContentEntry, 'status'>): boolean {
   return entry.status === 'done' || entry.status === 'dropped'
 }
 
@@ -303,6 +304,84 @@ export function finishPatch(
  */
 export function reopenPatch(end: ContentEntry['end']): Pick<ContentEntry, 'status' | 'end'> {
   return { status: 'active', end }
+}
+
+// ─── Правка записи ─────────────────────────────────────────────────────────
+
+/** Что правят у записи форма и кнопки. */
+export type EntryFields = Pick<
+  ContentEntry,
+  'type' | 'title' | 'titleOrig' | 'start' | 'end' | 'status' | 'score' | 'comment'
+>
+
+/**
+ * Запись после правки. В `fields` — только изменённое: «Досмотрел» присылает
+ * статус и окончание, и комментарий с оригинальным названием остаются.
+ * Стёртый текст приходит пустой строкой, и тогда поля в записи нет совсем.
+ */
+export function editedEntry(current: ContentEntry, fields: Partial<EntryFields>): ContentEntry {
+  const next: ContentEntry = { ...current, ...fields }
+  if ('titleOrig' in fields && !fields.titleOrig) delete next.titleOrig
+  if ('comment' in fields && !fields.comment) delete next.comment
+  return next
+}
+
+/**
+ * Начало в форме после смены статуса.
+ *
+ * У записи начало есть (`recorded`) — оно не трогается: статус туда и обратно
+ * возвращает прежнюю дату, а у «к просмотру» её уберёт сохранение
+ * (`entryChanges`). Начала в записи нет — «к просмотру» его и не получает
+ * (Р-21), а начатое получает `month`: без даты запись потеряла бы год (Р-34).
+ */
+export function startForStatus(
+  next: EntryStatus,
+  start: string | null,
+  recorded: string | null,
+  month: string,
+): string | null {
+  if (recorded !== null) return start
+  if (next === 'planned') return null
+  return start ?? month
+}
+
+/** Какие даты спрашивает форма: у «к просмотру» — никаких (Р-21), конец — у законченного. */
+export function datesAsked(status: EntryStatus): { start: boolean; end: boolean } {
+  return { start: status !== 'planned', end: isFinished({ status }) }
+}
+
+/**
+ * Что записать из формы: поменянные поля и даты, которых у нового статуса
+ * нет. Статус прежний — спрятанная дата не трогается: человек её не видел,
+ * и менять её он не просил.
+ */
+export function entryChanges(
+  record: EntryFields,
+  after: EntryFields,
+  touched: readonly (keyof EntryFields)[],
+): Partial<EntryFields> {
+  const asked = datesAsked(after.status)
+  const dates = (['start', 'end'] as const).filter((key) => !asked[key])
+  const clean: EntryFields = { ...after }
+  for (const key of dates) clean[key] = null
+
+  const seen = touched.filter((key) => !dates.some((date) => date === key))
+  const moved = after.status !== record.status
+  return changedFields(record, clean, moved ? [...seen, ...dates] : seen)
+}
+
+/**
+ * Записи для списков, пока у части из них открыта форма (`editing` — какими
+ * они были при открытии). Место в списке — по той записи: сменившийся статус
+ * или месяц, с другого устройства или этим же сохранением, перенёс бы
+ * карточку в другой блок, и форма с набранным закрылась бы. Удалённая
+ * уходит сразу.
+ */
+export function placedEntries(
+  entries: readonly ContentEntry[],
+  editing: ReadonlyMap<string, ContentEntry>,
+): ContentEntry[] {
+  return entries.map((entry) => editing.get(entry.id) ?? entry)
 }
 
 // ─── Просмотренное без оценки ──────────────────────────────────────────────

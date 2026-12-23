@@ -316,6 +316,39 @@ async function askedRemoval(what, press, count) {
   )
 }
 
+/**
+ * Запись, какой она лежит в базе, — по полю и значению, без надгробий.
+ * На экране «поля нет» и «поле пустое» выглядят одинаково.
+ */
+function stored(store, field, value) {
+  return run(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('dnevniki')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const all = request.result.transaction(${JSON.stringify(store)}).objectStore(${JSON.stringify(store)}).getAll()
+      all.onerror = () => reject(all.error)
+      all.onsuccess = () => {
+        request.result.close()
+        resolve(all.result.find((each) => !each.deleted && each[${JSON.stringify(field)}] === ${JSON.stringify(value)}) ?? null)
+      }
+    }
+  })`)
+}
+
+/** Удаляет заведённое ради проверки: вопрос подтверждается сам. */
+async function confirmed(press) {
+  await act(`window.smokeConfirm ??= window.confirm
+    window.confirm = () => true;
+    ${press}`)
+  await sleep(800)
+  await run('window.confirm = window.smokeConfirm')
+}
+
+/** Поле формы по подписи: `name` — начало подписи. */
+const fieldOf = (name) => `[...document.querySelectorAll('form .field')]
+  .find((el) => el.querySelector('span')?.textContent.startsWith(${JSON.stringify(name)}))
+  ?.querySelector('input, textarea')`
+
 // ─── Сценарий ──────────────────────────────────────────────────────────────
 
 /**
@@ -577,6 +610,53 @@ async function scenario() {
   await go('/health/summary')
   const summary = await screen()
   check('сводка для врача собирается', has(summary, 'Хронология'))
+
+  // Правка болезни: кнопка рядом с формой меняет запись, «Сохранить» её
+  // не возвращает, набранное держится, стёртая заметка пропадает.
+  await go('/health')
+  await act(`byText('button', 'Завести эпизод')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба правки')
+    set(${fieldOf('Заметка')}, 'заметка на стирание')
+    byText('button', 'Завести')?.click()
+  `)
+  await sleep(800)
+  await act(`byText('a', 'Проба правки')?.click()`)
+  await sleep(800)
+  await act(`set(${fieldOf('Что за эпизод')}, 'Проба правки, новая')`)
+  await sleep(200)
+  await act(`byText('button', 'Выздоровел сегодня')?.click()`)
+  await sleep(800)
+  const closedForm = await run(`JSON.stringify({
+    title: ${fieldOf('Что за эпизод')}?.value,
+    end: ${fieldOf('Окончание')}?.value,
+  })`)
+  check(
+    'после «Выздоровел сегодня» в «Правке» сегодня, набранное название цело',
+    closedForm === JSON.stringify({ title: 'Проба правки, новая', end: todayValue }),
+    closedForm,
+  )
+  const closedEpisode = await stored('episodes', 'title', 'Проба правки')
+  check(
+    '«Выздоровел сегодня» заметку не трогает',
+    closedEpisode?.note === 'заметка на стирание' && closedEpisode?.end === todayValue,
+    JSON.stringify(closedEpisode),
+  )
+  await act(`set(${fieldOf('Заметка')}, '')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  const savedEpisode = await stored('episodes', 'title', 'Проба правки, новая')
+  check(
+    'после «Сохранить» болезнь закрыта, стёртой заметки нет',
+    savedEpisode?.end === todayValue &&
+      !('note' in savedEpisode) &&
+      has(await screen(), 'Снова открыть') &&
+      !has(await screen(), 'заметка на стирание'),
+    JSON.stringify(savedEpisode),
+  )
+  await confirmed(`byText('button', 'Удалить')?.click()`)
 
   // Правка тренировки и измерения: тап по записи — та же форма, запись та же.
   await go('/health')
@@ -952,6 +1032,158 @@ async function scenario() {
       opened?.more === true,
     JSON.stringify(opened),
   )
+
+  // Правка записи: статус туда и обратно дат не меняет, стёртое пропадает,
+  // а кнопка чужого текста не трогает. Обе записи заведены и удалены здесь.
+  await go('/content')
+  await act(`byText('button', 'Добавить запись')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба статуса')
+    set(${fieldOf('Оригинальное')}, 'Status Probe')
+    set(${fieldOf('Комментарий')}, 'на стирание')
+    byText('form button', 'просмотрено')?.click()
+  `)
+  await sleep(300)
+  await act(`byText('form button', 'Уточнить день')?.click()`)
+  await sleep(300)
+  await act(`set(${fieldOf('Начало')}, '2023-05-14')`)
+  await sleep(300)
+  await act(`byText('form button', 'Добавить')?.click()`)
+  await sleep(800)
+  const probed = await stored('content', 'title', 'Проба статуса')
+  /** Открывает «Правку» пробной записи: она сама, из какого бы года ни была. */
+  const editProbe = async () => {
+    await go('/content')
+    await go(`/content?open=${probed?.id}`)
+    await sleep(300)
+    await act(`byText('.cycle--focus button', 'Правка')?.click()`)
+    await sleep(400)
+  }
+  await editProbe()
+  await act(`byText('form button', 'к просмотру')?.click()`)
+  await sleep(300)
+  const plannedForm = await run(`${fieldOf('Начало')} === undefined`)
+  await act(`byText('form button', 'просмотрено')?.click()`)
+  await sleep(300)
+  const startBack = await run(`${fieldOf('Начало')}?.value ?? null`)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  const roundTrip = await stored('content', 'title', 'Проба статуса')
+  check(
+    'статус «к просмотру» и обратно — дата начала прежняя, текст цел',
+    plannedForm === true &&
+      startBack === '2023-05-14' &&
+      roundTrip?.start === '2023-05-14' &&
+      roundTrip?.status === 'done' &&
+      roundTrip?.comment === 'на стирание' &&
+      roundTrip?.titleOrig === 'Status Probe',
+    `в поле ${startBack}; ${JSON.stringify(roundTrip)}`,
+  )
+
+  // Сбой записи со сменой статуса: карточка не уезжает, набранное на месте.
+  await editProbe()
+  await act(`byText('form button', 'брошено')?.click()`)
+  await sleep(200)
+  await act(`
+    set(${fieldOf('Комментарий')}, 'набрано до сбоя')
+    window.smokePut = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = () => { throw new Error('сбой прогона') }
+  `)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  await run('void (IDBObjectStore.prototype.put = window.smokePut)')
+  const afterFailure = await run(`${fieldOf('Комментарий')}?.value ?? null`)
+  check(
+    'сбой записи — набранное остаётся в форме, причина под ней',
+    afterFailure === 'набрано до сбоя' && has(await screen(), 'не записалось'),
+    `в поле ${afterFailure}`,
+  )
+
+  await editProbe()
+  await act(`
+    set(${fieldOf('Комментарий')}, '')
+    set(${fieldOf('Оригинальное')}, '')
+  `)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  const erased = await stored('content', 'title', 'Проба статуса')
+  check(
+    'стёртые комментарий и оригинальное название пропали из записи',
+    erased !== null && !('comment' in erased) && !('titleOrig' in erased) && erased.start === '2023-05-14',
+    JSON.stringify(erased),
+  )
+  const probeCard = (title) => `[...document.querySelectorAll('li.cycle')]
+    .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  await confirmed(`document.querySelector('.cycle--focus .btn--danger')?.click()`)
+
+  await go('/content')
+  await act(`byText('button', 'Добавить запись')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба кнопки')
+    set(${fieldOf('Комментарий')}, 'остаётся')
+    byText('form button', 'Добавить')?.click()
+  `)
+  await sleep(800)
+  await act(`const card = ${probeCard('Проба кнопки')}
+    card?.querySelector('.mark')?.click()`)
+  await sleep(800)
+  const pressedDone = await stored('content', 'title', 'Проба кнопки')
+  check(
+    '«Досмотрел» комментарий не трогает',
+    pressedDone?.status === 'done' && pressedDone?.comment === 'остаётся',
+    JSON.stringify(pressedDone),
+  )
+  await act(`const card = ${probeCard('Проба кнопки')}
+    card?.querySelector('.cycle__name')?.click()`)
+  await sleep(300)
+  await confirmed(`const card = ${probeCard('Проба кнопки')}
+    card?.querySelector('.btn--danger')?.click()`)
+
+  // ─ Позиция: «Считать по истории», потом правка названия — интервал не
+  // возвращается. Четыре отметки — столько нужно, чтобы история дала срок.
+  await go('/')
+  await act(`byText('button', 'Добавить позицию')?.click()`)
+  await sleep(300)
+  await act(`
+    set(document.querySelector('form input'), 'Проба интервала')
+    const interval = [...document.querySelectorAll('form input')].find((el) => el.placeholder === 'по истории')
+    set(interval, '30')
+    byText('button', 'Добавить')?.click()
+  `)
+  await sleep(600)
+  await act(`byText('a', 'Проба интервала')?.click()`)
+  await sleep(800)
+  for (const day of ['2026-01-01', '2026-03-01', '2026-05-01', '2026-07-01']) {
+    await act(`set([...document.querySelectorAll('input[type=date]')].at(-1), '${day}')`)
+    await sleep(200)
+    await act(`byText('button', 'Добавить')?.click()`)
+    await sleep(400)
+  }
+  await act(`set(${fieldOf('Название')}, 'Проба интервала, новая')`)
+  await sleep(200)
+  await act(`byText('button', 'Считать по истории')?.click()`)
+  await sleep(600)
+  const byHistory = await run(`JSON.stringify({
+    name: ${fieldOf('Название')}?.value,
+    interval: ${fieldOf('Интервал')}?.value,
+  })`)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(600)
+  const savedItem = await stored('items', 'name', 'Проба интервала, новая')
+  check(
+    'после «Считать по истории» и «Сохранить» интервал — по истории',
+    byHistory === JSON.stringify({ name: 'Проба интервала, новая', interval: '' }) &&
+      savedItem?.intervalDays === null,
+    `в форме ${byHistory}; ${JSON.stringify(savedItem)}`,
+  )
+  await act(`byText('button', 'Удалить')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Удалить и отметки')?.click()`)
+  await sleep(800)
 
   // ─ Удаление позиции вместе с отметками (Р-74): пробная уходит и из ленты.
   await go('/')
