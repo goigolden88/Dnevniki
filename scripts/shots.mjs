@@ -44,11 +44,12 @@ const ZONE = 'Europe/Moscow'
  * Экраны. `name` — начало имени файла и слово для запуска части; `route` —
  * адрес. Экран одной записи адреса заранее не знает: `link` — начало адреса
  * ссылки, `from` — экран, на котором берётся первая такая. `tap` — кнопка,
- * которую нажать, открыв экран: первая с такой надписью. `fill` — шаги
- * ввода, который не поймут: в кадре замечания под полями, в базу ничего не
- * пишется. Такие экраны снимаются только как открылись, зато в обеих темах.
+ * которую нажать, открыв экран: первая с такой надписью. `form` — кнопка,
+ * которая раскрывает форму: в кадре форма, в базу ничего не пишется. `fill` —
+ * шаги ввода, который не поймут: в кадре замечания под полями, в базу тоже
+ * ничего. Такие экраны снимаются только как открылись, зато в обеих темах.
  *
- * Экраны с `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
+ * Экраны с `form` и `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
  * помнит, и чужие таблицы попали бы в кадр.
  */
 const SCREENS = [
@@ -97,6 +98,7 @@ const SCREENS = [
        press('Записать', document.querySelector('[placeholder="низ"]').closest('form'))`,
     ],
   },
+  { name: 'health-new', route: '/health', form: 'Завести эпизод' },
   { name: 'health', route: '/health' },
   { name: 'health-summary', route: '/health/summary' },
   {
@@ -150,18 +152,6 @@ const KNOWN = [
   { screen: 'health', widths: [320], element: 'td.muted «Новый круг вокруг парка»' },
   { screen: 'health', widths: [320], element: 'button.link-btn «×»' },
   { screen: 'health', widths: [320], element: 'a.tab «Лента»' },
-  // «Хронология»: сроки эпизода не переносятся и раздвигают таблицу.
-  { screen: 'health-summary', widths: [320, 360, 390], element: 'страница' },
-  { screen: 'health-summary', widths: [320, 360, 390], element: 'span.muted «диагноз: врач»' },
-  { screen: 'health-summary', widths: [320, 360, 390], element: 'span.muted «диагноз: сам»' },
-  { screen: 'health-summary', widths: [320, 360, 390], element: 'a.tab «Лента»' },
-  // «Правка»: «Добавить» у поля нового симптома.
-  { screen: 'episode', widths: [320, 360], element: 'страница' },
-  { screen: 'episode', widths: [320, 360], element: 'button.btn «Добавить»' },
-  { screen: 'episode', widths: [320, 360], element: 'a.tab «Лента»' },
-  { screen: 'episode-notes', widths: [320, 360], element: 'страница' },
-  { screen: 'episode-notes', widths: [320, 360], element: 'button.btn «Добавить»' },
-  { screen: 'episode-notes', widths: [320, 360], element: 'a.tab «Лента»' },
   // «Быстрые кнопки»: названия вещей наезжают на цену.
   { screen: 'settings', widths: [320], element: 'span.quick__item «Смена постельного белья»' },
   { screen: 'settings', widths: [320], element: 'span.quick__item «Картридж, первая ступень»' },
@@ -461,8 +451,8 @@ const files = []
 const theme = (value) =>
   send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 
-/** Нажимает первую кнопку с такой надписью — «Досмотрел» оставляет «Отменить». */
-async function press(label) {
+/** Нажимает первую кнопку с такой надписью и ждёт, что на экране появится `expected`. */
+async function press(label, expected) {
   const found = await run(`(() => {
     const button = [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(label)})
     button?.click()
@@ -470,7 +460,26 @@ async function press(label) {
   })()`)
   if (!found) throw new Error(`нет кнопки «${label}»`)
   await settle()
-  if (!(await run(`Boolean(document.querySelector('.after-tap'))`))) throw new Error(`после «${label}» нет «Отменить»`)
+  if (!(await run(`Boolean(document.querySelector('${expected}'))`))) throw new Error(`после «${label}» нет ${expected}`)
+}
+
+/**
+ * Замер с названиями в 48 букв без пробелов: слово переносится, а не
+ * раздвигает экран. Подменяется надпись на экране, а не запись в базе, —
+ * после замера она возвращается, и снимок остаётся с настоящей.
+ */
+async function measureLong(width) {
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b')`
+  await run(`${names}.forEach((el) => {
+    el.dataset.was = el.firstChild.data
+    el.firstChild.data = 'Щ'.repeat(48)
+  })`)
+  const found = await onPage(measure, width)
+  await run(`${names}.forEach((el) => {
+    el.firstChild.data = el.dataset.was
+    delete el.dataset.was
+  })`)
+  return found
 }
 
 /**
@@ -500,9 +509,11 @@ async function visit(screen) {
   where = screen.name
   await resize(360, 800)
   await open(await routeOf(screen))
-  if (screen.tap) await press(screen.tap)
+  // «Досмотрел» оставляет на месте записи «Отменить».
+  if (screen.tap) await press(screen.tap, '.after-tap')
+  if (screen.form) await press(screen.form, 'form')
   if (screen.fill) await fillIn(screen.fill)
-  const staged = Boolean(screen.tap || screen.fill)
+  const staged = Boolean(screen.tap || screen.form || screen.fill)
   const folds = (await run(`document.querySelectorAll('.fold__btn').length`)) > 0
 
   for (const view of folds && !staged ? ['open', 'unfolded'] : ['open']) {
@@ -511,6 +522,9 @@ async function visit(screen) {
     for (const width of WIDTHS) {
       await resize(width, 800)
       for (const each of await onPage(measure, width)) violations.push({ screen: screen.name, view, width, ...each })
+      for (const each of await measureLong(width)) {
+        violations.push({ screen: screen.name, view: `${view}, длинные названия`, width, ...each })
+      }
       if (!SHOT_WIDTHS[view].includes(width)) continue
       const file = `${where}-${width}.png`
       const height = await shoot(file, width)
