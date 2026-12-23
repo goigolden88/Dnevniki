@@ -94,8 +94,17 @@
   gap: 12px;
 }
 
+/* Длинное слово без пробелов переносится, а не раздвигает экран. */
 .cycle__name {
+  min-width: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* `break-word`, а не `anywhere`: заголовок рядом с кнопками шапки
+   не должен сжиматься до буквы. */
+.screen-head h1 {
+  overflow-wrap: break-word;
 }
 
 .cycle__cat {
@@ -277,6 +286,13 @@
   font-size: 16px;
 }
 
+/* Текстовому полю в ряду без переноса это не нужно: оно выталкивало
+   кнопку за край — «Добавить» у симптома на телефоне. Где перенос есть,
+   сосед уходит на следующую строку, и поле остаётся широким. */
+.row:not(.row--wrap) input:not([type='date']):not([type='month']) {
+  min-width: 0;
+}
+
 /* Карточка на экране позиции — без рамки, она там одна на весь блок. */
 .block.cycle {
   padding: 12px 14px;
@@ -373,6 +389,36 @@
 .spending td.num {
   margin-left: auto;
   white-space: nowrap;
+}
+
+/* «Сводка для врача» — тем же приёмом: дни и даты болезни уходят под
+   название. Линия — у строки целиком, а не у каждой её половины. */
+.summary,
+.summary tbody {
+  display: block;
+}
+
+.summary tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.summary td {
+  min-width: 0;
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary td:first-child {
+  flex: 1 0 55%;
+}
+
+.summary td.num {
+  margin-left: auto;
+  padding-left: 0;
 }
 
 /* Чипы — `.chips`, `.chip`, `.chip--on` — каркаса ядра (Я-50 «FamilyCore»).
@@ -817,9 +863,12 @@
     break-inside: avoid;
   }
 
+  .summary tr {
+    break-inside: avoid;
+  }
+
   .summary td {
     padding: 6px 0;
-    vertical-align: top;
   }
 }
 
