@@ -226,7 +226,8 @@ export type HealthStats = {
   medianDays: number | null
   longestDays: number | null
   /**
-   * Промежутки здоровья: от конца одного эпизода до начала следующего.
+   * Промежутки здоровья: от самого позднего конца прежних эпизодов
+   * до начала следующего. После незакрытого эпизода промежутков нет.
    *
    * Только между эпизодами. Время после последнего эпизода сюда не входит
    * и войти не может: промежуток нечем закрыть, следующего эпизода нет.
@@ -305,17 +306,29 @@ export function healthStats(
     }
   }
 
-  // Промежуток здоровья — от конца одного эпизода до начала следующего.
-  // Наложение (следующий начался раньше, чем кончился прошлый) даёт ноль:
-  // болеть двумя вещами разом можно, а отрицательного здоровья не бывает.
+  // Промежуток здоровья — от самого позднего конца среди всех прежних
+  // эпизодов до начала следующего: короткая болезнь внутри длинной здоровья
+  // не начинает. Наложение (следующий начался раньше, чем кончились прежние)
+  // даёт ноль: отрицательного здоровья не бывает. После незакрытого
+  // промежутков нет: здоровья с тех пор не было.
+  //
+  // Прежние берутся и до начала периода: болезнь с декабря по март идёт и в
+  // новом году. Сам промежуток — только между двумя эпизодами периода.
   const gaps: number[] = []
-  for (let i = 1; i < taken.length; i++) {
-    const previous = taken[i - 1]
-    const next = taken[i]
+  const history = liveEpisodes(episodes)
+    .filter((episode) => inPeriod(episode, period.to === undefined ? {} : { to: period.to }))
+    .sort((a, b) => a.start.localeCompare(b.start))
+  let latest: DateStr | null = null
+  for (let i = 1; i < history.length; i++) {
+    const previous = history[i - 1]
+    const next = history[i]
     if (!previous || !next) continue
+    if (previous.end === null) break
     const finish = endOf(previous)
+    // Конец есть, но не читается: сколько прошло после него, неизвестно.
     if (finish === null) continue
-    gaps.push(Math.max(daysBetween(finish, next.start), 0))
+    if (latest === null || finish > latest) latest = finish
+    if (inPeriod(previous, period)) gaps.push(Math.max(daysBetween(latest, next.start), 0))
   }
 
   // Сколько дней здоровья идёт прямо сейчас. Считается от самого позднего

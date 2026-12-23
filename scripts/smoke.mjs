@@ -739,7 +739,7 @@ async function scenario() {
   const measured = await screen()
   check(
     'поправленное измерение — «Сейчас» с новым значением',
-    weighed === '80' && has(measured, 'Сейчас 78.5 кг') && !has(measured, '80 кг'),
+    weighed === '80' && has(measured, 'Сейчас 78,5 кг') && !has(measured, '80 кг'),
     `в форме было ${weighed}; ${line(measured, 'Сейчас')}`,
   )
 
@@ -802,7 +802,7 @@ async function scenario() {
   await go('/feed')
   await sleep(300)
   await act(`const row = [...document.querySelectorAll('.feed__row')]
-      .find((each) => each.textContent.includes('78.5'))
+      .find((each) => each.textContent.includes('78,5'))
     row?.click()`)
   await sleep(900)
   const weighedOpen = await run(`document.querySelector('td form input[placeholder="кг"]')?.value ?? ''`)

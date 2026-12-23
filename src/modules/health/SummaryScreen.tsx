@@ -1,7 +1,15 @@
 import { Link } from 'react-router-dom'
 import { formatDate } from '../../shared/core/dates.ts'
 import { healthStats, series } from './health.ts'
-import { episodeText, measureText, sourceText, statsText, symptomNames } from './labels.ts'
+import {
+  changeText,
+  episodeText,
+  measureText,
+  rangeText,
+  sourceText,
+  statsText,
+  symptomNames,
+} from './labels.ts'
 import { useHealth } from './useHealth.ts'
 
 /**
@@ -59,8 +67,8 @@ export function SummaryScreen() {
             {weight && (
               <p>
                 Вес: {measureText('weight', weight.last.value)} на {formatDate(weight.last.date)},
-                за наблюдение {weight.delta >= 0 ? '+' : ''}
-                {weight.delta} кг (размах {weight.min}–{weight.max}).
+                за наблюдение {changeText('weight', weight.delta)} (размах{' '}
+                {rangeText(weight.min, weight.max)}).
               </p>
             )}
             {pressure && (

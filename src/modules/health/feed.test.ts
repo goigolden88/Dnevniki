@@ -166,7 +166,7 @@ describe('sessionFeed', () => {
   it('вид по тегу, длительность и дистанция в подписи', () => {
     const feed = sessionFeed(sessions, tags)
     expect(feed.map((each) => [each.title, each.detail])).toEqual([
-      ['бег', '40 мин · 7.5 км'],
+      ['бег', '40 мин · 7,5 км'],
       ['Вид не найден', ''],
     ])
   })
@@ -181,6 +181,6 @@ describe('sessionFeed', () => {
   it('markdown — новыми сверху', () => {
     const text = sessionMarkdown(sessions, tags)
     expect(text.indexOf('05.09.2026')).toBeLessThan(text.indexOf('04.09.2026'))
-    expect(text).toContain('- 04.09.2026 — бег · 40 мин · 7.5 км')
+    expect(text).toContain('- 04.09.2026 — бег · 40 мин · 7,5 км')
   })
 })

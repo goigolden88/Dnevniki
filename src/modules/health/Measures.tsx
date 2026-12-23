@@ -2,7 +2,16 @@ import { Fragment, useState, type FormEvent } from 'react'
 import { formatDate, formatDateLoose, isDateStr, today } from '../../shared/core/dates.ts'
 import type { Measure } from '../../app/model.ts'
 import { metricsOf, RECENT_LIMIT, recentWithFocus, resolveMetric, series } from './health.ts'
-import { measureText, METRICS, metricLabel, metricUnit, NOTES, parseNumber } from './labels.ts'
+import {
+  changeText,
+  measureText,
+  METRICS,
+  metricLabel,
+  metricUnit,
+  NOTES,
+  parseNumber,
+  rangeText,
+} from './labels.ts'
 import { Chart } from './Chart.tsx'
 import { ScrollRow } from './ScrollRow.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
@@ -154,10 +163,8 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
           <p className="muted">
             Сейчас {measureText(metric, row.last.value, row.last.value2)}, от{' '}
             {formatDate(row.first.date)}{' '}
-            {row.delta === 0
-              ? 'без изменений'
-              : `${row.delta > 0 ? '+' : ''}${row.delta} ${metricUnit(metric)}`.trim()}
-            . Размах {row.min}–{row.max}.
+            {row.delta === 0 ? 'без изменений' : changeText(metric, row.delta)}. Размах{' '}
+            {rangeText(row.min, row.max)}.
           </p>
         </>
       )}

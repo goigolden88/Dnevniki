@@ -266,6 +266,36 @@ describe('healthStats', () => {
     expect(stats.averageGap).toBeNull()
   })
 
+  it('короткая болезнь внутри длинной: промежуток — от самого позднего конца', () => {
+    const inside = [
+      episode({ id: 'a', start: '2026-01-01', end: '2026-03-31' }),
+      episode({ id: 'b', start: '2026-02-01', end: '2026-02-05' }),
+      episode({ id: 'c', start: '2026-06-01', end: '2026-06-03' }),
+    ]
+    expect(healthStats(inside, {}, NOW).gaps).toEqual([0, 62])
+  })
+
+  it('после незакрытой болезни промежутков нет, сколько бы коротких ни прошло', () => {
+    const open = [
+      episode({ id: 'a', start: '2026-01-01', end: null }),
+      episode({ id: 'b', start: '2026-02-01', end: '2026-02-05' }),
+      episode({ id: 'c', start: '2026-06-01', end: '2026-06-03' }),
+    ]
+    expect(healthStats(open, {}, NOW).gaps).toEqual([])
+  })
+
+  it('длинная болезнь с прошлого года видна и в промежутках этого', () => {
+    const period = { from: '2026-01-01', to: '2026-12-31' }
+    const short = [
+      episode({ id: 'b', start: '2026-02-01', end: '2026-02-05' }),
+      episode({ id: 'c', start: '2026-06-01', end: '2026-06-03' }),
+    ]
+    const long = (end: string | null) => episode({ id: 'a', start: '2025-12-01', end })
+    // Промежуток один — между эпизодами года, от конца длинной.
+    expect(healthStats([long('2026-03-31'), ...short], period, NOW).gaps).toEqual([62])
+    expect(healthStats([long(null), ...short], period, NOW).gaps).toEqual([])
+  })
+
   it('раскладывает по месяцам — двенадцать чисел с января', () => {
     const stats = healthStats(year, {}, NOW)
     expect(stats.byMonth).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
