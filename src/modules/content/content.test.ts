@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   contentInPeriod,
+  finishedInPeriod,
   contentStats,
   editedEntry,
   entryChanges,
@@ -1033,5 +1034,35 @@ describe('contentInPeriod — Р-89', () => {
       september,
     )
     expect(result).toEqual({ started: 0, done: 0, dropped: 0, monthOnly: 0 })
+  })
+})
+
+describe('finishedInPeriod — Р-105', () => {
+  const week = { from: '2026-09-28', to: '2026-10-04' }
+  const september = { from: '2026-09-01', to: '2026-09-30' }
+
+  it('по дню окончания, края включены; начало — любое и никакого', () => {
+    const entries = [
+      entry({ id: 'a', start: '2025-03', end: '2026-09-28', status: 'done' }),
+      entry({ id: 'b', start: null, end: '2026-10-04', status: 'done' }),
+      entry({ id: 'c', start: '2026-09-28', end: '2026-10-05', status: 'done' }),
+    ]
+    expect(finishedInPeriod(entries, week)).toBe(2)
+  })
+
+  it('месяц окончания — только в промежуток, где лежит целиком', () => {
+    const entries = [entry({ id: 'a', start: '2026-08', end: '2026-09', status: 'done' })]
+    expect(finishedInPeriod(entries, september)).toBe(1)
+    expect(finishedInPeriod(entries, week)).toBe(0)
+  })
+
+  it('брошенное, без окончания, с испорченным окончанием и надгробие — не в счёт', () => {
+    const entries = [
+      entry({ id: 'a', start: '2026-09-10', end: '2026-09-20', status: 'dropped' }),
+      entry({ id: 'b', start: '2026-09-10', end: null, status: 'done' }),
+      entry({ id: 'c', start: '2026-09-10', end: '31.09.2026', status: 'done' }),
+      entry({ id: 'd', start: '2026-09-10', end: '2026-09-20', status: 'done', deleted: true }),
+    ]
+    expect(finishedInPeriod(entries, september)).toBe(0)
   })
 })

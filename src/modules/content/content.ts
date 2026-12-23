@@ -859,3 +859,18 @@ export function contentInPeriod(entries: readonly ContentEntry[], period: Period
 
   return result
 }
+
+/**
+ * Сколько досмотрено в промежутке — по дате окончания, начато когда угодно
+ * (Р-105). Брошенное не входит; просмотренное без разбираемого окончания —
+ * тоже: день неизвестен. Месячная дата — только если месяц лежит
+ * в промежутке целиком, как у начала (Р-89).
+ */
+export function finishedInPeriod(entries: readonly ContentEntry[], period: Period): number {
+  return live(entries).filter(({ status, end }) => {
+    if (status !== 'done' || end === null || !isDateOrMonth(end)) return false
+    if (!isMonthStr(end)) return inPeriod(end, period)
+    const month = monthPeriod(end)
+    return month.from >= period.from && month.to <= period.to
+  }).length
+}
