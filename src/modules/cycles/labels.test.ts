@@ -3,6 +3,7 @@ import { cyclePreset, cycleState, templateState } from './cycles.ts'
 import type { CycleEvent, CycleItem, Template } from '../../app/model.ts'
 import {
   divergence,
+  dueNotice,
   formatMoney,
   markNote,
   overdueNotice,
@@ -244,5 +245,36 @@ describe('overdueNotice — Р-50', () => {
     expect(notice?.title).toBe('Просрочено 7 позиций')
     expect(notice?.body.split('\n')).toHaveLength(6)
     expect(notice?.body.split('\n').at(-1)).toBe('и ещё 2')
+  })
+})
+
+describe('dueNotice — «Пора», Р-106', () => {
+  const due = (name: string, id: string, day = '2026-09-11') =>
+    cycleState(item({ id, name, intervalDays: 10 }), [{ ...event('2026-09-01'), itemId: id }], day)
+
+  it('срока сегодня нет — null', () => {
+    expect(dueNotice([])).toBeNull()
+  })
+
+  it('одна — в заголовке, тап на позицию', () => {
+    expect(dueNotice([due('Стрижка', 'a')])).toEqual({
+      title: 'Пора: Стрижка',
+      body: 'срок сегодня',
+      target: '/cycle/a',
+    })
+  })
+
+  it('дошло на день позже — сказано, что срок был вчера', () => {
+    expect(dueNotice([due('Стрижка', 'a', '2026-09-12')])?.body).toBe('перебор 1 день')
+  })
+
+  it('несколько — до трёх названий и «и ещё N», тап на «Сейчас»', () => {
+    const many = ['a', 'b', 'c', 'd', 'e'].map((id) => due(`Позиция ${id}`, id))
+    expect(dueNotice(many)).toEqual({
+      title: 'Пора: 5 позиций',
+      body: 'Позиция a\nПозиция b\nПозиция c\nи ещё 2',
+      target: '/',
+    })
+    expect(dueNotice(many.slice(0, 3))?.body).toBe('Позиция a\nПозиция b\nПозиция c')
   })
 })

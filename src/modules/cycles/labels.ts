@@ -266,6 +266,28 @@ export function overdueNotice(states: readonly CycleState[]): { title: string; b
   return { title: `Просрочено ${count}`, body: lines.join('\n') }
 }
 
+/** Сколько названий в «Пора»: зовут сделать сегодня, а не разбирать список. */
+const DUE_LINES = 3
+
+/**
+ * Текст «Пора» (Р-106): каким позициям сегодня срок. Null — таких нет.
+ * `target` — куда ведёт тап: к единственной позиции или на «Сейчас».
+ */
+export function dueNotice(due: readonly CycleState[]): { title: string; body: string; target: string } | null {
+  const first = due[0]
+  if (first === undefined) return null
+  if (due.length === 1) {
+    return { title: `Пора: ${first.item.name}`, body: statusText(first), target: `/cycle/${first.item.id}` }
+  }
+
+  const lines = due.slice(0, DUE_LINES).map((state) => state.item.name)
+  const rest = due.length - DUE_LINES
+  if (rest > 0) lines.push(`и ещё ${rest}`)
+
+  const count = `${due.length} ${plural(due.length, ['позиция', 'позиции', 'позиций'])}`
+  return { title: `Пора: ${count}`, body: lines.join('\n'), target: '/' }
+}
+
 // ─── Быстрые кнопки ────────────────────────────────────────────────────────
 
 /**

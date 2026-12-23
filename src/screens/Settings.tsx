@@ -4,20 +4,8 @@ import { db } from '../app/core.ts'
 import { days, today } from '../shared/core/dates.ts'
 import { OWN_STORES, SCHEMA_VERSION, SYNCED_STORES } from '../app/model.ts'
 import type { EventKind, SyncedStore } from '../app/model.ts'
-import {
-  checkReminder,
-  CONTENT_EVERY_DAYS,
-  disableReminders,
-  enableReminders,
-  readWakes,
-  readWindow,
-  reminderStatus,
-  saveWindow,
-  type ReminderStatus,
-  type ReminderWindow,
-  type RemindResult,
-  type Wake,
-} from '../notify.ts'
+import { deletedRows } from '../deleted.ts'
+import { CONTENT_EVERY_DAYS, enableReminders, reminders } from '../notify.ts'
 import { CategorySettings } from '../modules/cycles/Categories.tsx'
 import { STALE_AFTER_DAYS } from '../modules/content/content.ts'
 import { QuickSettings } from '../modules/cycles/Quick.tsx'
@@ -28,11 +16,13 @@ import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
 import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { CHANGES } from '../changes.ts'
+import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
+import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 
@@ -103,7 +93,7 @@ export function Settings() {
 
       <SyncSettings onChanged={load} />
 
-      <Reminders />
+      <ReminderSettings reminders={REMINDERS} about={REMINDER_ABOUT} button="Напоминать о просроченном" />
 
       {/* Раздел общий на модули (Р-59): каждый отдаёт свою часть,
           экран только ставит их рядом. */}
@@ -125,6 +115,10 @@ export function Settings() {
       <QuickSettings />
 
       <DataTransfer onChanged={load} />
+
+      {/* Удалённое можно вернуть (Я-54 «FamilyCore»). Отметка живёт и у удалённой
+          позиции (Р-74): следом за отметкой позиция не возвращается. */}
+      <RecentlyDeleted rows={deletedRows} soft={['itemId']} />
 
       {/* Демо-данные (Я-44 «FamilyCore»): вход в любой момент, в демо — выход. */}
       <DemoSettings />
@@ -428,239 +422,18 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
 
 const LAST_EXPORT = 'lastExportAt'
 
-const REMINDER_TEXT: Record<ReminderStatus, string> = {
-  unsupported:
-    'Этот браузер не умеет напоминать, когда приложение закрыто. Напоминания работают ' +
-    'в Chrome на Android у установленного приложения.',
-  denied: 'Уведомления для этого сайта запрещены в настройках браузера. Разрешить их можно только там.',
-  off:
-    'Примерно раз в сутки приложение напомнит о просроченном и о болезни, которую не закрыли, — ' +
-    `даже закрытое. О том, что ${days(STALE_AFTER_DAYS)} висит в «смотрю» без правок, спросит ` +
-    `не чаще раза в ${days(CONTENT_EVERY_DAYS)} — тогда же и о новом просмотренном без оценки.`,
-  'not-installed':
-    'Уведомления разрешены, но фоновую проверку браузер не дал. Так бывает, когда приложение ' +
-    'открыто во вкладке, а не установлено иконкой.',
-  on: 'Включено. Браузер проверяет примерно раз в сутки, точное время выбирает сам.',
-}
-
-/** Итог у свёрнутого раздела: включены ли. */
-const REMINDER_SUMMARY: Record<ReminderStatus, string> = {
-  unsupported: 'браузер не умеет',
-  denied: 'запрещены',
-  off: 'выключены',
-  'not-installed': 'выключены',
-  on: 'включены',
-}
-
-const CHECK_TEXT: Record<RemindResult | 'denied' | 'unsupported', string> = {
-  shown: 'Уведомление показано.',
-  quiet: 'Уведомление показано без звука.',
-  nothing:
-    'Напоминать не о чем — пришло пустое уведомление, чтобы было видно, что они доходят.',
-  already: 'Сегодня уже напоминало.',
-  failed: 'Показать уведомление не вышло.',
-  denied: 'Уведомления запрещены — показать нечего.',
-  unsupported: REMINDER_TEXT.unsupported,
-}
-
-/** Чем кончилось фоновое пробуждение — строка журнала (Р-57). */
-const WAKE_TEXT: Record<RemindResult, string> = {
-  shown: 'показано со звуком',
-  quiet: 'показано без звука — вне окна',
-  nothing: 'напоминать было не о чем',
-  already: 'сегодня уже напоминало',
-  failed: 'показать не вышло',
-}
-
 /**
- * Напоминания о просроченном (Р-50).
- *
- * Включаются кнопкой, а не сами: разрешение на уведомления браузер
- * спрашивает только по действию человека. «Проверить сейчас» — чтобы
- * не ждать сутки, прежде чем узнать, работает ли.
+ * Раздел «Напоминания» — ядра (`ReminderSettings`, Я-51 «FamilyCore»); своё
+ * включение снимает ещё и прежнюю проверку (Р-85).
  */
-function Reminders() {
-  const [status, setStatus] = useState<ReminderStatus | null>(null)
-  const [hours, setHours] = useState<ReminderWindow | null>(null)
-  const [wakes, setWakes] = useState<Wake[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState('')
+const REMINDERS = { ...reminders, enableReminders }
 
-  useEffect(() => {
-    void reminderStatus()
-      .then(setStatus)
-      .catch(() => setStatus('unsupported'))
-    void readWindow().then(setHours)
-    void readWakes()
-      .then(setWakes)
-      .catch(() => setWakes([]))
-  }, [])
-
-  async function pickHours(next: ReminderWindow) {
-    setHours(next)
-    await saveWindow(next)
-  }
-
-  async function act(action: () => Promise<void>) {
-    setBusy(true)
-    setNote('')
-    try {
-      await action()
-    } catch (failure) {
-      setNote(describe(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const summary =
-    status === null
-      ? undefined
-      : status === 'on' && hours
-        ? `включены, ${hours.from}–${hours.to}`
-        : REMINDER_SUMMARY[status]
-  const usable = status !== null && status !== 'unsupported' && status !== 'denied'
-
-  // Пока состояние читается, раздел без итога и без содержимого: мигать
-  // «не поддерживается» на полсекунды незачем.
-  return (
-    <Fold id="settings:reminders" title="Напоминания" summary={summary} folded>
-      {status !== null && (
-        <>
-          <p className="muted">{REMINDER_TEXT[status]}</p>
-
-          <div className="row row--wrap">
-            {(status === 'off' || status === 'not-installed') && (
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => void act(async () => setStatus(await enableReminders()))}
-              >
-                Напоминать о просроченном
-              </button>
-            )}
-            {status === 'on' && (
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    await disableReminders()
-                    setStatus('off')
-                  })
-                }
-              >
-                Выключить
-              </button>
-            )}
-            {status !== 'unsupported' && status !== 'denied' && (
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => void act(async () => setNote(CHECK_TEXT[await checkReminder()]))}
-              >
-                Проверить сейчас
-              </button>
-            )}
-          </div>
-
-          {note && <p className="muted">{note}</p>}
-
-          {usable && hours && (
-            <>
-              <div className="row row--wrap">
-                <HourField
-                  label="Со звуком с"
-                  value={hours.from}
-                  onPick={(from) => void pickHours({ ...hours, from })}
-                />
-                <HourField label="до" value={hours.to} onPick={(to) => void pickHours({ ...hours, to })} />
-              </div>
-              <p className="muted">
-                Вне этих часов уведомление приходит без звука и ждёт в шторке. Если в тот же день
-                браузер проверит ещё раз уже в эти часы — повторит со звуком. Часы — по времени
-                этого устройства.
-              </p>
-            </>
-          )}
-
-          {usable && <WakeLog wakes={wakes} />}
-        </>
-      )}
-    </Fold>
-  )
-}
-
-const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
-
-function HourField({
-  label,
-  value,
-  onPick,
-}: {
-  label: string
-  value: number
-  onPick: (hour: number) => void
-}) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <select value={value} onChange={(event) => onPick(Number(event.target.value))}>
-        {HOURS.map((hour) => (
-          <option key={hour} value={hour}>{`${hour}:00`}</option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-function wakeTime(at: string): string {
-  return new Date(at).toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-/**
- * Журнал фоновых проверок (Р-57): будит ли их браузер вообще и чем они
- * кончаются. Без него «ни разу не пришло само» — три неразличимых случая:
- * не будил; будил, но напоминать было не о чем; будил, но сегодня уже было.
- */
-function WakeLog({ wakes }: { wakes: Wake[] | null }) {
-  if (wakes === null) return null
-
-  const last = wakes[0]
-  if (!last) {
-    return <p className="muted">Фоновая проверка на этом устройстве ещё ни разу не просыпалась.</p>
-  }
-
-  return (
-    <>
-      <p className="muted">
-        Фоновая проверка последний раз: {wakeTime(last.at)} — {WAKE_TEXT[last.result]}.
-      </p>
-      {wakes.length > 1 && (
-        <Fold id="settings:reminders:wakes" title="Все пробуждения" summary={wakes.length} sub folded>
-          <table className="stats">
-            <tbody>
-              {wakes.map((wake) => (
-                <tr key={wake.at}>
-                  <td>{wakeTime(wake.at)}</td>
-                  <td className="muted">{WAKE_TEXT[wake.result]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Fold>
-      )}
-    </>
-  )
-}
+/** О чём и когда напоминаем — видно всегда, поэтому о звонке и о браузере сразу. */
+const REMINDER_ABOUT =
+  'Закрытое приложение напомнит о сроках в циклах и о болезни, которую не закрыли. В выбранный час — ' +
+  'в день срока, а потом всё реже; без него — о просроченном и болезни примерно раз в сутки. ' +
+  `О том, что ${days(STALE_AFTER_DAYS)} висит в «смотрю» без правок, спросит ` +
+  `не чаще раза в ${days(CONTENT_EVERY_DAYS)} — тогда же и о новом просмотренном без оценки.`
 
 /**
  * Где лежит копия данных и стоит ли об этом беспокоиться.

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { config } from './app/config.ts'
 import { db, sync } from './app/core.ts'
+import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { Today } from './screens/Today.tsx'
@@ -43,6 +44,9 @@ export function App() {
   // в базе, возврат сети, возврат вкладки, запуск приложения. Живёт столько
   // же, сколько приложение; отписка нужна только перезагрузке в разработке.
   useEffect(() => sync?.startAutoSync(), [])
+  // План звонков следует за данными: отметил — сегодняшний снимается (Р-106).
+  // В демо звонка нет.
+  useEffect(() => reminders.bell?.start(), [])
 
   return (
     <CoreProvider value={{ config, db, sync }}>

@@ -21,8 +21,8 @@ export default defineConfig({
     description: 'Циклы, здоровье и контент. Работает без сети.',
   }),
 
-  // Тесты ядра гоняет CI ядра; здесь — только свои (Р-82).
+  // Тесты ядра гоняет CI ядра, тесты «Звонка» — CI «Звонка» (Р-106); здесь — только свои (Р-82).
   test: {
-    exclude: [...configDefaults.exclude, 'src/shared/**'],
+    exclude: [...configDefaults.exclude, 'src/shared/**', 'zvonok/**'],
   },
 })
