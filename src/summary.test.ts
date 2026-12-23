@@ -103,8 +103,12 @@ describe('срез итогов — Р-91', () => {
       KEYS.contentDone,
       KEYS.contentDropped,
     ]
-    expect(metricsOf(periods[0]).map((each) => each.key)).toEqual([...always, KEYS.contentMonthOnly])
-    expect(metricsOf(periods[2]).map((each) => each.key)).toEqual(always)
+    for (const week of periods.slice(0, 2)) {
+      expect(metricsOf(week).map((each) => each.key)).toEqual([...always, KEYS.contentMonthOnly, 'content.finished'])
+    }
+    for (const month of periods.slice(2)) {
+      expect(metricsOf(month).map((each) => each.key)).toEqual([...always, 'content.finished'])
+    }
   })
 
   it('ничего не известно из названий, заметок, симптомов, комментариев и цен', () => {
@@ -180,7 +184,42 @@ describe('срез итогов — Р-91', () => {
     expect(metric(periods[2], KEYS.contentDropped).basis).toBe('Начатого в отрезке нет')
   })
 
-  it('дата окончания показателей среза не меняет — Р-89, Р-103', () => {
+  describe('досмотрено — по дню окончания, Р-105', () => {
+    // Среда. Отрезки: недели 14–20 и 21–27 декабря, месяцы — ноябрь и декабрь.
+    const day = '2026-12-23'
+
+    /** Счёт «досмотрено» у четырёх отрезков: две недели, два месяца. */
+    function finished(over: Partial<ContentEntry>): unknown[] {
+      const entry: ContentEntry = {
+        id: 'c', updatedAt: T, type: 'series', title: 'Сериал', start: '2026-11-02', end: '2026-12-22', status: 'done', score: null, ...over,
+      }
+      const data = { ...empty(), content: [entry] }
+      const body = summary(data, day)
+      expect(() => checkSummary(buildSummary(body, data, day))).not.toThrow()
+      return body.periods.map((period) => {
+        const { label, value, basis } = metric(period, 'content.finished')
+        expect(label).toBe('Контент: досмотрено')
+        expect(basis).toBe('По дню окончания, начато когда угодно; просмотренное без даты окончания не в счёте')
+        expect(value).toMatchObject({ unit: 'count' })
+        return 'n' in value ? value.n : value
+      })
+    }
+
+    it('начато в ноябре, досмотрено вчера — эта неделя и декабрь', () => {
+      expect(finished({})).toEqual([0, 1, 0, 1])
+    })
+
+    it('без даты окончания и брошенное — нигде', () => {
+      expect(finished({ end: null })).toEqual([0, 0, 0, 0])
+      expect(finished({ status: 'dropped' })).toEqual([0, 0, 0, 0])
+    })
+
+    it('окончание месяцем — в месяц, но не в неделю', () => {
+      expect(finished({ end: '2026-12' })).toEqual([0, 0, 0, 1])
+    })
+  })
+
+  it('дата окончания прежних показателей среза не меняет — Р-89, Р-103', () => {
     const without = filled()
     const dated = {
       ...without,
@@ -189,7 +228,13 @@ describe('срез итогов — Р-91', () => {
       ),
     }
     const body = summary(dated, DAY)
-    expect(body.periods).toEqual(summary(without, DAY).periods)
+    // Своя строка окончания — «досмотрено» (Р-105): она и обязана поменяться.
+    const former = (periods: PeriodSummary[]) =>
+      periods.map((period) => ({
+        ...period,
+        metrics: metricsOf(period).filter((each) => each.key !== KEYS.contentFinished),
+      }))
+    expect(former(body.periods)).toEqual(former(summary(without, DAY).periods))
     expect(() => checkSummary(buildSummary(body, dated, DAY))).not.toThrow()
   })
 

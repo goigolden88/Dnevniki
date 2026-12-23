@@ -6,7 +6,7 @@
  * только переложены в форму договора — показатель с ключом, подписью,
  * значением и основанием. Состав — таблица «Срез итогов» в 02-Архитектуре:
  * дни болезни и счёт эпизодов (Р-88), тренировки (Р-90), контент по
- * промежутку (Р-89); «требует внимания» — незакрытая болезнь, просроченное
+ * промежутку (Р-89, Р-105); «требует внимания» — незакрытая болезнь, просроченное
  * в циклах, зависшее в «смотрю»; списки названий — «смотрю» и три случайных
  * из «к просмотру» (Р-94; Я-43 «FamilyCore»).
  *
@@ -33,6 +33,7 @@ import {
 import type { ContentEntry, StoreRecord, SyncedStore } from './app/model.ts'
 import {
   contentInPeriod,
+  finishedInPeriod,
   STALE_AFTER_DAYS,
   staleWatching,
   SUGGEST_COUNT,
@@ -72,6 +73,8 @@ export const KEYS = {
   contentDropped: 'content.dropped',
   /** Только у недель: календарный месяц месячную дату кладёт точно (Р-89). */
   contentMonthOnly: 'content.monthOnly',
+  /** По дню окончания, а не из начатого в отрезке (Р-105). */
+  contentFinished: 'content.finished',
   illnessOpen: 'illness.open',
   cyclesOverdue: 'cycles.overdue',
   contentStale: 'content.stale',
@@ -229,6 +232,13 @@ function contentMetrics(data: SummaryData, period: SummaryPeriod): Metric[] {
         'В «начато» не входят',
     })
   }
+  // Последней: «день не записан» стоит рядом с «начато», к которому относится (Р-89).
+  metrics.push({
+    key: KEYS.contentFinished,
+    label: 'Контент: досмотрено',
+    value: { n: finishedInPeriod(data.content, period), unit: 'count' },
+    basis: 'По дню окончания, начато когда угодно; просмотренное без даты окончания не в счёте',
+  })
   return metrics
 }
 
