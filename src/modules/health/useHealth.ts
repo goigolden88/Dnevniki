@@ -25,6 +25,7 @@ import { METRICS } from './labels.ts'
 import { db } from '../../app/core.ts'
 import { nowIso, today, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
+import { useToday } from '../../shared/ui/useToday.ts'
 import type { Episode, Measure, Session, Tag } from '../../app/model.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
@@ -111,7 +112,11 @@ export function useHealth(): Health {
   const [tags, setTags] = useState<Tag[]>([])
   const [status, setStatus] = useState<Status>('loading')
   const [error, setError] = useState('')
-  const [day, setDay] = useState<DateStr>(today())
+
+  // День экрана, как в `useCycles`: `useToday` перерисовывает в полночь и по
+  // возврату из фона, сам день берётся на каждой перерисовке.
+  useToday()
+  const day = today()
 
   useEffect(() => {
     let cancelled = false
@@ -154,16 +159,6 @@ export function useHealth(): Health {
       cancelled = true
       unsubscribe()
     }
-  }, [])
-
-  // «Сегодня» пересчитывается при возврате вкладки: установленное
-  // приложение неделями не перезапускается, и дата иначе застывает.
-  useEffect(() => {
-    function refreshDay() {
-      if (document.visibilityState === 'visible') setDay(today())
-    }
-    document.addEventListener('visibilitychange', refreshDay)
-    return () => document.removeEventListener('visibilitychange', refreshDay)
   }, [])
 
   /**
@@ -252,9 +247,10 @@ export function useHealth(): Health {
     [updateEpisode],
   )
 
+  /** «Сегодня» — на момент тапа, а не день, на который нарисован экран. */
   const closeEpisode = useCallback(
-    async (id: string, end?: DateStr) => patchEpisode(id, { end: end ?? day }),
-    [patchEpisode, day],
+    async (id: string, end?: DateStr) => patchEpisode(id, { end: end ?? today() }),
+    [patchEpisode],
   )
 
   const reopenEpisode = useCallback(

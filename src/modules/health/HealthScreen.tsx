@@ -8,6 +8,7 @@ import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
+import { guardTap } from '../../ui/tapGuard.ts'
 import { episodeDatesProblem, type EpisodeState } from './health.ts'
 import { episodeText, NOTES, sourceText, symptomNames } from './labels.ts'
 import { Measures } from './Measures.tsx'
@@ -126,7 +127,7 @@ function EpisodeCard({
         </div>
 
         {onClose && (
-          <button type="button" className="mark" onClick={() => void onClose()}>
+          <button type="button" className="mark" onClick={() => guardTap(() => void onClose())}>
             Выздоровел
           </button>
         )}

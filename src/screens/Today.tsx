@@ -1,13 +1,14 @@
 import { Link } from 'react-router-dom'
 import { OWN_STORES } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
-import { formatDateLong, today } from '../shared/core/dates.ts'
+import { formatDateLong } from '../shared/core/dates.ts'
 import { CycleList } from '../modules/cycles/CycleList.tsx'
 import { OpenEpisodes } from '../modules/health/OpenEpisodes.tsx'
 import { Watching } from '../modules/content/Watching.tsx'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
+import { useToday } from '../shared/ui/useToday.ts'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
@@ -16,6 +17,9 @@ import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { YearAgo } from './YearAgo.tsx'
 
 export function Today() {
+  // Число в шапке сменяется в полночь само, вместе с ним перерисовываются
+  // «Смотрю сейчас» и «Год назад»: свой день они берут при отрисовке.
+  const day = useToday()
   const status = useSyncStatus()
   const first = useFirstRun(OWN_STORES)
   const news = useWhatsNew(first, CHANGES)
@@ -46,7 +50,7 @@ export function Today() {
             </Link>
           </div>
         </div>
-        <p className="muted">{formatDateLong(today())}</p>
+        <p className="muted">{formatDateLong(day)}</p>
       </header>
 
       {/* Первый запуск (Р-70): демо — один раз и только устройству без токена

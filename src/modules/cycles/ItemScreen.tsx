@@ -14,6 +14,7 @@ import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { changedFields } from '../../ui/edits.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
+import { guardTap } from '../../ui/tapGuard.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
 import type { CycleState, MarkAction } from './cycles.ts'
@@ -112,7 +113,7 @@ export function ItemScreen() {
           <button
             type="button"
             className={markedToday ? 'mark mark--done' : 'mark'}
-            onClick={() => void cycles.mark(state.item)}
+            onClick={() => guardTap(() => void cycles.mark(state.item))}
           >
             {markedToday ? 'Отмечено' : 'Отметить'}
           </button>
