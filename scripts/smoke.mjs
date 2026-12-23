@@ -759,7 +759,8 @@ async function scenario() {
   // Карточка потом сворачивается обратно: шаги ниже ждут прежний экран.
   const probe = `[...document.querySelectorAll('li.cycle')]
     .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === 'Пробное аниме')`
-  await act(`${probe}?.querySelector('.cycle__name')?.click()`)
+  await act(`const card = ${probe}
+    card?.querySelector('.cycle__name')?.click()`)
   await sleep(300)
   await act(`byText('button', 'Правка')?.click()`)
   await sleep(300)
@@ -771,7 +772,8 @@ async function scenario() {
   check('«Досмотрел» ставит окончанием сегодня — Р-103', endValue === todayValue, `в поле ${endValue}`)
   await act(`byText('button', 'Отмена')?.click()`)
   await sleep(300)
-  await act(`${probe}?.querySelector('.cycle__name')?.click()`)
+  await act(`const card = ${probe}
+    card?.querySelector('.cycle__name')?.click()`)
   await sleep(300)
 
   // Месяц берётся от сегодняшней даты, а не зашит: прогон должен быть
