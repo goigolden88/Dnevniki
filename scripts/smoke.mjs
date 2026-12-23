@@ -316,11 +316,8 @@ async function askedRemoval(what, press, count) {
   )
 }
 
-/**
- * Запись, какой она лежит в базе, — по полю и значению, без надгробий.
- * На экране «поля нет» и «поле пустое» выглядят одинаково.
- */
-function stored(store, field, value) {
+/** Все записи хранилища, какими они лежат в базе, без надгробий. */
+function storedAll(store) {
   return run(`new Promise((resolve, reject) => {
     const request = indexedDB.open('dnevniki')
     request.onerror = () => reject(request.error)
@@ -329,10 +326,30 @@ function stored(store, field, value) {
       all.onerror = () => reject(all.error)
       all.onsuccess = () => {
         request.result.close()
-        resolve(all.result.find((each) => !each.deleted && each[${JSON.stringify(field)}] === ${JSON.stringify(value)}) ?? null)
+        resolve(all.result.filter((each) => !each.deleted))
       }
     }
   })`)
+}
+
+/**
+ * Запись, какой она лежит в базе, — по полю и значению, без надгробий.
+ * На экране «поля нет» и «поле пустое» выглядят одинаково.
+ */
+async function stored(store, field, value) {
+  return (await storedAll(store))?.find((each) => each[field] === value) ?? null
+}
+
+/** Записи прогона слепком — через «Восстановить из копии», как у человека. */
+async function restore(name, data) {
+  const file = join(profile, name)
+  writeFileSync(file, JSON.stringify({ schemaVersion: 1, exportedAt: new Date().toISOString(), data }))
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await sleep(1000)
 }
 
 /** Удаляет заведённое ради проверки: вопрос подтверждается сам. */
@@ -1947,6 +1964,7 @@ async function scenario() {
   )
 
   await closedScenario()
+  await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
   // на свой файл подмена навигации и кеш написаны руками. Проверяется и то,
@@ -1991,28 +2009,14 @@ async function closedScenario() {
   const fresh = { updatedAt: now, start: now.slice(0, 7) }
   const old = { updatedAt: '2026-03-15T10:00:00.000Z' }
   const watching = { type: 'film', end: null, status: 'active', score: null }
-  const file = join(profile, 'closed.json')
-  writeFileSync(
-    file,
-    JSON.stringify({
-      schemaVersion: 1,
-      exportedAt: now,
-      data: {
-        content: [
-          { id: 'tap-1', title: 'Пара А', ...watching, ...fresh },
-          { id: 'tap-2', title: 'Пара Б', ...watching, ...fresh },
-          { id: 'tap-old-1', title: 'Зависший фильм', ...watching, ...old, start: '2026-03' },
-          { id: 'tap-old-2', title: 'Зависшая книга', ...watching, ...old, start: '2026-02' },
-        ],
-      },
-    }),
-  )
-  await go('/settings')
-  await unfold('Экспорт и импорт')
-  const { root } = await send('DOM.getDocument')
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })
-  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
-  await sleep(1000)
+  await restore('closed.json', {
+    content: [
+      { id: 'tap-1', title: 'Пара А', ...watching, ...fresh },
+      { id: 'tap-2', title: 'Пара Б', ...watching, ...fresh },
+      { id: 'tap-old-1', title: 'Зависший фильм', ...watching, ...old, start: '2026-03' },
+      { id: 'tap-old-2', title: 'Зависшая книга', ...watching, ...old, start: '2026-02' },
+    ],
+  })
 
   // Блок «Смотрю сейчас»: число у заголовка и строки — название, кнопки,
   // текст, место на экране. Разметка у «Сейчас» и «Контента» своя, вид один.
@@ -2117,6 +2121,200 @@ async function closedScenario() {
       `стояли: ${both}; ${seen(left)}`,
     )
   }
+}
+
+/**
+ * «Отметить», быстрая кнопка, «Выздоровел»: второй тап вдогонку не задевает
+ * ни соседа, ни только что поставленное; после полуночи — новый день, и на
+ * нетронутом экране, и в записи.
+ *
+ * Последним среди сценариев со своими записями: часы страницы здесь
+ * переводятся вперёд и возвращаются перезагрузкой.
+ */
+async function tapScenario() {
+  const now = new Date().toISOString()
+  /** День по часам страницы: `shift` — на сколько дней от сегодня. */
+  const dayOf = (shift) =>
+    run(`(() => {
+      const d = new Date()
+      d.setDate(d.getDate() + ${shift})
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+    })()`)
+  const [weekAgo, day, tomorrow] = [await dayOf(-7), await dayOf(0), await dayOf(1)]
+  const item = { updatedAt: now, cat: 'Дом', intervalDays: 1 }
+  const ill = { updatedAt: now, source: 'self', start: weekAgo, end: null, symptoms: [] }
+  await restore('taps.json', {
+    items: [
+      { id: 'pair-1', name: 'Проба А', ...item },
+      { id: 'pair-2', name: 'Проба Б', ...item },
+    ],
+    cycleEvents: [
+      { id: 'pair-mark-1', updatedAt: now, itemId: 'pair-1', date: weekAgo },
+      { id: 'pair-mark-2', updatedAt: now, itemId: 'pair-2', date: weekAgo },
+    ],
+    episodes: [
+      { id: 'ill-1', title: 'Болезнь А', ...ill },
+      { id: 'ill-2', title: 'Болезнь Б', ...ill },
+    ],
+    content: [
+      { id: 'near-1', title: 'Соседний фильм', type: 'film', status: 'active', score: null, start: now.slice(0, 7), end: null, updatedAt: now },
+    ],
+  })
+
+  const card = (name) => `[...document.querySelectorAll('li.cycle')]
+    .find((li) => li.querySelector('.cycle__name')?.textContent.trim() === ${JSON.stringify(name)})?.querySelector('.mark')`
+  const label = (button) => act(`return (${button})?.textContent.trim() ?? 'кнопки нет'`)
+  /** Тапы в одну точку экрана: второй попадает в то, что встало под палец. */
+  const tap = async (button, times = 1) => {
+    await act(`
+      const el = ${button}
+      if (!el) throw new Error('кнопки для тапа нет: ' + ${JSON.stringify(button)})
+      el.scrollIntoView({ block: 'center' })
+      const box = el.getBoundingClientRect()
+      const press = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.click()
+      press()
+      if (${times} === 1) return true
+      return new Promise((done) => setTimeout(() => { press(); done(true) }, 120))`)
+    await sleep(700)
+  }
+  const marks = async (id, date) =>
+    (await storedAll('cycleEvents')).filter((each) => each.itemId === id && each.date === date).length
+  const endOf = async (id) => (await stored('episodes', 'id', id))?.end
+  const watched = async () =>
+    (await storedAll('content')).filter((each) => each.status === 'active').map((each) => each.title).sort().join(', ')
+
+  // ─ Второй тап вдогонку
+  await go('/')
+  await tap(card('Проба А'), 2)
+  const [first, second] = [await marks('pair-1', day), await marks('pair-2', day)]
+  check(
+    'двойной тап «Отметить» — одна отметка, соседняя позиция не отмечена',
+    first === 1 && second === 0 && (await label(card('Проба А'))) === 'Отмечено',
+    `отметок сегодня: у первой ${first}, у соседней ${second}; на кнопке «${await label(card('Проба А'))}»`,
+  )
+
+  const quick = `document.querySelector('.quick .mark')`
+  const pressed = () => run(`${quick}?.getAttribute('aria-pressed')`)
+  const quickBefore = await pressed()
+  await tap(quick, 2)
+  const quickTwice = await pressed()
+  await tap(quick)
+  check(
+    'двойной тап по быстрой кнопке — как один, следующий тап позже возвращает',
+    quickBefore === 'true' && quickTwice === 'false' && (await pressed()) === 'true',
+    `нажата: была ${quickBefore}, после двойного ${quickTwice}, после ещё одного ${await pressed()}`,
+  )
+
+  await go('/cycle/pair-2')
+  const own = `document.querySelector('.cycle__foot .mark')`
+  await tap(own, 2)
+  const ownTwice = `${await marks('pair-2', day)}, «${await label(own)}»`
+  await tap(own)
+  const ownUndone = `${await marks('pair-2', day)}, «${await label(own)}»`
+  check(
+    'экран позиции: двойной тап оставляет отметку, повторный позже — снимает',
+    ownTwice === '1, «Отмечено»' && ownUndone === '0, «Отметить»',
+    `после двойного: ${ownTwice}; после повторного: ${ownUndone}`,
+  )
+
+  await go('/health')
+  await tap(card('Болезнь А'), 2)
+  check(
+    '«Здоровье»: двойной тап «Выздоровел» закрывает одну болезнь',
+    (await endOf('ill-1')) === day && (await endOf('ill-2')) === null,
+    `окончания: ${await endOf('ill-1')}, ${await endOf('ill-2')}`,
+  )
+
+  await go('/')
+  const filmsBefore = await watched()
+  await tap(card('Болезнь Б'), 2)
+  const filmsAfter = await watched()
+  check(
+    '«Сейчас»: двойной тап «Выздоровел» не задевает «Досмотрел» из блока ниже',
+    (await endOf('ill-2')) === day && filmsAfter === filmsBefore && filmsAfter.includes('Соседний фильм'),
+    `окончание ${await endOf('ill-2')}; смотрю: было ${filmsBefore}, стало ${filmsAfter}`,
+  )
+
+  await go('/episode/ill-2')
+  await tap(`byText('button', 'Снова открыть')`, 2)
+  const reopened = await endOf('ill-2')
+  await tap(`byText('button', 'Выздоровел сегодня')`, 2)
+  check(
+    'экран болезни: двойной тап «Снова открыть» и «Выздоровел сегодня» — как один',
+    reopened === null && (await endOf('ill-2')) === day,
+    `окончание: ${reopened}, потом ${await endOf('ill-2')}`,
+  )
+  await tap(`byText('button', 'Снова открыть')`)
+
+  // ─ Полночь. Часы страницы подменяются: `ahead` — на сколько они спешат.
+  const clock = (ahead) =>
+    run(`(() => {
+      const Real = (window.smokeDate ??= Date)
+      const ahead = ${ahead}
+      window.Date = class extends Real {
+        constructor(...args) {
+          if (args.length === 0) super(Real.now() + ahead)
+          else super(...args)
+        }
+        static now() { return Real.now() + ahead }
+      }
+    })()`)
+  const DAY = 24 * 60 * 60 * 1000
+
+  // Экран открыт вчера и не перерисован: таймер полуночи о подмене не знает.
+  await go('/cycle/pair-2')
+  await clock(DAY)
+  await tap(own)
+  const history = await screen()
+  check(
+    'экран открыт со вчера: «Отметить» пишет новый день, и на кнопке «Отмечено»',
+    (await marks('pair-2', tomorrow)) === 1 &&
+      (await marks('pair-2', day)) === 0 &&
+      has(history, tomorrow.split('-').reverse().join('.')) &&
+      (await label(own)) === 'Отмечено',
+    `новым днём ${await marks('pair-2', tomorrow)}, вчерашним ${await marks('pair-2', day)}; на кнопке «${await label(own)}»`,
+  )
+  await tap(own)
+  await clock(0)
+
+  const cut = (await stored('items', 'name', 'Стрижка'))?.id
+  await go('/')
+  await clock(DAY)
+  await tap(quick)
+  await tap(card('Болезнь Б'))
+  check(
+    'экран открыт со вчера: быстрая кнопка и «Выздоровел» пишут новый день, вчерашняя отметка цела',
+    (await marks(cut, tomorrow)) === 1 && (await marks(cut, day)) === 1 && (await endOf('ill-2')) === tomorrow,
+    `отметок новым днём ${await marks(cut, tomorrow)}, вчерашним ${await marks(cut, day)}; окончание ${await endOf('ill-2')}`,
+  )
+  await tap(quick)
+  await clock(0)
+  await go('/episode/ill-2')
+  await tap(`byText('button', 'Снова открыть')`)
+
+  // Экран открыт за три секунды до полуночи, и его никто не трогает.
+  await clock(`new Real(new Real().setHours(23, 59, 57, 0)).getTime() - Real.now()`)
+  await go('/')
+  const facts = async () => ({
+    head: await run(`document.querySelector('.screen-head p')?.textContent ?? ''`),
+    item: await act(`return (${card('Проба Б')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
+    ill: await act(`return (${card('Болезнь Б')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
+  })
+  const evening = await facts()
+  await sleep(4500)
+  const night = await facts()
+  check(
+    'в полночь на нетронутом экране сменились число, срок и «идёт N-й день»',
+    evening.head !== night.head &&
+      evening.item !== night.item &&
+      evening.ill.includes('идёт 8-й день') &&
+      night.ill.includes('идёт 9-й день'),
+    `было: ${Object.values(evening).join('; ')}; стало: ${Object.values(night).join('; ')}`,
+  )
+
+  // Свои часы возвращает только новая загрузка страницы.
+  await send('Page.reload')
+  await sleep(2000)
 }
 
 /**
