@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activityTotals,
+  editedEpisode,
   editedMeasure,
   editedSession,
   episodeState,
@@ -411,6 +412,26 @@ describe('activityTotals', () => {
   it('удалённые и битые даты не считаются', () => {
     const dirty = [...list, session({ id: 'gone', deleted: true }), session({ id: 'bad', date: '?' })]
     expect(activityTotals(dirty)).toHaveLength(2)
+  })
+})
+
+describe('правка эпизода', () => {
+  const before = episode({ end: null, note: 'температура', refs: ['s1'], symptoms: ['throat'] })
+
+  it('стёртая заметка пропадает из записи совсем, остальное цело', () => {
+    const after = editedEpisode(before, { note: '' })
+    expect(after).not.toHaveProperty('note')
+    expect(after).toEqual(episode({ end: null, refs: ['s1'], symptoms: ['throat'] }))
+  })
+
+  it('кнопка присылает один конец — заметка и ссылки на месте', () => {
+    const closed = editedEpisode(before, { end: '2026-09-05' })
+    expect(closed).toEqual({ ...before, end: '2026-09-05' })
+    expect(editedEpisode(closed, { end: null })).toEqual(before)
+  })
+
+  it('ничего не меняли — запись прежняя', () => {
+    expect(editedEpisode(before, {})).toEqual(before)
   })
 })
 

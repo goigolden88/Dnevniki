@@ -17,12 +17,12 @@ import type { ContentEntry } from '../../app/model.ts'
 export function Suggest({ content }: { content: Content }) {
   const [ids, setIds] = useState<string[]>([])
 
-  const hasPlanned = content.entries.some((entry) => entry.status === 'planned')
+  const hasPlanned = content.placed.some((entry) => entry.status === 'planned')
   if (!hasPlanned) return null
 
   const shown = ids
-    .map((id) => content.entryOf(id))
-    .filter((entry): entry is ContentEntry => entry !== null && entry.status === 'planned')
+    .map((id) => content.placed.find((entry) => entry.id === id))
+    .filter((entry): entry is ContentEntry => entry?.status === 'planned')
 
   return (
     <>

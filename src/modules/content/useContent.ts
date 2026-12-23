@@ -14,7 +14,7 @@ import { db } from '../../app/core.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
-import { finishPatch, reopenPatch } from './content.ts'
+import { editedEntry, finishPatch, placedEntries, reopenPatch } from './content.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -36,10 +36,14 @@ export type Content = {
   error: string
   /** Живые записи как есть. Выборки и сортировку делает `content.ts`. */
   entries: ContentEntry[]
+  /** Они же для списков карточек: правимые — какими были при открытии формы. */
+  placed: ContentEntry[]
+  /** Открылась форма правки: держать карточку на месте. Возвращает «отпустить». */
+  pin: (entry: ContentEntry) => () => void
   entryOf: (id: string) => ContentEntry | null
   /** Из формы: сбой записи — исключением, форма показывает его под собой. */
   addEntry: (draft: EntryDraft) => Promise<ContentEntry>
-  /** Из формы, как `addEntry`. */
+  /** Из формы, как `addEntry`. В правке — только изменённое; стёртый текст — пустой строкой. */
   updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
   removeEntry: (id: string) => Promise<void>
   /** Начать смотреть: статус `active` и дата начала, если её ещё нет. */
@@ -150,6 +154,14 @@ export function useContent(): Content {
 
   const live = useMemo(() => entries.filter((entry) => !entry.deleted), [entries])
 
+  const [pinned, setPinned] = useState<ReadonlyMap<string, ContentEntry>>(new Map())
+  const placed = useMemo(() => placedEntries(live, pinned), [live, pinned])
+
+  const pin = useCallback((entry: ContentEntry) => {
+    setPinned((all) => new Map(all).set(entry.id, entry))
+    return () => setPinned((all) => new Map([...all].filter(([id]) => id !== entry.id)))
+  }, [])
+
   const entryOf = useCallback(
     (id: string) => live.find((entry) => entry.id === id) ?? null,
     [live],
@@ -176,7 +188,7 @@ export function useContent(): Content {
       const current = previous.find((each) => each.id === id)
       if (!current) return
 
-      const updated: ContentEntry = { ...current, ...patch, updatedAt: nowIso() }
+      const updated: ContentEntry = { ...editedEntry(current, patch), updatedAt: nowIso() }
       const saved = await commit(
         () => setEntries(previous.map((each) => (each.id === id ? updated : each))),
         () => setEntries(previous),
@@ -249,6 +261,8 @@ export function useContent(): Content {
     status,
     error,
     entries: live,
+    placed,
+    pin,
     entryOf,
     addEntry,
     updateEntry,
