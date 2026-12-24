@@ -21,13 +21,11 @@ import {
   isDateStr,
   isMonthStr,
   lastDayOf,
-  toDateStr,
   type DateStr,
   type Period,
 } from '../../shared/core/dates.ts'
-import { ulidTime } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
-import { groupByMonth, scoreOf, sortEntries } from './content.ts'
+import { addedOn, groupByMonth, scoreOf, sortEntries } from './content.ts'
 import { formatScore, monthHeading, statusLabel, typeLabel } from './labels.ts'
 
 /** «аниме · брошено · 7,5» — тип, исход, если он не обычный, и оценка. */
@@ -37,14 +35,6 @@ function detailOf(entry: ContentEntry): string {
   const score = scoreOf(entry)
   if (score !== null) parts.push(formatScore(score))
   return parts.join(' · ')
-}
-
-/** День добавления записи — из времени в её `id`. null — время не читается. */
-function addedOn(entry: ContentEntry): string | null {
-  const ms = ulidTime(entry.id)
-  if (ms === null) return null
-  const day = toDateStr(new Date(ms))
-  return isDateStr(day) ? day : null
 }
 
 export function contentFeed(entries: readonly ContentEntry[]): FeedItem[] {

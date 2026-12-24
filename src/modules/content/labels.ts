@@ -6,7 +6,16 @@
  * и русских строк не содержит.
  */
 
-import { days, formatDateOrMonth, formatMonth, MONTHS_SHORT, monthName, plural } from '../../shared/core/dates.ts'
+import {
+  days,
+  formatDateLong,
+  formatDateOrMonth,
+  formatMonth,
+  MONTHS_SHORT,
+  monthName,
+  plural,
+  type DateStr,
+} from '../../shared/core/dates.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import {
   monthRanges,
@@ -14,11 +23,13 @@ import {
   SCORE_MIN,
   scoreOf,
   startOf,
+  SUGGEST_COUNT,
   type ContentStats,
   type EntryType,
   type Stale,
   type TypeCount,
 } from './content.ts'
+import type { Reason } from './reasons.ts'
 
 /**
  * Шесть типов из модели. Порядок — тот, в котором они предлагаются
@@ -231,6 +242,39 @@ export function peakMonthText(stats: ContentStats): string {
 
   const month = monthName(stats.byMonth.indexOf(peak) + 1)
   return `Плотнее всего ${month} — ${entriesText(peak)}`
+}
+
+// ─── «Что посмотреть» (Р-108) ──────────────────────────────────────────────
+
+/** «3 случайных» — кнопка под предложениями и подпись списка в срезе (Р-94). */
+export const RANDOM_TEXT = `${SUGGEST_COUNT} ${plural(SUGGEST_COUNT, ['случайная', 'случайных', 'случайных'])}`
+
+/** «ждёт в списке с марта»; год — когда он не нынешний: «с марта 2025». */
+function waitsText(since: DateStr, day: DateStr): string {
+  // Родительный падеж месяца ядро отдаёт только вместе с днём: «7 марта 2026».
+  const [, month, year] = formatDateLong(since).split(' ')
+  return `ждёт в списке с ${month}${year === day.slice(0, 4) ? '' : ` ${year}`}`
+}
+
+/**
+ * Почему запись предложена — строка под названием. `day` — сегодня.
+ *
+ * «Та же серия», а не «продолжение»: серия узнаётся по названию, и вторая
+ * часть это или приставка к первой, приложение не знает. У средних — сколько
+ * за ними оценок (Р-38).
+ */
+export function reasonText(reason: Reason, day: DateStr): string {
+  if (reason.kind === 'waits') return waitsText(reason.since, day)
+  if (reason.kind === 'series') {
+    return `та же серия, что «${reason.last.title}», — ты поставил ${formatScore(reason.score)}`
+  }
+  const { own, ownCount, rest, restCount } = reason.lead
+  // Одна десятая, как у средней в «Итогах».
+  const average = (value: number) => formatScore(Math.round(value * 10) / 10)
+  return (
+    `${typeLabel(reason.type).toLowerCase()} — твоя средняя ${average(own)} против ${average(rest)} у остального ` +
+    `(оценок ${ownCount} и ${restCount})`
+  )
 }
 
 // ─── «Ещё смотришь?» (Р-58) ────────────────────────────────────────────────

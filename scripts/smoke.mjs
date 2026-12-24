@@ -1979,6 +1979,7 @@ async function scenario() {
 
   await closedScenario()
   await scoreScenario()
+  await suggestScenario()
   await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
@@ -2282,6 +2283,119 @@ async function scoreScenario() {
     '«Без оценки»: ушёл и вернулся — оценённой в блоке нет — Р-107',
     back.count === after.count && !back.rows.includes('Старая Б') && back.rows.includes('Старая А'),
     `${back.count}: ${back.rows}`,
+  )
+}
+
+/**
+ * «Что посмотреть» (Р-108): при пустом «смотрю» — строка на «Сейчас»; на
+ * «Контенте» — карточка с причиной, «Начал» её убирает, и на её место никто
+ * не встаёт; «3 случайных» и чип типа; пока досмотренная стоит с «Отменить»,
+ * строки на «Сейчас» нет.
+ *
+ * «Смотрю» после себя оставляет пустым.
+ */
+async function suggestScenario() {
+  const base = { type: 'film', end: null, score: null, updatedAt: new Date().toISOString() }
+  const planned = { ...base, status: 'planned', start: null }
+  await restore('suggest.json', {
+    content: [
+      { id: 'why-1', title: 'Проба серии', ...base, status: 'done', start: '2026-02', score: 9 },
+      { id: 'why-2', title: 'Проба серии: Часть вторая', ...planned },
+      { id: 'why-3', title: 'Другая проба', ...base, status: 'done', start: '2026-01', score: 8 },
+      { id: 'why-4', title: 'Другая проба 2', ...planned },
+      { id: 'why-5', title: 'Книга наугад', ...planned, type: 'book' },
+      { id: 'why-6', title: 'Фильм наугад', ...planned },
+      { id: 'why-7', title: 'Ещё фильм наугад', ...planned },
+    ],
+  })
+  const reasons = {
+    'Проба серии: Часть вторая': 'та же серия, что «Проба серии», — ты поставил 9',
+    'Другая проба 2': 'та же серия, что «Другая проба», — ты поставил 8',
+  }
+  const active = async () => (await storedAll('content')).filter((each) => each.status === 'active').map((each) => each.title)
+  const block = () =>
+    act(`const section = [...document.querySelectorAll('section')]
+        .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === 'Что посмотреть')
+      return section === undefined ? null : [...section.querySelectorAll('li')].map((li) => ({
+        title: li.querySelector('.watch__title, .cycle__name').textContent.trim(),
+        reason: li.querySelector('.reason')?.textContent.trim() ?? null,
+        link: li.querySelector('.watch__title')?.getAttribute('href') ?? null,
+        text: li.innerText.replace(/\\s+/g, ' '),
+      }))`)
+  /** Кнопка внутри строки или блока; тап раньше полусекунды не считается (Р-104). */
+  const press = async (label, title = null) => {
+    await act(`const scope = ${title === null ? 'document' : `[...document.querySelectorAll('li')]
+        .find((li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`}
+      const button = [...(scope?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}»`)})
+      button.click()`)
+    await sleep(700)
+  }
+
+  // ─ «Сейчас»: что осталось в «смотрю» от прежних сценариев, досматривается.
+  await go('/')
+  for (const title of await active()) await press('Досмотрел', title)
+  await go('/feed')
+  await go('/')
+  const idle = await active()
+  const line = await block()
+  const first = line?.[0]
+  check(
+    '«Сейчас»: в «смотрю» пусто — строка «Что посмотреть» с причиной, название ведёт к записи — Р-108',
+    idle.length === 0 &&
+      line?.length === 1 &&
+      reasons[first.title] === first.reason &&
+      /^#\/content\?open=why-[24]$/.test(first.link ?? '') &&
+      has(first.text, 'Начал'),
+    `смотрю: ${idle.join(', ') || 'пусто'}; ${JSON.stringify(line)}`,
+  )
+
+  // ─ «Контент»
+  await go('/content')
+  const offered = (await block())?.filter((each) => each.reason !== null) ?? []
+  check(
+    '«Контент»: у предложенной — причина с названием и оценкой, та же запись, что на «Сейчас» — Р-108',
+    offered.length === 1 && offered[0].title === first?.title && reasons[offered[0].title] === offered[0].reason,
+    JSON.stringify(offered),
+  )
+  const begun = offered[0]?.title ?? ''
+  await press('Начал', begun)
+  const rest = await block()
+  check(
+    '«Начал» — запись ушла из предложенного, на её место никто не встал — Р-108',
+    (await active()).join() === begun && Array.isArray(rest) && rest.length === 0,
+    `смотрю: ${(await active()).join(', ')}; ${JSON.stringify(rest)}`,
+  )
+
+  await press('3 случайных')
+  const random = (await block()) ?? []
+  check(
+    '«3 случайных» — три разные записи без причин — Р-108',
+    new Set(random.map((each) => each.title)).size === 3 && random.every((each) => each.reason === null),
+    random.map((each) => each.title).join(', '),
+  )
+  await act(`byText('.suggest .chip', 'Книга')?.click()`)
+  await sleep(500)
+  const books = (await block()) ?? []
+  check(
+    'чип «Книга» — в случайных только книги — Р-108',
+    books.length > 0 && books.every((each) => has(each.text, 'книга')),
+    books.map((each) => each.text).join(' | '),
+  )
+
+  // ─ Досмотрел последнюю: рядом с «Отменить» предложения нет, ушёл и вернулся — есть.
+  await go('/')
+  const busy = await block()
+  await press('Досмотрел', begun)
+  const held = await block()
+  const undo = has(await screen(), 'Отменить')
+  await go('/feed')
+  await go('/')
+  const again = await block()
+  check(
+    '«Сейчас»: «смотрю» не пусто или стоит «Отменить» — строки нет, вернулся — есть — Р-108',
+    busy === null && held === null && undo && again?.length === 1 && again[0].title !== begun,
+    `смотрел — ${JSON.stringify(busy)}; с «Отменить» — ${JSON.stringify(held)}; вернулся — ${JSON.stringify(again)}`,
   )
 }
 

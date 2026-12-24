@@ -48,7 +48,9 @@ const ZONE = 'Europe/Moscow'
  * следом. `form` — кнопка,
  * которая раскрывает форму: в кадре форма, в базу ничего не пишется. `fill` —
  * шаги ввода, который не поймут: в кадре замечания под полями, в базу тоже
- * ничего. Такие экраны снимаются только как открылись, зато в обеих темах.
+ * ничего. `steps` — такие же шаги, но к виду без замечаний: что должно
+ * появиться, называет `expected`. Все они снимаются только как открылись,
+ * зато в обеих темах.
  *
  * Экраны с `form` и `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
  * помнит, и чужие таблицы попали бы в кадр.
@@ -127,6 +129,13 @@ const SCREENS = [
     ],
   },
   { name: 'content', route: '/content' },
+  // «Что посмотреть» (Р-108): под предложениями с причиной — случайные.
+  {
+    name: 'content-suggest',
+    route: '/content',
+    steps: [`press('3 случайных')`],
+    expected: '.suggest .btn + .cycles .cycle',
+  },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
   // Та же запись ниже, в раскрытом «Без оценки»: ряд стоит и на карточке.
   { name: 'content-unrated', route: '/content', tap: 'Досмотрел', then: ['Без оценки'] },
@@ -134,6 +143,19 @@ const SCREENS = [
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // «Сейчас» с пустым «смотрю»: строка «Что посмотреть» (Р-108). Последним:
+  // оба «смотрю» демо здесь досматриваются, и остальные экраны их лишились бы.
+  {
+    name: 'today-suggest',
+    route: '/',
+    steps: [
+      `press('Досмотрел')`,
+      `press('Досмотрел')`,
+      `location.hash = '/feed'`,
+      `location.hash = '/'`,
+    ],
+    expected: '.watch .reason',
+  },
 ]
 
 /** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
@@ -379,8 +401,9 @@ function measure(width) {
   }
 
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
-  // и числа ряда оценок (Р-107).
-  for (const el of document.querySelectorAll('.after-tap button, .score-row button')) {
+  // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108).
+  const fingers = '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark'
+  for (const el of document.querySelectorAll(fingers)) {
     const short = 44 - el.getBoundingClientRect().height
     if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
   }
@@ -498,7 +521,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)
@@ -512,12 +535,14 @@ async function measureLong(width) {
 }
 
 /**
- * Проходит шаги `fill`. Между шагами экран перерисовывается: форма,
- * открытая одним, заполняется следующим. Пишет в поле, как человек: React
- * слушает событие, а не присваивание.
+ * Проходит шаги `fill` и `steps`; в конце на экране — `expected`. Между шагами
+ * экран перерисовывается: форма, открытая одним, заполняется следующим. Пишет
+ * в поле, как человек: React слушает событие, а не присваивание.
  */
-async function fillIn(steps) {
+async function walk(steps, expected) {
   for (const step of steps) {
+    // Тап раньше чем через полсекунды приложение не считает (Р-104).
+    await sleep(600)
     await run(`(() => {
       const set = (el, value) => {
         Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, value)
@@ -531,7 +556,7 @@ async function fillIn(steps) {
     })()`)
     await settle()
   }
-  if (!(await run(`Boolean(document.querySelector('.field__error'))`))) throw new Error('замечаний под полями нет')
+  if (!(await run(`Boolean(document.querySelector('${expected}'))`))) throw new Error(`после шагов нет ${expected}`)
 }
 
 async function visit(screen) {
@@ -546,8 +571,9 @@ async function visit(screen) {
     await press(label, '.score-row')
   }
   if (screen.form) await press(screen.form, 'form')
-  if (screen.fill) await fillIn(screen.fill)
-  const staged = Boolean(screen.tap || screen.form || screen.fill)
+  if (screen.fill) await walk(screen.fill, '.field__error')
+  if (screen.steps) await walk(screen.steps, screen.expected)
+  const staged = Boolean(screen.tap || screen.form || screen.fill || screen.steps)
   const folds = (await run(`document.querySelectorAll('.fold__btn').length`)) > 0
 
   for (const view of folds && !staged ? ['open', 'unfolded'] : ['open']) {

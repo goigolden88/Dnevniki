@@ -36,7 +36,8 @@ function actionFor(
  * `closed` и `onClose` даёт только «Смотрю сейчас»: там карточка после
  * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104) и рядом оценок.
  * `rating` — тот же ряд — только «Без оценки» (Р-107). В «Записях» и «Что
- * посмотреть?» нет ни того ни другого — и карточка обычная.
+ * посмотреть» нет ни того ни другого — и карточка обычная. `reason` — почему
+ * запись предложена — только у «Что посмотреть» (Р-108).
  */
 export function EntryCard({
   entry: placed,
@@ -46,6 +47,7 @@ export function EntryCard({
   onClose,
   rating = false,
   onRate,
+  reason,
 }: {
   entry: ContentEntry
   content: Content
@@ -59,6 +61,8 @@ export function EntryCard({
   rating?: boolean
   /** Перед оценкой из ряда: запись, какой её дал список, и сама оценка. */
   onRate?: (entry: ContentEntry, score: ContentEntry['score']) => void
+  /** Почему предложена: строка под названием (Р-108). */
+  reason?: string
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
@@ -161,6 +165,7 @@ export function EntryCard({
         <div ref={body}>
           <div className="cycle__foot">
             <div className="cycle__facts">
+              {reason !== undefined && <span className="reason">{reason}</span>}
               <span className="cycle__status">{entryText(entry)}</span>
               {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
             </div>

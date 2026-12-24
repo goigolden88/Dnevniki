@@ -40,7 +40,8 @@ import {
   suggestPlanned,
   watching,
 } from './modules/content/content.ts'
-import { statusLabel, TYPES } from './modules/content/labels.ts'
+import { RANDOM_TEXT, statusLabel, TYPES } from './modules/content/labels.ts'
+import { dayRandom } from './modules/content/reasons.ts'
 import { cycleStates, MIN_INTERVALS } from './modules/cycles/cycles.ts'
 import { illnessInPeriod, openEpisodes, trainingTotals } from './modules/health/health.ts'
 
@@ -94,7 +95,6 @@ const TRAININGS_GENITIVE: [string, string, string] = ['тренировки', '�
 const ENTRIES: [string, string, string] = ['запись', 'записи', 'записей']
 const STARTED: [string, string, string] = ['начата', 'начаты', 'начаты']
 const OF_STARTED: [string, string, string] = ['начатого', 'начатых', 'начатых']
-const RANDOM: [string, string, string] = ['случайная', 'случайных', 'случайных']
 
 /** «аниме, сериалов, фильмов…» — из списка типов, а не буквами (Р-65). */
 const CONTENT_KINDS = TYPES.map((type) => type.forms[2]).join(', ')
@@ -300,25 +300,6 @@ function attention(data: SummaryData, day: DateStr): Attention[] {
 
 // ─── Списки названий (Р-94) ────────────────────────────────────────────────
 
-/**
- * Генератор `[0, 1)` от дня расчёта: тот же день — та же последовательность.
- * Срез обязан быть побайтно одинаковым у двух устройств в один день (Я-16
- * «FamilyCore»), так что `Math.random` здесь нельзя. Строка дня — в число
- * хешем FNV-1a, дальше — mulberry32.
- */
-export function dayRandom(day: DateStr): () => number {
-  let state = 0x811c9dc5
-  for (let i = 0; i < day.length; i += 1) {
-    state = Math.imul(state ^ day.charCodeAt(i), 0x01000193)
-  }
-  return () => {
-    state = (state + 0x6d2b79f5) | 0
-    let t = Math.imul(state ^ (state >>> 15), state | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 const byId = (a: ContentEntry, b: ContentEntry) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 function lists(data: SummaryData, day: DateStr): NameList[] {
@@ -353,7 +334,7 @@ function lists(data: SummaryData, day: DateStr): NameList[] {
     },
     {
       key: KEYS.contentSuggest,
-      label: `Что посмотреть — ${SUGGEST_COUNT} ${plural(SUGGEST_COUNT, RANDOM)}`,
+      label: `Что посмотреть — ${RANDOM_TEXT}`,
       names: picked.map((entry) => entry.title),
       link: '/content',
       basis: suggestBasis,

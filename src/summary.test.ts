@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildSummary, checkSummary, type Metric, type NameList, type PeriodSummary } from './shared/core/summary.ts'
-import { dayRandom, KEYS, OWN_UNKNOWN, summary, WATCHING_LIMIT, type SummaryData } from './summary.ts'
+import { KEYS, OWN_UNKNOWN, summary, WATCHING_LIMIT, type SummaryData } from './summary.ts'
 import { SUGGEST_COUNT, watching } from './modules/content/content.ts'
+import { dayRandom } from './modules/content/reasons.ts'
 import type { ContentEntry, CycleEvent, CycleItem, Episode, Session, Tag } from './app/model.ts'
 
 /**
