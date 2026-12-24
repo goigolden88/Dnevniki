@@ -17,7 +17,11 @@ import {
   parseScore,
   placedEntries,
   reopenPatch,
+  SCORE_NUMBERS,
+  scoreAfterHalf,
+  scoreAfterNumber,
   scoreBucket,
+  scoreMarks,
   sameTitle,
   SIMILAR_FROM,
   SIMILAR_LIMIT,
@@ -30,10 +34,12 @@ import {
   staleWatching,
   startForStatus,
   startOf,
+  startPatch,
   statusForMonth,
   SUGGEST_COUNT,
   suggestPlanned,
   unrated,
+  unratedWith,
   watching,
   watchingWith,
   yearsOf,
@@ -201,6 +207,27 @@ describe('просмотренное без оценки', () => {
       done('mid', '2026-05-01T10:00:00.000Z'),
     ]
     expect(unrated(list).map((each) => each.id)).toEqual(['new', 'mid', 'old'])
+  })
+
+  it('оценённая здесь стоит на прежнем месте, удалённая и ушедшая из «просмотрено» — нет — Р-107', () => {
+    const list = [
+      done('new', '2026-09-01T10:00:00.000Z'),
+      done('mid', '2026-05-01T10:00:00.000Z'),
+      done('old', '2026-01-01T10:00:00.000Z'),
+    ]
+    const rated = new Map([['mid', list[1]!]])
+    // Оценка — тоже правка: по времени записи карточка уехала бы наверх.
+    const now = (over: Partial<ContentEntry>) =>
+      list.map((each) => (each.id === 'mid' ? { ...each, score: 8, updatedAt: '2026-09-11T10:00:00.000Z', ...over } : each))
+    const ids = (entries: ContentEntry[]) => entries.map((each) => each.id)
+
+    expect(ids(unratedWith(now({}), rated))).toEqual(['new', 'mid', 'old'])
+    // Оценку убрали обратно — место то же.
+    expect(ids(unratedWith(now({ score: null }), rated))).toEqual(['new', 'mid', 'old'])
+    expect(ids(unratedWith(now({ deleted: true }), rated))).toEqual(['new', 'old'])
+    expect(ids(unratedWith(now({ status: 'active' }), rated))).toEqual(['new', 'old'])
+    // В числе у заголовка её нет, и после ухода с экрана — тоже.
+    expect(ids(unrated(now({})))).toEqual(['new', 'old'])
   })
 
   it('напоминание — только о правленном не раньше дня включения', () => {
@@ -418,7 +445,13 @@ describe('«Смотрю сейчас» с закрытыми здесь — Р-
 
 describe('«Отменить» — Р-104', () => {
   const TODAY = '2026-09-11'
-  const undo = (before: ContentEntry, now: ContentEntry) => ({ ...now, ...reopenPatch(before.end) })
+  const undo = (before: ContentEntry, now: ContentEntry, rated?: { score: number | null }) => ({
+    ...now,
+    ...reopenPatch(
+      { end: before.end, score: before.score, ...(rated === undefined ? {} : { rated: rated.score }) },
+      now,
+    ),
+  })
 
   it('возвращает «смотрю» и пустое окончание', () => {
     const before = entry({ status: 'active', start: '2026-09', updatedAt: `${TODAY}T08:00:00.000Z` })
@@ -442,6 +475,71 @@ describe('«Отменить» — Р-104', () => {
       titleOrig: 'Jujutsu Kaisen',
     }
     expect(undo(before, synced)).toEqual({ ...synced, status: 'active', end: null })
+  })
+
+  it('оценка из этой же строки — к прежней, комментарий цел — Р-107', () => {
+    for (const score of [null, 7.3]) {
+      const before = entry({ status: 'active', start: '2026-09', score, comment: 'до середины' })
+      const closed = { ...before, ...finishPatch(before, 'done', TODAY) }
+      expect(undo(before, { ...closed, score: 8.5 }, { score: 8.5 })).toEqual(before)
+      // Поставили и убрали там же — прежняя всё равно возвращается.
+      expect(undo(before, { ...closed, score: null }, { score: null })).toEqual(before)
+    }
+  })
+
+  it('оценку из строки успели поменять где-то ещё — остаётся та, что поменяли', () => {
+    const before = entry({ status: 'active', start: '2026-09', score: null })
+    const synced = { ...before, ...finishPatch(before, 'done', TODAY), score: 9 }
+    expect(undo(before, synced, { score: 8 })).toEqual({ ...synced, status: 'active', end: null })
+  })
+})
+
+describe('«Начал» — Р-107', () => {
+  const TODAY = '2026-09-11'
+  const planned = entry({ status: 'planned', start: null, score: null })
+
+  it('даты нет — начало сегодня, днём', () => {
+    expect(startPatch(planned, TODAY)).toEqual({ status: 'active', start: TODAY })
+  })
+
+  it('дата есть — остаётся, какой была: день, месяц и неразобранная', () => {
+    for (const start of ['2026-05-14', '2026-05', 'весной']) {
+      const patch = startPatch({ start }, TODAY)
+      expect(patch).toEqual({ status: 'active' })
+      expect(editedEntry({ ...planned, start }, patch).start).toBe(start)
+    }
+  })
+})
+
+describe('ряд оценок — Р-107', () => {
+  it('кнопки — все целые шкалы', () => {
+    expect(SCORE_NUMBERS).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  })
+
+  it('что подсвечено и какая половинка рядом', () => {
+    expect(scoreMarks(null)).toEqual({ picked: null, half: null, halfOn: false, exact: null })
+    expect(scoreMarks(8)).toEqual({ picked: 8, half: 8.5, halfOn: false, exact: null })
+    expect(scoreMarks(8.5)).toEqual({ picked: 8, half: 8.5, halfOn: true, exact: null })
+    expect(scoreMarks(7.3)).toEqual({ picked: 7, half: null, halfOn: false, exact: 7.3 })
+    expect(scoreMarks(10)).toEqual({ picked: 10, half: null, halfOn: false, exact: null })
+  })
+
+  it('тап по числу ставит его, по подсвеченному — убирает оценку', () => {
+    expect(scoreAfterNumber(null, 8)).toBe(8)
+    expect(scoreAfterNumber(8, 6)).toBe(6)
+    expect(scoreAfterNumber(8, 8)).toBeNull()
+    expect(scoreAfterNumber(8.5, 8)).toBeNull()
+    expect(scoreAfterNumber(8.5, 9)).toBe(9)
+    expect(scoreAfterNumber(7.3, 7)).toBeNull()
+  })
+
+  it('тап по половинке — туда и обратно', () => {
+    expect(scoreAfterHalf(8)).toBe(8.5)
+    expect(scoreAfterHalf(8.5)).toBe(8)
+  })
+
+  it('половинки нет — оценка прежняя', () => {
+    for (const score of [null, 7.3, 10]) expect(scoreAfterHalf(score)).toBe(score)
   })
 })
 
@@ -472,7 +570,7 @@ describe('правка записи', () => {
   it('кнопки присылают статус и даты — текст, ссылки и внешний номер на месте', () => {
     const closed = editedEntry(before, finishPatch(before, 'dropped', '2026-09-11'))
     expect(closed).toEqual({ ...before, status: 'dropped', end: '2026-09-11' })
-    expect(editedEntry(closed, reopenPatch(null))).toEqual(before)
+    expect(editedEntry(closed, reopenPatch({ end: null, score: before.score }, closed))).toEqual(before)
     expect(editedEntry(before, {})).toEqual(before)
   })
 })

@@ -773,11 +773,14 @@
 }
 
 .watch__row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.watch__line {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
 }
 
 .watch__row:last-child {
@@ -805,9 +808,7 @@
 
 /* Запись после «Досмотрел» и «Бросил» (Р-104): что записано и «Отменить» —
    там же, где стояла кнопка, и в строке «Сейчас», и в карточке. */
-.after-tap {
-  flex: 1;
-  min-width: 0;
+.after-tap__head {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -820,6 +821,47 @@
   flex-direction: column;
   gap: 2px;
   font-size: 13px;
+}
+
+/* Ряд оценок (Р-107): две половины по пять чисел. Помещаются обе — стоят
+   одной строкой, нет — вторая уходит под первую, пятёрки не рвутся. Место
+   под половинку держится всегда: иначе числа сжались бы под пальцем. */
+.score-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.score-row__numbers {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.score-row__part {
+  flex: 1 1 15rem;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(2rem, 1fr));
+  gap: 6px;
+}
+
+.score-row__btn {
+  min-height: 44px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-row__half {
+  flex: 0 0 3rem;
+  text-align: center;
+}
+
+.score-row__half .score-row__btn {
+  width: 100%;
 }
 
 /* Импорт записей (Р-60): поле под ответ ИИ и сам промпт. */

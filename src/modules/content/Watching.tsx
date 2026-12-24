@@ -23,12 +23,12 @@ import { useContent } from './useContent.ts'
  * карточек занимали весь первый экран и уводили просроченное под сгиб.
  * Карточки целиком — на вкладке «Контент».
  *
- * Досмотренная строка стоит на месте с «Отменить», пока не ушли с экрана
- * (Р-104). В числе у заголовка её уже нет, но последняя держит блок.
+ * Досмотренная строка стоит на месте с «Отменить» и рядом оценок под ней,
+ * пока не ушли с экрана (Р-104, Р-107). В числе у заголовка её уже нет, но последняя держит блок.
  */
 export function Watching() {
   const content = useContent()
-  const { closed, hold } = useClosedHere(content.entries)
+  const { closed, hold, holdScore } = useClosedHere(content.entries)
   if (content.status !== 'ready') return null
 
   const shown = watchingWith(content.entries, closed)
@@ -49,8 +49,16 @@ export function Watching() {
           const held = closed.get(entry.id)
           if (held !== undefined && isFinished(entry)) {
             return (
-              <li className="watch__row" key={entry.id} style={{ minHeight: held.height }}>
-                <AfterTap entry={entry} onUndo={() => void content.reopenEntry(entry.id, held.end)}>
+              <li className="watch__row" key={entry.id}>
+                <AfterTap
+                  entry={entry}
+                  height={held.height}
+                  onUndo={() => void content.reopenEntry(entry.id, held)}
+                  onRate={(score) => {
+                    holdScore(entry.id, score)
+                    void content.rateEntry(entry.id, score)
+                  }}
+                >
                   {title}
                 </AfterTap>
               </li>
@@ -60,24 +68,26 @@ export function Watching() {
           const stale = staleDays(entry, day)
           return (
             <li className="watch__row" key={entry.id}>
-              <div className="watch__main">
-                {title}
-                <span className="muted">{entryText(entry)}</span>
-                {stale !== null && <span className="error">{staleText(stale)} — ещё смотришь?</span>}
+              <div className="watch__line">
+                <div className="watch__main">
+                  {title}
+                  <span className="muted">{entryText(entry)}</span>
+                  {stale !== null && <span className="error">{staleText(stale)} — ещё смотришь?</span>}
+                </div>
+                <button
+                  type="button"
+                  className="mark"
+                  onClick={(event) => {
+                    const row = event.currentTarget.parentElement
+                    guardTap(() => {
+                      hold(entry, row)
+                      void content.finishEntry(entry.id)
+                    })
+                  }}
+                >
+                  Досмотрел
+                </button>
               </div>
-              <button
-                type="button"
-                className="mark"
-                onClick={(event) => {
-                  const row = event.currentTarget.closest('li')
-                  guardTap(() => {
-                    hold(entry, row)
-                    void content.finishEntry(entry.id)
-                  })
-                }}
-              >
-                Досмотрел
-              </button>
             </li>
           )
         })}

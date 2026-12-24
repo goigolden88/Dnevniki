@@ -14,7 +14,14 @@ import { db } from '../../app/core.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
-import { editedEntry, finishPatch, placedEntries, reopenPatch } from './content.ts'
+import {
+  editedEntry,
+  finishPatch,
+  placedEntries,
+  reopenPatch,
+  startPatch,
+  type BeforeTap,
+} from './content.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -46,17 +53,19 @@ export type Content = {
   /** Из формы, как `addEntry`. В правке — только изменённое; стёртый текст — пустой строкой. */
   updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
   removeEntry: (id: string) => Promise<void>
-  /** Начать смотреть: статус `active` и дата начала, если её ещё нет. */
+  /** Начать смотреть: статус `active` и начало — сегодня, если его ещё нет (Р-107). */
   startEntry: (id: string) => Promise<void>
   /**
    * Досмотрел: окончание — сегодня, кроме зависшей в «смотрю» (Р-103).
-   * Оценка ставится отдельно — её в момент нажатия ещё нет.
+   * Оценка ставится следом, `rateEntry`: в момент нажатия её ещё нет.
    */
   finishEntry: (id: string) => Promise<void>
   /** Бросил, сегодня (Р-103). Это результат, а не пауза (Р-42). */
   dropEntry: (id: string) => Promise<void>
-  /** «Отменить» после «Досмотрел» и «Бросил» (Р-104); `end` — окончание до тапа. */
-  reopenEntry: (id: string, end: ContentEntry['end']) => Promise<void>
+  /** «Отменить» после «Досмотрел» и «Бросил» (Р-104); `before` — запись до тапа. */
+  reopenEntry: (id: string, before: BeforeTap) => Promise<void>
+  /** Оценка из ряда кнопок (Р-107): пишется только она. Null — убрать. */
+  rateEntry: (id: string, score: ContentEntry['score']) => Promise<void>
   /**
    * «Ещё смотрю» (Р-58): правка без изменений. Сдвигает `updatedAt`,
    * и отсчёт до вопроса «Ещё смотришь?» начинается заново — на всех
@@ -75,6 +84,7 @@ function describe(error: unknown): string {
  * Месяц, а не день: во всех 72 записях, перенесённых из Obsidian, дня нет
  * вовсе — дневник вёлся помесячно. Точность до дня доступна в форме
  * отдельно, но навязывать её значит записывать выдумку фактом (Р-25).
+ * Только для формы: «Начал» нажимают в тот самый день, и пишет он день.
  */
 export function currentMonth(): string {
   return today().slice(0, 7)
@@ -227,17 +237,13 @@ export function useContent(): Content {
   const startEntry = useCallback(
     async (id: string) => {
       const current = entries.find((each) => each.id === id)
-      // Дата начала проставляется, только когда её не было: у записи из
-      // списка «к просмотру» её нет по определению, а у той, что уже
-      // начиналась, затирать прежнюю дату нельзя.
-      const start = current?.start ?? currentMonth()
-      await patchEntry(id, { status: 'active', start })
+      if (current) await patchEntry(id, startPatch(current, today()))
     },
     [entries, patchEntry],
   )
 
-  // День берётся в момент тапа, а не отрисовки: экран мог простоять
-  // открытым через полночь.
+  // День — и здесь, и у «Начал» — берётся в момент тапа, а не отрисовки:
+  // экран мог простоять открытым через полночь.
   const closeEntry = useCallback(
     async (id: string, status: 'done' | 'dropped') => {
       const current = entries.find((each) => each.id === id)
@@ -251,7 +257,15 @@ export function useContent(): Content {
   const dropEntry = useCallback(async (id: string) => closeEntry(id, 'dropped'), [closeEntry])
 
   const reopenEntry = useCallback(
-    async (id: string, end: ContentEntry['end']) => patchEntry(id, reopenPatch(end)),
+    async (id: string, before: BeforeTap) => {
+      const current = entries.find((each) => each.id === id)
+      if (current) await patchEntry(id, reopenPatch(before, current))
+    },
+    [entries, patchEntry],
+  )
+
+  const rateEntry = useCallback(
+    async (id: string, score: ContentEntry['score']) => patchEntry(id, { score }),
     [patchEntry],
   )
 
@@ -271,6 +285,7 @@ export function useContent(): Content {
     finishEntry,
     dropEntry,
     reopenEntry,
+    rateEntry,
     touchEntry,
   }
 }

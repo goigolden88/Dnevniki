@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { unrated, watching, watchingWith } from './content.ts'
+import { unrated, unratedWith, watching, watchingWith } from './content.ts'
 import { Archive, type MonthJump } from './Archive.tsx'
 import { ContentStats } from './ContentStats.tsx'
 import { EntryCard } from './EntryCard.tsx'
@@ -10,6 +10,7 @@ import { Suggest } from './Suggest.tsx'
 import { useClosedHere } from './useClosedHere.ts'
 import { currentMonth, useContent, type Content, type EntryDraft } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
+import { useRatedHere } from './useRatedHere.ts'
 
 /**
  * Экран контента: что смотрю, что посмотрел, что собираюсь.
@@ -36,7 +37,8 @@ export function ContentScreen() {
   // его периодом и сбрасывают сюда null — следующий тап снова новость.
   const [jump, setJump] = useState<MonthJump | null>(null)
   // Списки карточек — по `placed`: запись с открытой формой стоит, где стояла.
-  const { closed, hold } = useClosedHere(content.placed)
+  const { closed, hold, holdScore } = useClosedHere(content.placed)
+  const { rated, keep } = useRatedHere()
   // Цель перехода, закрытая здесь же, в «Смотрю сейчас»: её карточка стоит
   // на месте (Р-104). Без этого та же запись в «Записях» стала бы целью,
   // и экран уехал бы к ней из-под пальца.
@@ -49,7 +51,7 @@ export function ContentScreen() {
   }
 
   const shown = watchingWith(content.placed, closed)
-  const rate = unrated(content.placed)
+  const rate = unratedWith(content.placed, rated)
   const focus = focusId === null ? null : content.entryOf(focusId)
 
   return (
@@ -90,20 +92,28 @@ export function ContentScreen() {
                   hold(each, place)
                   if (each.id === focusId) setMet(focusId)
                 }}
+                onRate={(each, score) => holdScore(each.id, score)}
               />
             ))}
           </ul>
         </Fold>
       )}
 
-      {/* Досмотрел, а оценку не поставил: разобрать всё разом. Оценка
-          ставится правкой в карточке. Цель перехода раскрывает «Записи» —
-          здесь вторая копия той же карточки не нужна. */}
+      {/* Досмотрел, а оценку не поставил: разобрать всё разом, рядом кнопок
+          в карточке. Оценённая здесь стоит на месте, пока не ушли с экрана
+          (Р-107); в числе у заголовка её уже нет, но блок она держит. Цель
+          перехода раскрывает «Записи» — здесь вторая копия той же карточки
+          не нужна. */}
       {rate.length > 0 && (
-        <Fold id="content:unrated" title="Без оценки" summary={rate.length} folded>
+        <Fold
+          id="content:unrated"
+          title="Без оценки"
+          summary={unrated(content.entries).length}
+          folded
+        >
           <ul className="cycles">
             {rate.map((entry) => (
-              <EntryCard key={entry.id} entry={entry} content={content} />
+              <EntryCard key={entry.id} entry={entry} content={content} rating onRate={keep} />
             ))}
           </ul>
         </Fold>
