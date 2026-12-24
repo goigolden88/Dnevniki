@@ -181,7 +181,7 @@ export function Archive({
   })
   // У «к просмотру» порядок свой — что скоро выходит, сверху (Р-110), — и месяцы
   // начала его не режут: группа одна.
-  const shown = status === 'planned' ? sortPlanned(found, today()) : sortEntries(found)
+  const shown = status === 'planned' ? sortPlanned(found, today(), content.dates) : sortEntries(found)
   const groups =
     status === 'planned' && shown.length > 0 ? [{ month: null, entries: shown }] : groupByMonth(shown)
   const inStatus = inStatusEntries.length

@@ -791,6 +791,81 @@
   text-align: center;
 }
 
+/* «Найти дату выхода» над вводом руками (Р-111). */
+.find {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.find p {
+  margin: 0;
+}
+
+.find > .btn {
+  align-self: flex-start;
+}
+
+.find .row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.find a,
+.release-source {
+  color: var(--accent);
+}
+
+.find__linked,
+.find__name {
+  overflow-wrap: break-word;
+}
+
+.find__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.find__list li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* Название целиком, приметы под ним: по ним сериал и узнают. */
+.find__item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.find__item .muted {
+  font-size: 13px;
+}
+
+.find__name {
+  max-width: 100%;
+}
+
+.release-source {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 44px;
+}
+
 /* Строка о выходе: громче остальных фактов — ради неё и смотрят. */
 .release-line {
   font-weight: 600;

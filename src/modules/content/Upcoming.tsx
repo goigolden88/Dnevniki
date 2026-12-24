@@ -8,7 +8,8 @@ import type { Content } from './useContent.ts'
 
 /**
  * «Выходит» на главном экране (Р-110): записи «к просмотру», которые выходят
- * на днях или только что вышли. Показать нечего — блока нет.
+ * на днях или только что вышли, и новый сезон высоко оценённого (Р-111).
+ * Показать нечего — блока нет.
  *
  * Строки те же, что в «Смотрю сейчас», под которым он стоит: «Начал» уводит
  * запись туда. Поэтому `content` у них общий — свой экземпляр об этой правке
@@ -16,7 +17,7 @@ import type { Content } from './useContent.ts'
  */
 export function Upcoming({ content }: { content: Content }) {
   const day = today()
-  const shown = upcoming(content.entries, day)
+  const shown = upcoming(content.entries, day, content.dates)
   if (shown.length === 0) return null
 
   return (
@@ -32,13 +33,17 @@ export function Upcoming({ content }: { content: Content }) {
                 <span className="release-line">{releaseText(state, day)}</span>
                 <span className="muted">{entryText(entry)}</span>
               </div>
-              <button
-                type="button"
-                className="mark"
-                onClick={() => guardTap(() => void content.startEntry(entry.id))}
-              >
-                Начал
-              </button>
+              {/* Новый сезон просмотренного «Начал» не предлагает: тап вернул бы
+                  в «смотрю» запись о прежнем (Р-111). */}
+              {entry.status === 'planned' && (
+                <button
+                  type="button"
+                  className="mark"
+                  onClick={() => guardTap(() => void content.startEntry(entry.id))}
+                >
+                  Начал
+                </button>
+              )}
             </div>
           </li>
         ))}

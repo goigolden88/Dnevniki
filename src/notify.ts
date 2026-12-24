@@ -27,6 +27,7 @@ import { addDays, daysBetween, toDateStr, type DateStr } from './shared/core/dat
 import { createReminders, DAY_KEYS, type ReminderStatus } from './shared/notify.ts'
 import type { ContentEntry } from './app/model.ts'
 import { freshUnrated, staleWatching, type Stale } from './modules/content/content.ts'
+import { datesFor, FOUND_KEY, readFound } from './modules/content/found.ts'
 import { contentNotice } from './modules/content/labels.ts'
 import { cycleStates, type CycleState } from './modules/cycles/cycles.ts'
 import { dueNotice, overdueNotice } from './modules/cycles/labels.ts'
@@ -192,6 +193,8 @@ export const reminders = createReminders(
         db.settings.get<string>(CONTENT_KEYS.quiet),
         db.settings.get<string>(UNRATED_SINCE_KEY),
       ])
+      // Найденные даты — те же, что на экране; работник их только читает (Р-111).
+      const dates = datesFor(entries, readFound(await db.settings.get<unknown>(FOUND_KEY)))
 
       let since = unratedSince
       if (typeof since !== 'string') {
@@ -202,7 +205,8 @@ export const reminders = createReminders(
 
       const illness = illnessTopic(openEpisodes(episodes, day), ringing)
       const fresh = freshUnrated(entries, since)
-      const content = contentTopic(staleWatching(entries, day), fresh, { loud: contentLoud, quiet: contentQuiet }, day)
+      const stale = staleWatching(entries, day, dates)
+      const content = contentTopic(stale, fresh, { loud: contentLoud, quiet: contentQuiet }, day)
 
       return [
         {

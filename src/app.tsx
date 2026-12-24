@@ -11,6 +11,7 @@ import { HealthScreen } from './modules/health/HealthScreen.tsx'
 import { EpisodeScreen } from './modules/health/EpisodeScreen.tsx'
 import { SummaryScreen } from './modules/health/SummaryScreen.tsx'
 import { ContentScreen } from './modules/content/ContentScreen.tsx'
+import { startFound } from './modules/content/useFound.ts'
 import { Feed } from './screens/Feed.tsx'
 import { Settings } from './screens/Settings.tsx'
 import { Help } from './screens/Help.tsx'
@@ -47,6 +48,8 @@ export function App() {
   // План звонков следует за данными: отметил — сегодняшний снимается (Р-106).
   // В демо звонка нет.
   useEffect(() => reminders.bell?.start(), [])
+  // Даты привязанных сериалов — из базы, не чаще раза в сутки (Р-111).
+  useEffect(() => startFound(), [])
 
   return (
     <CoreProvider value={{ config, db, sync }}>

@@ -7,6 +7,9 @@
  * Хранится введённое, а не ближайшая серия: `date` стоит на месте, а какая
  * серия следующая, считается от неё и от сегодня. Иначе запись правилась бы
  * сама каждую неделю и на каждом устройстве.
+ *
+ * Найденные даты (Р-111) подаются рядом с записью, а не лежат в ней: `Dates`
+ * собирает `found.ts`. Расчёт один на оба источника, введённое руками главнее.
  */
 
 import {
@@ -68,21 +71,68 @@ export function withRelease(entry: ContentEntry, release: Release | null): Conte
   return next
 }
 
+// ─── Найденные даты (Р-111) ────────────────────────────────────────────────
+
+/** Серия с известным днём. Номера база знает не всегда. */
+export type FoundEpisode = { day: DateStr; season: number | null; number: number | null }
+
+/** Найденные серии по `id` записи: прошлая и ближайшая. */
+export type Dates = ReadonlyMap<string, readonly FoundEpisode[]>
+
+const NO_DATES: Dates = new Map()
+
 // ─── Что сейчас ────────────────────────────────────────────────────────────
 
 export type ReleaseState =
-  /** Впереди или сегодня. `cameYesterday` — предыдущая серия вышла вчера. */
-  | { kind: 'ahead'; date: DateStr; weekly: boolean; cameYesterday: boolean }
+  /**
+   * Впереди или сегодня. `cameYesterday` — предыдущая серия вышла вчера.
+   * `episode` — какая серия: есть, когда день найден, а не введён.
+   */
+  | { kind: 'ahead'; date: DateStr; weekly: boolean; cameYesterday: boolean; episode?: FoundEpisode }
   /** Месяц без дня, ещё не кончился. */
   | { kind: 'month'; month: MonthStr }
   /** Вышла столько дней назад — одна дата или последняя серия. */
-  | { kind: 'out'; days: number }
+  | { kind: 'out'; days: number; episode?: FoundEpisode }
   /** Число серий не задано, а сезон прошёл. */
   | { kind: 'over' }
 
-/** Что сказать о выходе в этот день. Null — нечего: нет поля, закончена, давно вышла. */
-export function releaseState(entry: ContentEntry, day: DateStr): ReleaseState | null {
-  if (entry.deleted || !awaitsRelease(entry)) return null
+/**
+ * Что сказать о выходе в этот день. Null — нечего: дня никто не знает или
+ * вышло давно.
+ *
+ * Введённое руками главнее найденного, пока ему есть что сказать: прошедшая
+ * дата и кончившееся расписание найденного не заслоняют.
+ */
+export function releaseState(
+  entry: ContentEntry,
+  day: DateStr,
+  dates: Dates = NO_DATES,
+): ReleaseState | null {
+  if (entry.deleted) return null
+  const own = ownState(entry, day)
+  if (own !== null && own.kind !== 'over') return own
+  return foundState(dates.get(entry.id) ?? [], day) ?? own
+}
+
+/** Найден ли день, о котором речь, — тогда под ним называется источник. */
+export function isFound(state: ReleaseState | null): boolean {
+  return state !== null && 'episode' in state
+}
+
+function foundState(episodes: readonly FoundEpisode[], day: DateStr): ReleaseState | null {
+  const byDay = [...episodes].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+  const next = byDay.find((each) => each.day >= day)
+  const last = byDay.filter((each) => each.day < day).at(-1)
+  const passed = last === undefined ? Infinity : daysBetween(last.day, day)
+  if (next !== undefined) {
+    return { kind: 'ahead', date: next.day, weekly: true, cameYesterday: passed === 1, episode: next }
+  }
+  return last !== undefined && passed <= RECENT_DAYS ? { kind: 'out', days: passed, episode: last } : null
+}
+
+/** То же по введённому руками. */
+function ownState(entry: ContentEntry, day: DateStr): ReleaseState | null {
+  if (!awaitsRelease(entry)) return null
   const release = releaseOf(entry)
   if (release === null) return null
 
@@ -114,21 +164,28 @@ function recent(days: number): ReleaseState | null {
  * День ближайшей серии или премьеры впереди, сегодняшняя — тоже. Месяц без
  * дня — его последним днём (Р-25). Null — впереди ничего нет.
  */
-export function aheadDay(entry: ContentEntry, day: DateStr): DateStr | null {
-  const state = releaseState(entry, day)
+export function aheadDay(entry: ContentEntry, day: DateStr, dates: Dates = NO_DATES): DateStr | null {
+  const state = releaseState(entry, day, dates)
   if (state?.kind === 'ahead') return state.date
   return state?.kind === 'month' ? lastDayOf(state.month) : null
 }
 
 /**
  * День последней вышедшей серии, когда впереди ничего не осталось, — от него
- * считается «Ещё смотришь?» (Р-110). Null — расписания нет или оно ещё идёт.
+ * считается «Ещё смотришь?» (Р-110). Null — выхода не знаем или он ещё идёт.
+ * Есть и введённая, и найденная — поздняя из двух.
  */
-export function lastReleased(entry: ContentEntry, day: DateStr): DateStr | null {
-  if (entry.deleted || !awaitsRelease(entry)) return null
-  const release = releaseOf(entry)
-  if (release === null || aheadDay(entry, day) !== null) return null
+export function lastReleased(entry: ContentEntry, day: DateStr, dates: Dates = NO_DATES): DateStr | null {
+  if (entry.deleted || !awaitsRelease(entry) || aheadDay(entry, day, dates) !== null) return null
+  const found = (dates.get(entry.id) ?? []).map((each) => each.day).filter((each) => each <= day)
+  const own = lastOwn(entry)
+  return [...found, ...(own === null ? [] : [own])].sort().at(-1) ?? null
+}
 
+/** День последней серии по введённому руками. */
+function lastOwn(entry: ContentEntry): DateStr | null {
+  const release = releaseOf(entry)
+  if (release === null) return null
   const { date, weekly, count } = release
   if (isMonthStr(date)) return lastDayOf(date)
   return weekly === true ? addDays(date, WEEK * ((count ?? SEASON_WEEKS) - 1)) : date
@@ -139,6 +196,9 @@ export function lastReleased(entry: ContentEntry, day: DateStr): DateStr | null 
 /** За сколько дней до выхода запись появляется в блоке «Выходит». */
 export const UPCOMING_DAYS = 7
 
+/** То же для нового сезона просмотренного (Р-111). */
+export const SEASON_AHEAD_DAYS = 30
+
 export type Upcoming = { entry: ContentEntry; state: ReleaseState }
 
 /** Сколько дней между сегодня и выходом. У месяца дня нет — такие в конце. */
@@ -148,10 +208,10 @@ function distance(state: ReleaseState, day: DateStr): number {
 }
 
 /** Показывать ли в блоке: близко, недавно вышла или выходит в этом месяце. */
-function isNear(state: ReleaseState, day: DateStr): boolean {
+function isNear(state: ReleaseState, day: DateStr, within: number): boolean {
   switch (state.kind) {
     case 'ahead':
-      return daysBetween(day, state.date) <= UPCOMING_DAYS
+      return daysBetween(day, state.date) <= within
     case 'month':
       return state.month === day.slice(0, 7)
     case 'out':
@@ -166,13 +226,21 @@ function isNear(state: ReleaseState, day: DateStr): boolean {
  * только что вышли, — ближайшая к сегодня сверху. При равном расстоянии
  * предстоящая раньше вышедшей. «Смотрю» не входит: у них строка о выходе
  * уже есть в «Смотрю сейчас».
+ *
+ * И просмотренное, у которого скоро новый сезон (Р-111): кого и о чём —
+ * решает `datesFor` в `found.ts`, введённой даты у законченного не бывает.
  */
-export function upcoming(entries: readonly ContentEntry[], day: DateStr): Upcoming[] {
+export function upcoming(
+  entries: readonly ContentEntry[],
+  day: DateStr,
+  dates: Dates = NO_DATES,
+): Upcoming[] {
   const near: Upcoming[] = []
   for (const entry of entries) {
-    if (entry.status !== 'planned') continue
-    const state = releaseState(entry, day)
-    if (state !== null && isNear(state, day)) near.push({ entry, state })
+    if (entry.status !== 'planned' && entry.status !== 'done') continue
+    const state = releaseState(entry, day, dates)
+    const within = entry.status === 'done' ? SEASON_AHEAD_DAYS : UPCOMING_DAYS
+    if (state !== null && isNear(state, day, within)) near.push({ entry, state })
   }
   return near.sort((a, b) => {
     const first = distance(a.state, day)
@@ -184,8 +252,12 @@ export function upcoming(entries: readonly ContentEntry[], day: DateStr): Upcomi
 }
 
 /** «К просмотру» в «Записях»: у кого дата впереди — сверху, ближайшая первой, остальные по алфавиту. */
-export function sortPlanned(entries: readonly ContentEntry[], day: DateStr): ContentEntry[] {
-  const ahead = new Map(entries.map((entry) => [entry, aheadDay(entry, day)]))
+export function sortPlanned(
+  entries: readonly ContentEntry[],
+  day: DateStr,
+  dates: Dates = NO_DATES,
+): ContentEntry[] {
+  const ahead = new Map(entries.map((entry) => [entry, aheadDay(entry, day, dates)]))
   return [...entries].sort((a, b) => {
     const first = ahead.get(a) ?? null
     const second = ahead.get(b) ?? null
