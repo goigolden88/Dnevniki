@@ -806,6 +806,34 @@
   white-space: nowrap;
 }
 
+/* «Что посмотреть» (Р-108): предложенная запись — целиком, строка здесь одна. */
+.watch__title--full {
+  overflow: visible;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+/* Причина называет другую запись: длинное слово в её названии переносится. */
+.reason {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.suggest > .chips,
+.suggest > .cycles {
+  margin: 0;
+}
+
+.suggest .chip {
+  min-height: 44px;
+}
+
 /* Запись после «Досмотрел» и «Бросил» (Р-104): что записано и «Отменить» —
    там же, где стояла кнопка, и в строке «Сейчас», и в карточке. */
 .after-tap__head {

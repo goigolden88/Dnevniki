@@ -4,14 +4,51 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, staleDays, watching, watchingWith } from './content.ts'
-import { entryText, staleText } from './labels.ts'
+import { entryText, reasonText, staleText } from './labels.ts'
+import { suggestByReason } from './reasons.ts'
 import { useClosedHere } from './useClosedHere.ts'
-import { useContent } from './useContent.ts'
+import { useContent, type Content } from './useContent.ts'
+
+/**
+ * «Что посмотреть» на месте пустого «Смотрю сейчас» (Р-108): одна запись,
+ * первая из предложенных на «Контенте», с причиной и «Начал». Предложить
+ * с причиной нечего — блока нет.
+ */
+function SuggestLine({ content }: { content: Content }) {
+  const day = today()
+  const first = suggestByReason(content.entries, day)[0]
+  if (first === undefined) return null
+  const { entry, reason } = first
+
+  return (
+    <Fold id="today:suggest" title="Что посмотреть">
+      <ul className="watch">
+        <li className="watch__row">
+          <div className="watch__line">
+            <div className="watch__main">
+              <Link className="watch__title watch__title--full" to={`/content?open=${entry.id}`}>
+                {entry.title}
+              </Link>
+              <span className="muted reason">{reasonText(reason, day)}</span>
+            </div>
+            <button
+              type="button"
+              className="mark"
+              onClick={() => guardTap(() => void content.startEntry(entry.id))}
+            >
+              Начал
+            </button>
+          </div>
+        </li>
+      </ul>
+    </Fold>
+  )
+}
 
 /**
  * «Смотрю сейчас» на главном экране.
  *
- * Молчит, когда ничего не начато. Стоит ниже открытых эпизодов и выше
+ * Ничего не начато — на этом месте «Что посмотреть» (`SuggestLine`). Стоит ниже открытых эпизодов и выше
  * циклов: болезнь важнее сериала, а сериал — не срок, который горит.
  *
  * Кнопка ровно одна, и та же, что на вкладке модуля: досмотрел. Это
@@ -24,7 +61,8 @@ import { useContent } from './useContent.ts'
  * Карточки целиком — на вкладке «Контент».
  *
  * Досмотренная строка стоит на месте с «Отменить» и рядом оценок под ней,
- * пока не ушли с экрана (Р-104, Р-107). В числе у заголовка её уже нет, но последняя держит блок.
+ * пока не ушли с экрана (Р-104, Р-107). В числе у заголовка её уже нет, но последняя держит блок —
+ * и предложения рядом с ней нет.
  */
 export function Watching() {
   const content = useContent()
@@ -32,7 +70,7 @@ export function Watching() {
   if (content.status !== 'ready') return null
 
   const shown = watchingWith(content.entries, closed)
-  if (shown.length === 0) return null
+  if (shown.length === 0) return <SuggestLine content={content} />
   const day = today()
 
   return (

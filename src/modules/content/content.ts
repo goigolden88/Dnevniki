@@ -24,6 +24,7 @@ import {
   daysBetween,
   inPeriod,
   isDateOrMonth,
+  isDateStr,
   isMonthStr,
   lastDayOf,
   monthPeriod,
@@ -32,6 +33,7 @@ import {
   type Period,
 } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
+import { ulidTime } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { changedFields } from '../../ui/edits.ts'
 
@@ -52,6 +54,14 @@ function live(entries: readonly ContentEntry[]): ContentEntry[] {
 /** Дата начала, если она есть и разбирается. Иначе null. */
 export function startOf(entry: ContentEntry): string | null {
   return entry.start !== null && isDateOrMonth(entry.start) ? entry.start : null
+}
+
+/** День добавления записи — из времени в её `id` (Р-93). null — время не читается. */
+export function addedOn(entry: Pick<ContentEntry, 'id'>): DateStr | null {
+  const ms = ulidTime(entry.id)
+  if (ms === null) return null
+  const day = toDateStr(new Date(ms))
+  return isDateStr(day) ? day : null
 }
 
 /**
@@ -184,13 +194,14 @@ export function watchingWith(
   )
 }
 
-// ─── «Что посмотреть?» ─────────────────────────────────────────────────────
+// ─── «3 случайных» ─────────────────────────────────────────────────────────
 
-/** Сколько записей «к просмотру» предлагать за раз. */
+/** Сколько случайных записей «к просмотру» предлагать за раз. */
 export const SUGGEST_COUNT = 3
 
 /**
- * Случайный набор из «к просмотру» — ответ на «что посмотреть?».
+ * Случайный набор из «к просмотру» — кнопка «3 случайных» и срез (Р-94).
+ * Предложения с причиной — в `reasons.ts` (Р-108).
  *
  * Только показ: набор нигде не хранится и не синхронизируется. Записей
  * меньше `count` — отдаются все. `previous` — набор, показанный до этого:

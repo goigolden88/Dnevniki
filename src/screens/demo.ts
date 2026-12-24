@@ -153,7 +153,14 @@ export function demo(day: DateStr): DemoData {
     }),
     entry({ type: 'film', title: 'Последний трамвай', start: ago(25), end: ago(25), status: 'done', score: 7 }),
     entry({ type: 'book', title: 'Сад камней', start: ago(55), end: ago(30), status: 'dropped', score: 5 }),
-    entry({ type: 'course', title: 'Основы фотографии', start: null, end: null, status: 'planned', score: null }),
+    // «Что посмотреть» (Р-108): та же серия, что «Северный маяк», и то, что
+    // давно ждёт, — день внесения берётся из id.
+    entry({ type: 'series', title: 'Северный маяк, 2 сезон', start: null, end: null, status: 'planned', score: null }),
+    entry({ type: 'film', title: 'Ночной экспресс', start: null, end: null, status: 'planned', score: null }),
+    {
+      ...entry({ type: 'course', title: 'Основы фотографии', start: null, end: null, status: 'planned', score: null }),
+      id: ulid(Date.parse(`${ago(100)}T08:00:00.000Z`)),
+    },
   ]
 
   return { items, categories, tags, templates, cycleEvents, episodes, measures, sessions, content }
