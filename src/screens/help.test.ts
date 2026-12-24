@@ -16,6 +16,15 @@ function typedNumbers(source: string): string[] {
     .map((line) => line.trim())
 }
 
+describe('приветствие — что уходит наружу (Р-113)', () => {
+  const text = welcome.replace(/\s+/g, ' ')
+
+  it('не обещает, что наружу не уходит ничего, и называет поиск даты выхода', () => {
+    expect(text).not.toContain('ничего не уходит')
+    expect(text).toContain('наружу уходит только название — когда сам нажимаешь «Найти дату выхода»')
+  })
+})
+
 describe('справка и приветствие — числа только из констант (Р-65, Р-67)', () => {
   it.each([
     ['Help.tsx', help],

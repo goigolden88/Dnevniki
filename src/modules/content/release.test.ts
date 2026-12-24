@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ContentEntry } from '../../app/model.ts'
 import { addDays, type DateStr } from '../../shared/core/dates.ts'
 import { editedEntry, finishPatch, reopenPatch, startPatch } from './content.ts'
-import { releaseText, WEEKDAYS } from './labels.ts'
+import { releaseText, replacesText, WEEKDAYS } from './labels.ts'
 import {
   nearestWeekday,
   parseCount,
@@ -11,6 +11,7 @@ import {
   releaseState,
   SEASON_WEEKS,
   sortPlanned,
+  tappedWeekday,
   upcoming,
   UPCOMING_DAYS,
   weekdayOf,
@@ -335,6 +336,48 @@ describe('ввод', () => {
     // Сегодняшняя ещё не в счёт вышедших.
     expect(weeklyFrom(current, FRIDAY, '2026-12-25')).toEqual({ date: '2026-12-25', weekly: true, count: 9 })
     expect(weeklyFrom({ ...current, count: 3 }, FRIDAY, DAY)).toEqual({ date: '2026-12-25', weekly: true })
+  })
+
+  it('выбрана и не записана дата — отсчёт с ближайшего такого дня не раньше неё — Р-113', () => {
+    // 12 апреля 2027 — понедельник, 2 ноября 2026 — тоже.
+    expect(tappedWeekday(null, '2027-04-12', FRIDAY, DAY)).toEqual({ date: '2027-04-16', weekly: true })
+    expect(tappedWeekday(null, '2027-04-12', 0, DAY)).toEqual({ date: '2027-04-12', weekly: true })
+    expect(tappedWeekday(null, '2026-11-02', FRIDAY, DAY)).toEqual({ date: '2026-11-06', weekly: true })
+    // Записанная до этого не в счёт: в поле — другая.
+    expect(tappedWeekday({ date: '2027-04-12' }, '2027-05-03', 0, DAY)).toEqual({ date: '2027-05-03', weekly: true })
+  })
+
+  it('выбрана дата у недельного — число серий, сколько их с неё осталось — Р-113', () => {
+    const current: Release = { date: '2026-12-04', weekly: true, count: 12 }
+    expect(tappedWeekday(current, '2027-01-14', FRIDAY, DAY)).toEqual({ date: '2027-01-15', weekly: true, count: 9 })
+    expect(tappedWeekday(current, '2026-12-04', FRIDAY, DAY)).toEqual(current)
+  })
+
+  it('выбран только месяц или дата кривая — тап дня не пишет ничего — Р-113', () => {
+    for (const typed of ['2027-04', '0202-04-12', '2027-02-31', '12027-04-12', '']) {
+      expect(tappedWeekday(null, typed, FRIDAY, DAY)).toBe('unwritten')
+      expect(tappedWeekday({ date: '2026-12-04', weekly: true }, typed, FRIDAY, DAY)).toBe('unwritten')
+    }
+  })
+
+  it('дата не тронута — как раньше; стёртая записанная в счёт не идёт — Р-113', () => {
+    const weekly: Release = { date: '2026-12-04', weekly: true, count: 12 }
+    for (const current of [null, weekly, { date: '2027-04-12' }, { date: '2027-04' }]) {
+      expect(tappedWeekday(current, undefined, FRIDAY, DAY)).toEqual(weeklyFrom(current, FRIDAY, DAY))
+    }
+    // Вернули в поле то, что записано, — всё равно что не трогали.
+    expect(tappedWeekday({ date: '2027-04' }, '2027-04', FRIDAY, DAY)).toEqual({ date: '2027-04-02', weekly: true })
+    expect(tappedWeekday({ date: '2027-04-12' }, null, FRIDAY, DAY)).toEqual({ date: '2026-12-25', weekly: true })
+    expect(tappedWeekday(weekly, null, FRIDAY, DAY)).toEqual(weeklyFrom(weekly, FRIDAY, DAY))
+  })
+
+  it('под «Записать дату» сказано, что она заменит, — Р-113', () => {
+    expect(replacesText(null)).toBeNull()
+    expect(replacesText({ date: '2027-04-12' })).toBeNull()
+    expect(replacesText({ date: '2026-12-25', weekly: true })).toBe('Дата заменит расписание по дням недели')
+    expect(replacesText({ date: '2026-12-25', weekly: true, count: 12 })).toBe(
+      'Дата заменит расписание по дням недели и число серий',
+    )
   })
 
   it('число серий меняется, не трогая день; пустое — убирается', () => {

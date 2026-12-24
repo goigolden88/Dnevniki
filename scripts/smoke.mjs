@@ -425,6 +425,11 @@ async function scenario() {
     start.replace(/\s+/g, ' ').slice(0, 160),
   )
   check(
+    'приветствие говорит, что уходит наружу: название по «Найти дату выхода» — Р-113',
+    has(start, 'наружу уходит только название') && has(start, 'Найти дату выхода') && !has(start, 'ничего не уходит'),
+    line(start, 'наружу'),
+  )
+  check(
     'на пустой базе без токена — предложение демо — Я-45 «FamilyCore»',
     has(start, 'Посмотреть на демо-данных?') && has(start, 'Открыть демо') && has(start, 'Нет, начну своё'),
     line(start, 'демо'),
@@ -2187,7 +2192,7 @@ async function closedScenario() {
  * Ряд оценок и «Начал» (Р-107): «Начал» пишет сегодняшний день; двойной тап
  * «Досмотрел» и «Бросил» оценку не ставит; «8» → «8,5» — в записи 8,5,
  * «Отменить» её убирает; в «Без оценки» оценённая стоит на месте до ухода
- * с экрана.
+ * с экрана, а закрытой наверху там нет, пока она наверху (Р-113).
  *
  * Записи после себя оставляет закрытыми: следующий сценарий считает «смотрю».
  */
@@ -2200,6 +2205,7 @@ async function scoreScenario() {
       { id: 'rate-new', title: 'Проба оценки', ...base, status: 'planned', start: null, comment: 'цел' },
       { id: 'rate-twice', title: 'Проба двойного', ...base, status: 'active', start: now.slice(0, 7) },
       { id: 'rate-stale', title: 'Проба зависшей', ...base, status: 'active', start: '2026-01', updatedAt: old },
+      { id: 'rate-held', title: 'Проба места', ...base, status: 'active', start: now.slice(0, 7) },
       { id: 'rate-old-1', title: 'Старая А', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-03T10:00:00.000Z' },
       { id: 'rate-old-2', title: 'Старая Б', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-02T10:00:00.000Z' },
       { id: 'rate-old-3', title: 'Старая В', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-01T10:00:00.000Z' },
@@ -2311,6 +2317,23 @@ async function scoreScenario() {
     '«Без оценки»: ушёл и вернулся — оценённой в блоке нет — Р-107',
     back.count === after.count && !back.rows.includes('Старая Б') && back.rows.includes('Старая А'),
     `${back.count}: ${back.rows}`,
+  )
+
+  // ─ Закрытая наверху в «Без оценки» не повторяется, ушли с экрана — стоит (Р-113).
+  await tap('Смотрю сейчас', 'Проба места', 'Досмотрел')
+  const held = await block()
+  const above = await act(`return ${row('Смотрю сейчас', 'Проба места')}?.innerText ?? ''`)
+  await go('/')
+  await go('/content')
+  const moved = await block()
+  check(
+    'досмотренная стоит наверху с «Отменить», в «Без оценки» её нет; ушёл и вернулся — есть — Р-113',
+    has(above, 'Отменить') &&
+      held.count === back.count &&
+      !held.rows.includes('Проба места') &&
+      moved.count === back.count + 1 &&
+      moved.rows.includes('Проба места'),
+    `с «Отменить» — ${held.count}: ${held.rows}; вернулся — ${moved.count}: ${moved.rows}`,
   )
 }
 
@@ -2431,8 +2454,9 @@ async function suggestScenario() {
  * «Когда выходит» (Р-109): «Пт» в карточке — строка на «Сейчас»; после
  * «Досмотрел» её нет, после «Отменить» — есть; непонятое число серий не
  * пишется; правка названия расписание не трогает, расписание — остальное;
- * «Убрать» стирает поле. У «к просмотру» первой стоит дата, а завтрашняя
- * премьера — в блоке «Выходит» (Р-110).
+ * «Убрать» стирает поле; набранная дата от тапа по дню не пропадает (Р-113).
+ * У «к просмотру» первой стоит дата, а завтрашняя премьера — в блоке
+ * «Выходит» (Р-110).
  *
  * «Смотрю» после себя оставляет пустым.
  */
@@ -2530,6 +2554,71 @@ async function releaseScenario() {
       removed.comment === 'цел' &&
       removed.status === 'active',
     `${JSON.stringify(renamed)}; ${JSON.stringify(removed)}`,
+  )
+
+  // ─ Дата в поле, а тап — по дню недели (Р-113)
+  const year = new Date().getFullYear() + 1
+  const release = async () => JSON.stringify((await saved('out-1'))?.release)
+  const dateNote = () =>
+    act(`const form = document.querySelector('.release__date')
+      return { error: form.querySelector('.field__error')?.textContent ?? null, under: form.querySelector('.btn[type=submit] + small')?.textContent ?? null }`)
+  /** Первый такой день недели не раньше 12 апреля; 0 — воскресенье, как у `Date`. */
+  const fromApril = (weekday) => {
+    const at = new Date(Date.UTC(year, 3, 12))
+    at.setUTCDate(12 + ((weekday - at.getUTCDay() + 7) % 7))
+    return at.toISOString().slice(0, 10)
+  }
+  const plain = await dateNote()
+  await act(`set(document.querySelector('.release input[type=date]'), '${year}-04-12')`)
+  await press('Проба выхода 2', 'Пт')
+  const counting = await release()
+  check(
+    'выбрана дата, не записана, тап «Пт» — каждую неделю с первой пятницы не раньше неё — Р-113',
+    counting === JSON.stringify({ date: fromApril(5), weekly: true }),
+    `${counting}, ждали с ${fromApril(5)}`,
+  )
+  const replaces = await dateNote()
+  check(
+    'у записи дни недели — под «Записать дату» сказано, что дата их заменит; без них — нет — Р-113',
+    plain?.under === null && replaces?.under === 'Дата заменит расписание по дням недели',
+    `без расписания ${JSON.stringify(plain)}; с ним ${JSON.stringify(replaces)}`,
+  )
+
+  await press('Проба выхода 2', 'Только месяц')
+  await act(`set(document.querySelector('.release input[type=month]'), '${year}-06')`)
+  await press('Проба выхода 2', 'Ср')
+  const monthly = { release: await release(), ...(await dateNote()) }
+  await act(`set(document.querySelector('.release input[type=month]'), '')`)
+  await press('Проба выхода 2', 'Ср')
+  const cleared = { release: await release(), ...(await dateNote()) }
+  check(
+    'выбран только месяц — тап «Ср» не пишет, под полем замечание; убрал — пишет — Р-113',
+    monthly.release === counting &&
+      monthly.error?.includes('сначала запиши дату или убери её') &&
+      cleared.release !== counting &&
+      cleared.error === null,
+    `с месяцем ${JSON.stringify(monthly)}; без него ${JSON.stringify(cleared)}`,
+  )
+
+  // Набрали только день с клавиатуры: само поле отдаёт пустоту.
+  await act(`document.querySelector('.release input[type=date]').focus()`)
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', {
+      type,
+      key: '1',
+      code: 'Digit1',
+      windowsVirtualKeyCode: 49,
+      ...(type === 'keyDown' ? { text: '1' } : {}),
+    })
+  }
+  const half = await act(`const el = document.querySelector('.release input[type=date]')
+    return { value: el.value, partial: el.validity.badInput }`)
+  await press('Проба выхода 2', 'Чт')
+  const partial = { release: await release(), ...(await dateNote()) }
+  check(
+    'дата набрана не до конца — тап «Чт» не пишет, под полем замечание — Р-113',
+    half?.value === '' && half.partial && partial.release === cleared.release && partial.error !== null,
+    `${JSON.stringify(half)}; ${JSON.stringify(partial)}`,
   )
   await press('Проба выхода 2', 'Досмотрел')
 

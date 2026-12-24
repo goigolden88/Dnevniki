@@ -281,6 +281,20 @@ describe('просмотренное без оценки', () => {
     expect(ids(unrated(now({})))).toEqual(['new', 'old'])
   })
 
+  it('закрытая здесь стоит наверху, а не в «Без оценки»; ушла сверху — появляется — Р-113', () => {
+    const list = [done('new', '2026-09-01T10:00:00.000Z'), done('old', '2026-01-01T10:00:00.000Z')]
+    const closed = new Set(['new'])
+    const ids = (entries: ContentEntry[]) => entries.map((each) => each.id)
+
+    expect(ids(watchingWith(list, closed))).toEqual(['new'])
+    expect(ids(unratedWith(list, new Map(), closed))).toEqual(['old'])
+    expect(ids(unrated(list, closed))).toEqual(['old'])
+    // Оценённая внизу раньше, потом возвращённая и закрытая наверху, — тоже одна.
+    expect(ids(unratedWith(list, new Map([['new', list[0]!]]), closed))).toEqual(['old'])
+
+    expect(ids(unratedWith(list, new Map(), new Set()))).toEqual(['new', 'old'])
+  })
+
   it('напоминание — только о правленном не раньше дня включения', () => {
     const list = [
       done('before', '2026-09-09T10:00:00.000Z'),
