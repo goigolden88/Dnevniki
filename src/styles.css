@@ -748,6 +748,59 @@
   white-space: pre-wrap;
 }
 
+.entry__links {
+  gap: 0 16px;
+}
+
+.entry__links .link-btn {
+  min-height: 44px;
+}
+
+/* «Когда выходит» под ссылками карточки (Р-109). */
+.release,
+.release__date {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.release__date {
+  gap: 8px;
+}
+
+.release .btn {
+  align-self: flex-start;
+}
+
+/* Семь дней — всегда одной строкой: колонка не уже своей надписи. Предел
+   ширины — чтобы на компьютере ряд не растягивался на всю карточку. */
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(min-content, 1fr));
+  gap: 4px;
+  max-width: 28rem;
+}
+
+.weekdays .chip,
+.release .chip--today {
+  min-height: 44px;
+}
+
+.weekdays .chip {
+  padding: 0;
+  text-align: center;
+}
+
+/* Строка о выходе: громче остальных фактов — ради неё и смотрят. */
+.release-line {
+  font-weight: 600;
+}
+
+.release-over {
+  min-height: 44px;
+  text-align: left;
+}
+
 /* Название-кнопка. Выглядит как название, ведёт себя как кнопка:
    раскрывает карточку, а не уводит на другой экран. */
 .plain-btn {

@@ -140,7 +140,16 @@ export function demo(day: DateStr): DemoData {
 
   const entry = (fields: Omit<ContentEntry, 'id' | 'updatedAt'>): ContentEntry => ({ ...base(), ...fields })
   const content: ContentEntry[] = [
-    entry({ type: 'anime', title: 'Звёздный почтальон', start: ago(10), end: null, status: 'active', score: null }),
+    entry({
+      type: 'anime',
+      title: 'Звёздный почтальон',
+      start: ago(10),
+      end: null,
+      status: 'active',
+      score: null,
+      // Каждую неделю, следующая — завтра (Р-109).
+      release: { date: ago(6), weekly: true, count: 12 },
+    }),
     entry({ type: 'game', title: 'Тихая гавань', start: ago(6), end: null, status: 'active', score: null }),
     entry({
       type: 'series',

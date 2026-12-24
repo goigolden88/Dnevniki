@@ -3,8 +3,10 @@ import { today } from '../../shared/core/dates.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, scoreOf, staleDays } from './content.ts'
-import { entryText, staleText, statusLabel } from './labels.ts'
+import { entryText, releaseText, staleText, statusLabel } from './labels.ts'
 import { EntryForm } from './EntryForm.tsx'
+import { awaitsRelease, releaseState } from './release.ts'
+import { ReleaseForm } from './ReleaseForm.tsx'
 import { ScoreRow } from './ScoreRow.tsx'
 import type { ClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
@@ -66,6 +68,8 @@ export function EntryCard({
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
+  /** Под ссылками раскрыт ввод «Когда выходит» (Р-109). */
+  const [releasing, setReleasing] = useState(false)
   // Список даёт запись по её месту (`content.placed`), показывать надо нынешнюю.
   const entry = content.entryOf(placed.id) ?? placed
   const body = useRef<HTMLDivElement>(null)
@@ -78,7 +82,9 @@ export function EntryCard({
     onRate?.(placed, score)
     void content.rateEntry(entry.id, score)
   }
-  const stale = staleDays(entry, today())
+  const day = today()
+  const stale = staleDays(entry, day)
+  const release = releaseState(entry, day)
   const card = useRef<HTMLLIElement>(null)
   const openEntry = useOpenEntry()
 
@@ -166,6 +172,21 @@ export function EntryCard({
           <div className="cycle__foot">
             <div className="cycle__facts">
               {reason !== undefined && <span className="reason">{reason}</span>}
+              {/* Когда выходит (Р-109). Кончилось — вопрос, и ответ в том же тапе. */}
+              {release?.kind === 'over' ? (
+                <button
+                  type="button"
+                  className="link-btn release-over"
+                  onClick={() => {
+                    setOpen(true)
+                    setReleasing(true)
+                  }}
+                >
+                  {releaseText(release, day)}
+                </button>
+              ) : (
+                release !== null && <span className="release-line">{releaseText(release, day)}</span>
+              )}
               <span className="cycle__status">{entryText(entry)}</span>
               {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
             </div>
@@ -218,7 +239,17 @@ export function EntryCard({
             <p className="muted">Комментария нет.</p>
           )}
 
-          <div className="row row--end">
+          <div className="row row--wrap row--end entry__links">
+            {awaitsRelease(entry) && (
+              <button
+                type="button"
+                className="link-btn"
+                aria-expanded={releasing}
+                onClick={() => setReleasing(!releasing)}
+              >
+                Когда выходит
+              </button>
+            )}
             <button type="button" className="link-btn" onClick={() => setEditing(true)}>
               Правка
             </button>
@@ -233,6 +264,13 @@ export function EntryCard({
               Удалить
             </button>
           </div>
+
+          {releasing && awaitsRelease(entry) && (
+            <ReleaseForm
+              entry={entry}
+              onSave={(next) => content.setRelease(entry.id, next)}
+            />
+          )}
         </div>
       )}
     </li>

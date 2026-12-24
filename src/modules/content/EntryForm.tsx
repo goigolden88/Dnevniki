@@ -30,21 +30,26 @@ const STATUSES: ContentEntry['status'][] = ['planned', 'active', 'done', 'droppe
  *
  * `<input type="month">` отдаёт ровно `YYYY-MM`, а `type="date"` —
  * `YYYY-MM-DD`. Ни то ни другое дополнительного разбора не требует.
+ *
+ * `dayFirst` — пустое поле спрашивает сразу день: у даты выхода (Р-109) он
+ * обычно объявлен, а месяц — запасной случай.
  */
-function PrecisionDate({
+export function PrecisionDate({
   label,
   value,
   onChange,
+  dayFirst = false,
 }: {
   label: string
   value: string | null
   onChange: (value: string | null) => void
+  dayFirst?: boolean
 }) {
   // Точность выводится из самого значения, отдельного поля нет — ровно
   // по той причине, по которой его нет и в модели: забыть невозможно.
   // Помнится только просьба «Уточнить день», пока дня ещё нет: значение
   // под полем меняет и синхронизация, и поле показывает его как есть.
-  const [asked, setAsked] = useState(false)
+  const [asked, setAsked] = useState(dayFirst && value === null)
   const precise = asked || (value !== null && value.length > 7)
 
   function toggle() {

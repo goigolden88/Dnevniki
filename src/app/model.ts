@@ -127,6 +127,12 @@ export type ContentEntry = Base & {
   score: number | null
   comment?: string
   ext?: { source: string; id: string; cover?: string }
+  /**
+   * Когда выходит (Р-109). `date` — день или месяц (Р-25), первая ещё не
+   * вышедшая серия на день ввода; `weekly` — каждую неделю, только вместе
+   * с днём; `count` — сколько серий, считая первую.
+   */
+  release?: { date: string; weekly?: true; count?: number }
   refs?: string[]
 }
 

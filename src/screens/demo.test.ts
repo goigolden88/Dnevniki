@@ -3,6 +3,7 @@ import { config } from '../app/config.ts'
 import { SYNCED_STORES } from '../app/model.ts'
 import { checkDemo } from '../shared/core/demo.ts'
 import { suggestByReason } from '../modules/content/reasons.ts'
+import { releaseState } from '../modules/content/release.ts'
 import { cycleStates, templateMarks } from '../modules/cycles/cycles.ts'
 import { demo } from './demo.ts'
 
@@ -61,6 +62,12 @@ describe('демо «Дневников»', () => {
 
   it('«Что посмотреть» есть что показать: та же серия и давно ждущее — Р-108', () => {
     expect(suggestByReason(demo(DAY).content, DAY).map((offer) => offer.reason.kind)).toEqual(['series', 'waits'])
+  })
+
+  it('у одной записи «смотрю» — недельное расписание, и строка о нём есть — Р-109', () => {
+    const scheduled = demo(DAY).content.filter((entry) => entry.release !== undefined)
+    expect(scheduled.map((entry) => entry.status)).toEqual(['active'])
+    expect(scheduled.map((entry) => releaseState(entry, DAY))).toMatchObject([{ kind: 'ahead', weekly: true }])
   })
 
   it('другой день — другие даты: демо не стареет', () => {
