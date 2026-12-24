@@ -136,6 +136,13 @@ const SCREENS = [
     steps: [`press('3 случайных')`],
     expected: '.suggest .btn + .cycles .cycle',
   },
+  // Единственный фильм демо выходит завтра: строка вместо кнопки, чип на месте (Р-115).
+  {
+    name: 'content-suggest-ahead',
+    route: '/content',
+    steps: [`press('Фильм')`],
+    expected: '.suggest > .chips + p.muted',
+  },
   // «Когда выходит» (Р-109): у «смотрю» первыми дни недели, у «к просмотру» — дата.
   {
     name: 'content-release-notes',

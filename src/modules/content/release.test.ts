@@ -4,6 +4,7 @@ import { addDays, type DateStr } from '../../shared/core/dates.ts'
 import { editedEntry, finishPatch, reopenPatch, startPatch } from './content.ts'
 import { releaseText, replacesText, WEEKDAYS } from './labels.ts'
 import {
+  isUnreleased,
   nearestWeekday,
   parseCount,
   RECENT_DAYS,
@@ -155,6 +156,53 @@ describe('одна дата', () => {
     expect(text(month, '2027-01-01')).toBe('выходит в апреле')
     expect(text(month, '2027-04-30')).toBe('выходит в апреле')
     expect(text(month, '2027-05-01')).toBeNull()
+  })
+})
+
+describe('ещё не вышло — Р-115', () => {
+  const ahead = (release: unknown, day: DateStr = DAY, days?: DateStr[]) =>
+    isUnreleased(
+      entry(release, { status: 'planned', start: null }),
+      day,
+      days && new Map([['c1', days.map((each) => ({ day: each, season: 1, number: null }))]]),
+    )
+
+  it('день: завтра и позже — да; сегодня и раньше — нет', () => {
+    expect(ahead({ date: '2026-12-25' })).toBe(true)
+    expect(ahead({ date: '2027-04-12' })).toBe(true)
+    expect(ahead({ date: DAY })).toBe(false)
+    expect(ahead({ date: '2026-12-23' })).toBe(false)
+  })
+
+  it('месяц — пока не кончился', () => {
+    expect(ahead({ date: '2027-01' })).toBe(true)
+    expect(ahead({ date: '2026-12' })).toBe(true)
+    expect(ahead({ date: '2026-12' }, '2026-12-31')).toBe(true)
+    expect(ahead({ date: '2026-12' }, '2027-01-01')).toBe(false)
+  })
+
+  it('каждую неделю — по первой серии, хотя следующая впереди', () => {
+    const weekly = { date: '2026-12-25', weekly: true }
+    expect(ahead(weekly)).toBe(true)
+    expect(ahead(weekly, '2026-12-25')).toBe(false)
+    expect(ahead(weekly, '2026-12-27')).toBe(false)
+    expect(releaseState(entry(weekly), '2026-12-27')?.kind).toBe('ahead')
+  })
+
+  it('найденное: ни одной вышедшей — да; есть прошлая или сегодняшняя — нет', () => {
+    expect(ahead(undefined, DAY, ['2027-01-12'])).toBe(true)
+    expect(ahead(undefined, DAY, ['2026-12-18', '2026-12-25'])).toBe(false)
+    expect(ahead(undefined, DAY, [DAY])).toBe(false)
+    expect(ahead(undefined, DAY, ['2024-03-01'])).toBe(false)
+    expect(ahead(undefined, DAY, [])).toBe(false)
+  })
+
+  it('введённое главнее найденного, кривое — как будто его нет', () => {
+    expect(ahead({ date: '2026-12-20' }, DAY, ['2027-01-12'])).toBe(false)
+    expect(ahead({ date: '2027-04' }, DAY, ['2026-12-18'])).toBe(true)
+    expect(ahead({ date: 'скоро' }, DAY, ['2027-01-12'])).toBe(true)
+    expect(ahead({ date: 'скоро' })).toBe(false)
+    expect(ahead(undefined)).toBe(false)
   })
 })
 

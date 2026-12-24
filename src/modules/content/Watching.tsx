@@ -5,20 +5,21 @@ import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, staleAfter, staleDays,watching, watchingWith } from './content.ts'
 import { entryText, reasonText, releaseText, staleText } from './labels.ts'
-import { suggestByReason } from './reasons.ts'
+import { suggestForToday } from './reasons.ts'
 import { releaseState } from './release.ts'
 import { useClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 
 /**
  * «Что посмотреть» на месте пустого «Смотрю сейчас» (Р-108): одна запись,
- * первая из предложенных на «Контенте», с причиной и «Начал». Предложить
- * с причиной нечего — блока нет.
+ * первая из предложенных на «Контенте», с причиной и «Начал». Стоящая ниже,
+ * в «Выходит», здесь не повторяется (Р-115). Предложить с причиной нечего —
+ * блока нет.
  */
 function SuggestLine({ content }: { content: Content }) {
   const day = today()
-  const first = suggestByReason(content.entries, day)[0]
-  if (first === undefined) return null
+  const first = suggestForToday(content.entries, day, content.dates)
+  if (first === null) return null
   const { entry, reason } = first
 
   return (

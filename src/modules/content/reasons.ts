@@ -12,6 +12,7 @@ import { daysBetween, type DateStr } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { addedOn, isFinished, scoreOf, startedOn, startOf, type EntryType } from './content.ts'
+import { isUnreleased, upcoming, type Dates } from './release.ts'
 
 /** С какой оценки последней записи серии предлагать следующую. */
 export const LIKED_FROM = 8
@@ -212,19 +213,25 @@ function longestWaiting(
  * записей меньше; одна запись дважды не предлагается.
  *
  * `type` сужает, из кого выбирать, а не то, с чем сравнивать: у фильмов на
- * вечер серия и средние — по всем записям.
+ * вечер серия и средние — по всем записям. Так же и не вышедшее (Р-115):
+ * его не предлагают. `dates` — найденные даты выхода.
  */
 export function suggestByReason(
   entries: readonly ContentEntry[],
   day: DateStr,
   type: EntryType | null = null,
+  dates?: Dates,
 ): Offer[] {
   const live = entries.filter((entry) => !entry.deleted)
   const last = lastOfSeries(live)
   const lastOf = (entry: ContentEntry) => last.get(seriesOf(entry))
 
   let pool = live.filter(
-    (entry) => entry.status === 'planned' && (type === null || entry.type === type) && !isDisliked(lastOf(entry)),
+    (entry) =>
+      entry.status === 'planned' &&
+      (type === null || entry.type === type) &&
+      !isDisliked(lastOf(entry)) &&
+      !isUnreleased(entry, day, dates),
   )
   const offers: Offer[] = []
   const offer = (fit: readonly ContentEntry[], reasonOf: (entry: ContentEntry) => Reason | null) => {
@@ -253,4 +260,17 @@ export function suggestByReason(
   if (waiting !== null) offer(waiting.entries, () => ({ kind: 'waits', since: waiting.since }))
 
   return offers
+}
+
+/**
+ * Одна запись для «Сейчас»: первая из предложенных, кроме тех, что уже стоят
+ * там в «Выходит» (Р-115). Null — предложить некого.
+ *
+ * Убираются только «к просмотру»: просмотренное из «Выходит» — новый сезон —
+ * остаётся, по нему считаются причины.
+ */
+export function suggestForToday(entries: readonly ContentEntry[], day: DateStr, dates?: Dates): Offer | null {
+  const shown = new Set(upcoming(entries, day, dates).map((each) => each.entry))
+  const rest = entries.filter((entry) => entry.status !== 'planned' || !shown.has(entry))
+  return suggestByReason(rest, day, null, dates)[0] ?? null
 }
