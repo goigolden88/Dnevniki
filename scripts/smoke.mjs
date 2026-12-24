@@ -2791,7 +2791,7 @@ async function suggestScenario() {
  * пишется; правка названия расписание не трогает, расписание — остальное;
  * «Убрать» стирает поле; набранная дата от тапа по дню не пропадает (Р-113).
  * У «к просмотру» первой стоит дата, а завтрашняя премьера — в блоке
- * «Выходит» (Р-110).
+ * «Выходит» (Р-110); у сезона там — только начало и конец (Р-120).
  *
  * «Смотрю» после себя оставляет пустым.
  */
@@ -3015,6 +3015,37 @@ async function releaseScenario() {
     `было ${JSON.stringify(soon)}; стало ${JSON.stringify(begun)}`,
   )
   await press('Ясная премьера', 'Досмотрел')
+
+  // ─ Сезон в «к просмотру» (Р-120): середина — только в «Записях», вышел
+  // целиком — снова в «Выходит». Первая серия — десять и восемь дней назад.
+  const [tenAgo, eightAgo] = await run(`[10, 8].map((ago) => {
+    const d = new Date()
+    d.setDate(d.getDate() - ago)
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  })`)
+  const seasons = [
+    { id: 'out-4', title: 'Проба середины', ...base, status: 'planned', start: null, release: { date: tenAgo, weekly: true, count: 12 } },
+    { id: 'out-5', title: 'Проба сезона', ...base, status: 'planned', start: null, release: { date: eightAgo, weekly: true, count: 2 } },
+  ]
+  await restore('season.json', { content: seasons })
+  await go('/')
+  const inBlock = await block('Выходит')
+  await go('/content')
+  await act(`byText('button.chip', 'к просмотру')?.click()`)
+  await sleep(500)
+  const listed = await act(`return [...document.querySelectorAll('.month-group li')].map((li) =>
+    li.querySelector('.cycle__name').textContent.trim() + ': ' + (li.querySelector('.release-line')?.textContent.trim() ?? ''))`)
+  check(
+    'сезон в «к просмотру»: в середине в «Выходит» нет, а в «Записях» — сверху и со строкой; вышел — «сезон вышел целиком» — Р-120',
+    inBlock.length === 1 &&
+      inBlock[0].startsWith('Проба сезона сезон вышел целиком') &&
+      listed[0]?.startsWith('Проба середины: новая серия ') &&
+      listed.includes('Проба сезона: сезон вышел целиком'),
+    `«Выходит»: ${JSON.stringify(inBlock)}; «Записи»: ${listed.join(', ')}`,
+  )
+  // Следующим сценариям они не нужны: «Выходит» и список у них свои.
+  const later = new Date().toISOString()
+  await restore('season-gone.json', { content: seasons.map((each) => ({ ...each, updatedAt: later, deleted: true })) })
 }
 
 /** Номер записи, внесённой в это время: разбор берёт день добавления из него. */

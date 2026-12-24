@@ -300,7 +300,43 @@ const SCREENS = [
     ],
     expected: '.cycle--paused .pause__links button',
   },
+  // Сезон, который копят (Р-120): у одного середина, другой вышел вчера целиком.
+  // Оба заводятся здесь и остаются в демо-базе — поэтому в самом конце. В
+  // «Записях» строка есть у обоих, в «Выходит» — только у вышедшего.
+  {
+    name: 'season-card',
+    route: '/content',
+    steps: [
+      `press('к просмотру')`,
+      ...season('Дальний рейс', 12),
+      ...season('Хроники северного побережья', 3),
+      `location.hash = '/feed'`,
+      `location.hash = '/content'`,
+      `press('к просмотру')`,
+    ],
+    expected: '.month-group .release-line',
+  },
+  { name: 'season-today', route: '/', steps: [`location.hash = '/'`], expected: '.watch__title--full' },
 ]
+
+/** Шаги: завести в «к просмотру» сериал с 7 декабря по понедельникам. */
+function season(title, count) {
+  return [
+    `press('Добавить запись')`,
+    `const form = document.querySelector('form')
+     press('Сериал', form)
+     press('к просмотру', form)
+     set(form.querySelector('input'), '${title}')`,
+    `press('Добавить', document.querySelector('form'))`,
+    `press('${title}')`,
+    `press('Когда выходит')`,
+    `set(document.querySelector('.release input[type=date]'), '2026-12-07')`,
+    `press('Пн')`,
+    `set(document.querySelector('.release input[inputmode="numeric"]'), '${count}')`,
+    `press('Записать')`,
+    `press('${title}')`,
+  ]
+}
 
 /** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
 const BELL = 'settings-bell'
@@ -337,6 +373,7 @@ const KNOWN = [
   { screen: 'today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today-closed', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today-rated', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
+  { screen: 'season-today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   // «Тренировки»: таблица шире телефона.
   { screen: 'health', widths: [320], element: 'страница' },
   { screen: 'health', widths: [320], element: 'td.muted «Новый круг вокруг парка»' },

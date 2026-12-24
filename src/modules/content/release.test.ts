@@ -19,6 +19,7 @@ import {
   weeklyFrom,
   withCount,
   withRelease,
+  type FoundEpisode,
   type Release,
 } from './release.ts'
 
@@ -233,14 +234,91 @@ describe('блок «Выходит» — Р-110', () => {
     expect(rows(month, '2027-05-01')).toEqual([])
   })
 
-  it('недельное — за неделю до первой серии и пока серии выходят; кончилось — нет', () => {
-    const weekly = [planned('Шогун', { date: '2026-12-25', weekly: true, count: 3 })]
-    expect(rows(weekly, '2026-12-17')).toEqual([])
-    expect(rows(weekly, '2026-12-18')).toEqual(['Шогун: новая серия 25 декабря'])
-    expect(rows(weekly, '2026-12-26')).toEqual(['Шогун: вышла вчера, следующая в пятницу'])
-    expect(rows(weekly, '2027-01-15')).toEqual(['Шогун: вышла 7 дней назад'])
-    expect(rows(weekly, '2027-01-16')).toEqual([])
-    expect(rows([planned('Шогун', { date: '2026-01-02', weekly: true })])).toEqual([])
+  describe('сезон в «к просмотру» — начало и конец, без середины — Р-120', () => {
+    const FIRST = '2026-12-25'
+    /** Строка блока через столько дней после первой серии; null — записи нет. */
+    const after = (days: number, count?: number, over: Partial<ContentEntry> = {}) => {
+      const release = { date: FIRST, weekly: true, ...(count === undefined ? {} : { count }) }
+      const shown = rows([planned('Шогун', release, over)], addDays(FIRST, days))
+      expect(shown.length).toBeLessThanOrEqual(1)
+      return shown[0] ?? null
+    }
+    /** Дни от первой серии, в которые запись стоит в блоке. */
+    const daysShown = (count?: number, until = 400) =>
+      Array.from({ length: until + 20 }, (_, i) => i - 20).filter((days) => after(days, count) !== null)
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+    it('начало: за 7 дней до первой серии и 7 после, прежними словами', () => {
+      for (const count of [undefined, 12]) {
+        expect(after(-8, count)).toBeNull()
+        expect(after(-7, count)).toBe('Шогун: новая серия 25 декабря')
+        expect(after(0, count)).toBe('Шогун: новая серия сегодня')
+        expect(after(1, count)).toBe('Шогун: вышла вчера, следующая в пятницу')
+        expect(after(7, count)).toBe('Шогун: новая серия сегодня')
+        expect(after(8, count)).toBeNull()
+      }
+    })
+
+    it('середина: в блоке нет, а строка в карточке и место в списке — есть', () => {
+      const list = [planned('Аватар'), planned('Шогун', { date: FIRST, weekly: true, count: 12 })]
+      for (const days of range(8, 76)) {
+        const day = addDays(FIRST, days)
+        expect(rows(list, day)).toEqual([])
+        expect(text(list[1]?.release, day, { status: 'planned' })).toMatch(/^(новая серия|вышла вчера, следующая)/)
+        expect(sortPlanned(list, day)[0]?.title).toBe('Шогун')
+      }
+    })
+
+    it('конец: день последней серии и 7 дней после, в карточке — те же слова', () => {
+      const last = 7 * 11
+      expect(after(last - 1, 12)).toBeNull()
+      expect(after(last, 12)).toBe('Шогун: новая серия сегодня')
+      for (const days of range(1, 7)) expect(after(last + days, 12)).toBe('Шогун: сезон вышел целиком')
+      expect(after(last + 8, 12)).toBeNull()
+      const release = { date: FIRST, weekly: true, count: 12 }
+      expect(text(release, addDays(FIRST, last + 1), { status: 'planned' })).toBe('сезон вышел целиком')
+      expect(text(release, addDays(FIRST, last + 8), { status: 'planned' })).toBeNull()
+    })
+
+    it('одна и две серии: начало и конец рядом, без пропуска', () => {
+      expect(daysShown(1)).toEqual(range(-7, 7))
+      expect(after(0, 1)).toBe('Шогун: новая серия сегодня')
+      expect(after(1, 1)).toBe('Шогун: сезон вышел целиком')
+      expect(daysShown(2)).toEqual(range(-7, 14))
+      expect(after(7, 2)).toBe('Шогун: новая серия сегодня')
+      expect(after(8, 2)).toBe('Шогун: сезон вышел целиком')
+      expect(daysShown(12)).toEqual([...range(-7, 7), ...range(77, 84)])
+    })
+
+    it('числа серий нет — только начало; о целом сезоне не говорится нигде', () => {
+      expect(daysShown()).toEqual(range(-7, 7))
+      const thirteenth = 7 * (SEASON_WEEKS - 1)
+      for (const days of range(thirteenth, thirteenth + 8)) {
+        expect(after(days)).toBeNull()
+        expect(text({ date: FIRST, weekly: true }, addDays(FIRST, days), { status: 'planned' })).not.toContain('целиком')
+      }
+    })
+
+    it('«смотрю»: последняя серия — прежнее «вышла вчера»', () => {
+      expect(text({ date: FIRST, weekly: true, count: 1 }, addDays(FIRST, 1))).toBe('вышла вчера')
+      expect(after(1, 1, { status: 'active' })).toBeNull()
+    })
+
+    it('найденная: первая и без номера — как раньше; вторая — только неделю после первой', () => {
+      const found = (episode: Partial<FoundEpisode>, day = DAY) => {
+        const one: FoundEpisode = { day: '2026-12-26', season: 1, number: null, ...episode }
+        return upcoming([planned('Шогун')], day, new Map([['Шогун', [one]]])).map((each) => releaseText(each.state, day))
+      }
+      expect(found({ number: 1 })).toEqual(['1-й сезон — в субботу'])
+      expect(found({})).toEqual(['новая серия в субботу'])
+      expect(found({ number: 2 })).toEqual([])
+      expect(found({ number: 2, began: '2026-12-19' })).toEqual(['2-я серия — в субботу'])
+      expect(found({ number: 2, began: '2026-12-17' })).toEqual(['2-я серия — в субботу'])
+      expect(found({ number: 3, began: '2026-12-16' })).toEqual([])
+      // Впереди база ничего не знает: последняя вышла — как раньше.
+      expect(found({ number: 12, day: '2026-12-23' })).toEqual(['12-я серия вышла вчера'])
+      expect(found({ day: '2026-12-23' })).toEqual(['вышла вчера'])
+    })
   })
 
   it('ближайшая сверху, при равных — предстоящая; месяц в конце', () => {

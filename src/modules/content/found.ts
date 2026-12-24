@@ -135,11 +135,21 @@ export function datesFor(entries: readonly ContentEntry[], found: Found): Dates 
     if (known === undefined || askEvery(entry) === null) continue
     const episodes = entry.status === 'done' ? [known.first] : [known.prev, known.next]
     const list = episodes.flatMap((each) =>
-      each === null ? [] : [{ day: dayOf(each), season: each.season, number: each.number }],
+      each === null ? [] : [{ day: dayOf(each), season: each.season, number: each.number, ...beganOf(each, known) }],
     )
     if (list.length > 0) dates.set(entry.id, list)
   }
   return dates
+}
+
+/**
+ * Когда начался сезон этой серии (Р-120) — у второй и дальше. База отдаёт
+ * только прошлую и ближайшую серию: вышла вторая — начало помнит `first`.
+ */
+function beganOf(episode: Episode, known: Known): { began?: DateStr } {
+  if (episode.number === null || episode.number <= 1) return {}
+  const start = [known.first, known.prev].find((each) => each?.number === 1 && each.season === episode.season)
+  return start ? { began: dayOf(start) } : {}
 }
 
 // ─── Настройки устройства ──────────────────────────────────────────────────

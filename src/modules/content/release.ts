@@ -74,8 +74,11 @@ export function withRelease(entry: ContentEntry, release: Release | null): Conte
 
 // ─── Найденные даты (Р-111) ────────────────────────────────────────────────
 
-/** Серия с известным днём. Номера база знает не всегда. */
-export type FoundEpisode = { day: DateStr; season: number | null; number: number | null }
+/**
+ * Серия с известным днём. Номера база знает не всегда. `began` — день первой
+ * серии того же сезона: есть у второй и дальше, когда начало замечено.
+ */
+export type FoundEpisode = { day: DateStr; season: number | null; number: number | null; began?: DateStr }
 
 /** Найденные серии по `id` записи: прошлая и ближайшая. */
 export type Dates = ReadonlyMap<string, readonly FoundEpisode[]>
@@ -92,8 +95,11 @@ export type ReleaseState =
   | { kind: 'ahead'; date: DateStr; weekly: boolean; cameYesterday: boolean; episode?: FoundEpisode }
   /** Месяц без дня, ещё не кончился. */
   | { kind: 'month'; month: MonthStr }
-  /** Вышла столько дней назад — одна дата или последняя серия. */
-  | { kind: 'out'; days: number; episode?: FoundEpisode }
+  /**
+   * Вышла столько дней назад — одна дата или последняя серия. `whole` — у «к
+   * просмотру» вышел весь сезон (Р-120): число серий названо, а не угадано.
+   */
+  | { kind: 'out'; days: number; episode?: FoundEpisode; whole?: true }
   /** Число серий не задано, а сезон прошёл. */
   | { kind: 'over' }
 
@@ -154,10 +160,12 @@ function ownState(entry: ContentEntry, day: DateStr): ReleaseState | null {
     return { kind: 'ahead', date: addDays(day, WEEK - into), weekly, cameYesterday: into === 1 }
   }
   if (count === undefined && weeks >= total) return { kind: 'over' }
-  return recent(passed - WEEK * (total - 1))
+  const last = recent(passed - WEEK * (total - 1))
+  const whole = entry.status === 'planned' && count !== undefined
+  return last !== null && whole ? { ...last, whole } : last
 }
 
-function recent(days: number): ReleaseState | null {
+function recent(days: number): Extract<ReleaseState, { kind: 'out' }> | null {
   return days <= RECENT_DAYS ? { kind: 'out', days } : null
 }
 
@@ -238,10 +246,35 @@ function isNear(state: ReleaseState, day: DateStr, within: number): boolean {
 }
 
 /**
+ * Середина сезона, который копят в «к просмотру» (Р-120): прошло больше
+ * недели после первой серии, а последняя ещё не вышла или о ней не известно.
+ *
+ * У расписания без числа серий конец угадан (`SEASON_WEEKS`), поэтому и то,
+ * что выглядит последней серией, — середина. У найденного конца база не
+ * называет: нет серий впереди — говорится о вышедшей, как о любой другой.
+ */
+function isMidSeason(entry: ContentEntry, state: ReleaseState, day: DateStr): boolean {
+  if (entry.status !== 'planned' || (state.kind !== 'ahead' && state.kind !== 'out')) return false
+
+  if (state.episode !== undefined) {
+    const { number, began } = state.episode
+    if (state.kind === 'out' || number === null || number <= 1) return false
+    return began === undefined || daysBetween(began, day) > RECENT_DAYS
+  }
+
+  const release = releaseOf(entry)
+  if (release?.weekly !== true) return false
+  const passed = daysBetween(release.date, day)
+  if (passed <= RECENT_DAYS) return false
+  if (state.kind === 'out') return state.whole !== true
+  return release.count === undefined || passed !== WEEK * (release.count - 1)
+}
+
+/**
  * Что показать в «Выходит»: «к просмотру», которые выходят на днях или
  * только что вышли, — ближайшая к сегодня сверху. При равном расстоянии
  * предстоящая раньше вышедшей. «Смотрю» не входит: у них строка о выходе
- * уже есть в «Смотрю сейчас».
+ * уже есть в «Смотрю сейчас». У сезона — только начало и конец, без середины.
  *
  * И просмотренное, у которого скоро новый сезон (Р-111): кого и о чём —
  * решает `datesFor` в `found.ts`, введённой даты у законченного не бывает.
@@ -256,7 +289,8 @@ export function upcoming(
     if (entry.status !== 'planned' && entry.status !== 'done') continue
     const state = releaseState(entry, day, dates)
     const within = entry.status === 'done' ? SEASON_AHEAD_DAYS : UPCOMING_DAYS
-    if (state !== null && isNear(state, day, within)) near.push({ entry, state })
+    if (state === null || !isNear(state, day, within) || isMidSeason(entry, state, day)) continue
+    near.push({ entry, state })
   }
   return near.sort((a, b) => {
     const first = distance(a.state, day)

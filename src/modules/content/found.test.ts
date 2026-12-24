@@ -220,6 +220,33 @@ describe('новый сезон просмотренного', () => {
   })
 })
 
+describe('«к просмотру» посреди сезона — Р-120', () => {
+  const planned = entry({ status: 'planned', start: null })
+  const shown = (found: Found, day: DateStr) =>
+    upcoming([planned], day, datesFor([planned], found)).map((each) => releaseText(each.state, day))
+
+  it('неделя после первой серии — в «Выходит», дальше — нет, а строка в карточке есть', () => {
+    // База отвечает каждый день: первая вышла 4 декабря, дальше по пятницам.
+    const days = ['2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25'].map((day, i) => ep(day, i + 1, 2))
+    let known7: Known | undefined
+    const seen: string[] = []
+    for (let day = '2026-11-20'; day < '2026-12-25'; day = addDays(day, 1)) {
+      const prev = days.filter((each) => each.at.slice(0, 10) <= day).at(-1) ?? null
+      const next = days.find((each) => each.at.slice(0, 10) > day) ?? null
+      known7 = learned(known7, { name: 'X', next, prev }, new Date(`${day}T20:00:00.000Z`))
+      expect(text(planned, { 7: known7 }, day)).not.toBeNull()
+      if (shown({ 7: known7 }, day).length > 0) seen.push(day)
+    }
+    expect([seen[0], seen.at(-1), seen.length]).toEqual(['2026-11-27', '2026-12-11', 15])
+  })
+
+  it('начало чужого сезона не в счёт', () => {
+    const next = ep('2026-12-25', 5, 2)
+    expect(shown(at({ next, first: ep('2026-12-20', 1, 1) }), DAY)).toEqual([])
+    expect(shown(at({ next, first: ep('2026-12-20', 1, 2) }), DAY)).toEqual(['5-я серия — завтра'])
+  })
+})
+
 describe('найденная дата — в том же расчёте, что введённая', () => {
   const old = { start: '2026-01', updatedAt: '2026-02-01T00:00:00.000Z' }
   const stale = (found: Found) => staleDays(entry(old), DAY, 30, datesFor([entry(old)], found))
