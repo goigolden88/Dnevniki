@@ -6,15 +6,25 @@
  */
 
 import type { DateStr, Period } from '../shared/core/dates.ts'
-import type { AskQuestion } from '../shared/core/ask.ts'
+import type { EventKind } from '../app/model.ts'
+import { isAllTime, type AskQuestion } from '../shared/core/ask.ts'
 import type { AskSection } from '../shared/screens/AskAi.tsx'
 import { KIND_ORDER, KINDS, markdownExport, type Data } from '../registry.ts'
 
-/** Готовые вопросы; «Свой вопрос» ядро добавляет само. Цифр в текстах нет (Р-65). */
-export const ASK_QUESTIONS: readonly AskQuestion[] = [
+/** Вопрос «Дневников»: разделы — виды событий, опечатку поймает компилятор. */
+type Question = AskQuestion & { sections: readonly EventKind[] }
+
+/**
+ * Готовые вопросы; «Свой вопрос» ядро добавляет само. Цифр в текстах нет (Р-65).
+ * У каждого свой период и разделы (Р-117): вкус виден по годам, ход измерений —
+ * за квартал, а не за неделю.
+ */
+export const ASK_QUESTIONS: readonly Question[] = [
   {
     id: 'health',
     label: 'Здоровье и тренировки',
+    span: 'quarter',
+    sections: ['episode', 'measure', 'session'],
     text:
       'Это мои записи о здоровье за период: болезни, измерения, тренировки. Разбери их: как ' +
       'менялись измерения, насколько регулярны тренировки, есть ли связь между болезнями, ' +
@@ -25,14 +35,16 @@ export const ASK_QUESTIONS: readonly AskQuestion[] = [
   {
     id: 'content',
     label: 'Что смотреть дальше',
+    span: 'all',
+    sections: ['content'],
     text:
-      'Это мой контент за период — аниме, сериалы, фильмы, игры, книги, курсы — с оценками ' +
+      'Это мой контент — аниме, сериалы, фильмы, игры, книги, курсы — с оценками ' +
       'и комментариями, и мой список «к просмотру». Что мне нравится, а что я бросаю? ' +
       'Посоветуй, что взять следующим — из списка и вне его, — и почему.',
   },
 ]
 
-/** Разделы — виды событий, в порядке выгрузки; по умолчанию ядро выбирает все. */
+/** Разделы — виды событий, в порядке выгрузки; у «Своего вопроса» ядро выбирает все. */
 export const ASK_SECTIONS: readonly AskSection[] = KIND_ORDER.map((kind) => ({
   id: kind,
   label: KINDS[kind].label,
@@ -44,7 +56,11 @@ export const ASK_UNKNOWN =
   'различает. Измерения — только внесённые руками. Сон, питание и время здесь не ведутся: ' +
   'еда — в «Трапезе», время — в «Делу Время». Даты контента бывают с точностью до месяца.'
 
-/** Markdown за период и выбранные разделы — та же выгрузка, что в «Настройках». */
+/**
+ * Markdown за период и выбранные разделы — та же выгрузка, что в «Настройках».
+ * «Всё время» — выгрузка без периода: в промежуток, даже самый длинный,
+ * записи без даты и с неразобранной датой не попадают.
+ */
 export function askMarkdown(
   data: Data,
   day: DateStr,
@@ -52,5 +68,5 @@ export function askMarkdown(
   sections: readonly string[],
 ): string {
   const kinds = KIND_ORDER.filter((kind) => sections.includes(kind))
-  return markdownExport(data, day, kinds, period)
+  return markdownExport(data, day, kinds, isAllTime(period) ? null : period)
 }

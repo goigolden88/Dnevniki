@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { askPeriod } from '../shared/core/ask.ts'
-import type { Data } from '../registry.ts'
+import { askChoice, askPeriod, askSpans, OWN_QUESTION } from '../shared/core/ask.ts'
+import { formatPeriod } from '../shared/core/dates.ts'
+import { markdownExport, type Data } from '../registry.ts'
 import { ASK_QUESTIONS, ASK_SECTIONS, ASK_UNKNOWN, askMarkdown } from './ask.ts'
 
 const at = '2026-09-07T00:00:00.000Z'
@@ -62,5 +63,63 @@ describe('«Спросить ИИ» — Я-50 «FamilyCore»', () => {
     expect(new Set(ASK_QUESTIONS.map((each) => each.id)).size).toBe(2)
     for (const question of ASK_QUESTIONS) expect(question.text).not.toMatch(/\d/)
     expect(ASK_UNKNOWN).not.toMatch(/\d/)
+  })
+})
+
+describe('период и разделы вопроса — Р-117', () => {
+  /** Контент, который в квартал не попадает, — и одна запись, которая попадает. */
+  function shelf(): Data {
+    const entry = { updatedAt: at, type: 'film' as const, end: null, status: 'done' as const, score: 8 }
+    return {
+      ...data(),
+      content: [
+        { ...entry, id: 'k1', title: 'Без даты', start: null },
+        { ...entry, id: 'k2', title: 'До месяца', start: '2025-11' },
+        { ...entry, id: 'k3', title: 'Трёхлетней давности', start: '2023-09-10', end: '2023-09-12' },
+        { ...entry, id: 'k4', title: 'Кривая дата', start: 'весной' },
+        { ...entry, id: 'k5', title: 'Недавнее', start: '2026-09-01' },
+        { ...entry, id: 'k6', title: 'Из списка', start: null, status: 'planned', score: null },
+      ],
+    }
+  }
+  const old = ['Без даты', 'До месяца', 'Трёхлетней давности', 'Кривая дата']
+
+  it('«всё время» — вся выгрузка контента, как в «Настройках», и записи без даты', () => {
+    const text = askMarkdown(shelf(), day, askPeriod('all', day), ['content'])
+    for (const title of [...old, 'Недавнее', 'Из списка']) expect(text).toContain(title)
+    expect(text).not.toContain('Период:')
+    expect(text).toBe(markdownExport(shelf(), day, ['content']))
+  })
+
+  it('«Квартал» — давнего и записей без даты нет, период в шапке', () => {
+    const quarter = askPeriod('quarter', day)
+    const text = askMarkdown(shelf(), day, quarter, ['content'])
+    for (const title of old) expect(text).not.toContain(title)
+    expect(text).toContain('Недавнее')
+    expect(text).toContain('Из списка')
+    expect(text).toContain(
+      `Период: ${formatPeriod(quarter)}. Записи с неразобранной датой — только в выгрузке за всё время.`,
+    )
+  })
+
+  it('здоровье — квартал и три раздела, контент — всё время и один', () => {
+    const chosen = ASK_QUESTIONS.map(({ id, span, sections }) => ({ id, span, sections }))
+    expect(chosen).toEqual([
+      { id: 'health', span: 'quarter', sections: ['episode', 'measure', 'session'] },
+      { id: 'content', span: 'all', sections: ['content'] },
+    ])
+  })
+
+  it('каждый названный раздел есть среди разделов: незнакомый ядро молча пропустило бы', () => {
+    const known = ASK_SECTIONS.map((each) => each.id)
+    for (const question of ASK_QUESTIONS) {
+      for (const id of question.sections) expect(known).toContain(id)
+    }
+  })
+
+  it('«Свой вопрос» — неделя и все разделы, «Всё время» на выбор есть', () => {
+    const own = askChoice(ASK_QUESTIONS, OWN_QUESTION, ASK_SECTIONS, { span: null, sections: null })
+    expect(own).toEqual({ span: 'week', sections: ASK_SECTIONS.map((each) => each.id), fits: null })
+    expect(askSpans(ASK_QUESTIONS).map((each) => each.span)).toContain('all')
   })
 })

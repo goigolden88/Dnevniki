@@ -2160,7 +2160,124 @@ async function scenario() {
     uploadThroughput: -1,
   })
 
+  // Строка соседа лежит и во время демо: иначе «в демо блока нет» было бы
+  // правдой просто потому, что показывать нечего.
+  await nearbyScenario()
   await demoScenario()
+  await withNearby(`apps.delete('zloty')`)
+}
+
+/** Действие с хранилищем общей базы `nearby` — открывает её так же, как `openShared` ядра. */
+const withNearby = (action) =>
+  run(`new Promise((done, fail) => {
+    const request = indexedDB.open('nearby')
+    request.onupgradeneeded = () => request.result.createObjectStore('apps', { keyPath: 'key' })
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('apps', 'readwrite')
+      const apps = tx.objectStore('apps')
+      const reply = ${action}
+      tx.oncomplete = () => { request.result.close(); done(reply.result) }
+      tx.onabort = () => { request.result.close(); fail(tx.error) }
+    }
+  })`)
+
+/** Блок «Рядом» на «Сейчас»: заголовок у него — ядра, без сворачивания. */
+const NEARBY = `document.querySelector('section[aria-label="Рядом"]')`
+
+/**
+ * «Рядом» (Я-58 «FamilyCore», Р-117) — на настоящей базе: сосед кладёт строку
+ * в общую базу, «Сейчас» показывает её под циклами, тап ведёт на экран соседа,
+ * выключатель в «Настройках» прячет блок и переживает перезагрузку. Строку
+ * убирает вызывающий: демо проверяет, что её там не видно.
+ */
+async function nearbyScenario() {
+  await go('/')
+  const before = await run(`Boolean(${NEARBY})`)
+  await withNearby(`apps.put({ key: 'zloty', value: (() => {
+    const now = new Date()
+    const two = (n) => String(n).padStart(2, '0')
+    const day = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate())
+    return {
+      name: 'Злотые',
+      path: '/Zloty/',
+      computedOn: day,
+      attention: [{ label: 'Регулярные не внесены', count: 1, day, link: '/entries' }],
+    }
+  })() })`)
+  await send('Page.reload')
+  await sleep(2000)
+
+  const seen = await act(`const block = ${NEARBY}
+    const title = (el) => el?.querySelector('h2')?.textContent.trim() ?? null
+    return block && {
+      rows: [...block.querySelectorAll('a')].map((el) => [el.innerText.replace(/\\s+/g, ' ').trim(), new URL(el.href).pathname + new URL(el.href).hash]),
+      before: title(block.previousElementSibling),
+      after: title(block.nextElementSibling),
+    }`)
+  check(
+    '«Рядом»: соседа нет — нет и блока; есть — строка с поводом ведёт на его экран',
+    before === false &&
+      seen?.rows.length === 1 &&
+      has(seen.rows[0][0], 'Злотые: регулярные не внесены · 1') &&
+      seen.rows[0][1] === '/Zloty/#/entries',
+    `до строки: ${before}; ${JSON.stringify(seen?.rows)}`,
+  )
+  check(
+    '«Рядом» — под циклами, ниже только «В этот день» — Р-117',
+    Boolean(seen) && (seen.after === null || seen.after === 'В этот день'),
+    `выше: ${seen?.before}; ниже: ${seen?.after}`,
+  )
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const narrow = await act(`const row = ${NEARBY}?.querySelector('a')?.getBoundingClientRect()
+    return row && {
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: row.right,
+      height: row.height,
+    }`)
+  check(
+    '320 px: «Рядом» без прокрутки вбок, строка под палец',
+    narrow?.scroll === 0 && narrow.right <= 320 && narrow.height >= 44,
+    JSON.stringify(narrow),
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  const box = `[...document.querySelectorAll('.fold__btn')]
+    .find((el) => el.textContent.trim() === 'Рядом')?.closest('section')?.querySelector('input[type=checkbox]')`
+  const flip = async () => {
+    await go('/settings')
+    await unfold('Рядом')
+    await run(`${box}?.click()`)
+    await sleep(400)
+    return run(`${box}?.checked ?? null`)
+  }
+  const off = await flip()
+  const settings = await act(`const titles = [...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim())
+    return {
+      after: titles[titles.indexOf('Рядом') - 1],
+      text: ${box}?.closest('section').innerText ?? '',
+    }`)
+  check(
+    '«Настройки»: «Рядом» — сразу за «Напоминаниями», сказано, что видят соседи — Р-117',
+    settings?.after === 'Напоминания' && has(settings.text, 'болезнь не закрыта') && has(settings.text, 'Без названий и симптомов'),
+    `перед ним: ${settings?.after}; ${settings?.text.replace(/\s+/g, ' ').slice(0, 120)}`,
+  )
+  await go('/')
+  const hidden = await run(`Boolean(${NEARBY})`)
+  await send('Page.reload')
+  await sleep(2000)
+  const hiddenAfter = await run(`Boolean(${NEARBY})`)
+  const on = await flip()
+  await go('/')
+  const back = await run(`Boolean(${NEARBY})`)
+  check(
+    'выключатель «Рядом» прячет блок и переживает перезагрузку, обратно — возвращает',
+    off === false && hidden === false && hiddenAfter === false && on === true && back === true,
+    `галочка ${off} → ${on}; блок: выключен ${hidden}, после перезагрузки ${hiddenAfter}, включён ${back}`,
+  )
 }
 
 /**
@@ -3462,6 +3579,14 @@ async function demoScenario() {
       has(today, 'Звёздный почтальон'),
     line(today, 'Демо'),
   )
+  // Строка соседа в общей базе лежит — её положил `nearbyScenario`.
+  const neighbour = await withNearby(`apps.get('zloty')`)
+  const nearbyShown = await run(`Boolean(${NEARBY})`)
+  check(
+    'в демо «Рядом» на «Сейчас» нет, хотя сосед зовёт — Я-58 «FamilyCore»',
+    neighbour?.value?.name === 'Злотые' && nearbyShown === false,
+    `строка соседа: ${neighbour?.value?.name}; блок: ${nearbyShown}`,
+  )
 
   await memoriesScenario()
 
@@ -3505,6 +3630,10 @@ async function demoScenario() {
     'в демо «Синхронизации» в настройках нет, «Демо-данные» — с выходом — Я-44 «FamilyCore»',
     (await run(syncBlock)) === false && has(settings, 'Выйти из демо'),
     line(settings, 'демо'),
+  )
+  check(
+    'в демо раздела «Рядом» в настройках нет — Р-117',
+    (await act(`return Boolean(byText('.fold__btn', 'Рядом'))`)) === false,
   )
   check('в демо ни одного запроса к GitHub — Я-44 «FamilyCore»', githubHits === hitsBefore, `запросов ${githubHits - hitsBefore}`)
   check('в демо ни одного запроса к TVmaze — Р-111', datesAsked.length === datesBefore, `запросов ${datesAsked.length - datesBefore}`)
@@ -3604,7 +3733,7 @@ async function memoriesScenario() {
  * «Спросить ИИ» (Я-50 «FamilyCore») — в демо, где записи есть: значок
  * в шапке «Сейчас» ведёт на `#/ai`; там оба вопроса, чипы периода и пять
  * чипов разделов, «Собираю записи…» сменяется размером текста, «Скопировать»
- * активна. На ширине 320 px значки и «Сейчас» — в одну строку.
+ * активна. Период и разделы встают под вопрос сами (Р-117). На ширине 320 px значки и «Сейчас» — в одну строку.
  */
 async function askScenario() {
   await go('/')
@@ -3659,6 +3788,45 @@ async function askScenario() {
     '«Спросить ИИ»: записи собраны — размер текста, «Скопировать» активна',
     !has(ask, 'Собираю записи') && has(ask, 'знак') && chips?.copy === true,
     `${line(ask, 'знак')}; скопировать: ${chips?.copy}`,
+  )
+
+  // Свой период и разделы у вопроса (Я-60 «FamilyCore», Р-117). Что ушло бы
+  // ИИ, видно в «Показать текст».
+  const chosen = async () => {
+    for (let round = 0; round < 10 && has(await screen(), 'Собираю записи'); round++) await sleep(300)
+    await unfold('Показать текст')
+    return act(`const labels = (selector) => [...document.querySelectorAll(selector)].map((el) => el.textContent.trim()).join(', ')
+      return {
+        spans: labels('[aria-label="Период"] .chip'),
+        span: labels('[aria-label="Период"] [aria-checked="true"]'),
+        sections: labels('[aria-label="Разделы"] [aria-pressed="true"]'),
+        text: document.querySelector('pre.prompt')?.textContent ?? '',
+      }`)
+  }
+  const said = (each) => `${each?.span}; ${each?.sections}; ${each?.text.match(/^(Период|## ).*$/gm)?.join(' | ')}`
+
+  const health = await chosen()
+  check(
+    '«Здоровье и тренировки»: сами встали «Квартал» и три раздела, четвёртый период есть — Р-117',
+    health?.spans === '7 дней, Месяц, Квартал, Всё время' &&
+      health.span === 'Квартал' &&
+      health.sections === 'Болезни, Измерения, Тренировки' &&
+      has(health.text, '## Болезни') &&
+      !has(health.text, '## Контент'),
+    said(health),
+  )
+
+  await act(`byText('button', 'Что смотреть дальше')?.click()`)
+  await sleep(500)
+  const content = await chosen()
+  check(
+    '«Что смотреть дальше»: сами встали «Всё время» и только «Контент», болезней в тексте нет — Р-117',
+    content?.span === 'Всё время' &&
+      content.sections === 'Контент' &&
+      has(content.text, 'всё время') &&
+      has(content.text, '## Контент') &&
+      !has(content.text, '## Болезни'),
+    said(content),
   )
 }
 

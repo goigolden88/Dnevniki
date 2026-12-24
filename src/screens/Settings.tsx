@@ -7,7 +7,7 @@ import type { EventKind, SyncedStore } from '../app/model.ts'
 import { deletedRows } from '../deleted.ts'
 import { CONTENT_EVERY_DAYS, enableReminders, reminders } from '../notify.ts'
 import { CategorySettings } from '../modules/cycles/Categories.tsx'
-import { STALE_RULE_TEXT } from '../modules/content/labels.ts'
+import { STALE_RULE_TEXT, statusLabel } from '../modules/content/labels.ts'
 import { QuickSettings } from '../modules/cycles/Quick.tsx'
 import { HealthNames } from '../modules/health/Names.tsx'
 import { importPrompt, KIND_ORDER, KINDS, markdownExport, planImport } from '../registry.ts'
@@ -19,6 +19,7 @@ import { CHANGES } from '../changes.ts'
 import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
@@ -94,6 +95,19 @@ export function Settings() {
       <SyncSettings onChanged={load} />
 
       <ReminderSettings reminders={REMINDERS} about={REMINDER_ABOUT} button="Напоминать о просроченном" />
+
+      {/* «Рядом» (Р-117). В демо соседей не показывают — выключать нечего. */}
+      {!db.demo && (
+        <Fold id="settings:nearby" title="Рядом" folded>
+          <NearbySetting />
+          <p className="muted">
+            Галочка — только для этого устройства. Соседние приложения видят от «Дневников» один повод,
+            первый по порядку: «болезнь не закрыта», «просрочено в циклах обслуживания» или «зависло
+            в „{statusLabel('active')}“» — и сколько таких, у болезни ещё день начала. Без названий
+            и симптомов.
+          </p>
+        </Fold>
+      )}
 
       {/* Раздел общий на модули (Р-59): каждый отдаёт свою часть,
           экран только ставит их рядом. */}

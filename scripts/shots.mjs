@@ -191,6 +191,19 @@ const SCREENS = [
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // Вопрос со своим периодом (Р-117); выбрано руками другое — «Выбрать подходящее».
+  {
+    name: 'ai-content',
+    route: '/ai',
+    steps: [`press('Что смотреть дальше')`],
+    expected: '[aria-label="Период"] .chip--on:last-child',
+  },
+  {
+    name: 'ai-fits',
+    route: '/ai',
+    steps: [`press('Что смотреть дальше')`, `press('Месяц')`, `press('Болезни')`],
+    expected: '.chips + p.muted + .btn',
+  },
   // Разбор «к просмотру» (Р-112): повтор, следующая карточка с «Вернуть», конец.
   // Повтор заводится здесь же, а второй шаг его убирает: в демо повторов нет.
   {
@@ -269,6 +282,9 @@ const WELCOME = 'welcome'
 
 /** «Найти дату выхода» на подставной базе: свой шаг, `visitFind`. */
 const FIND = 'content-find'
+
+/** «Рядом» с подставными соседями: свой шаг, `visitNearby`. */
+const NEARBY = 'nearby'
 
 /**
  * Сервер «Звонка» — настоящий, и снимкам к нему нельзя. Адрес закрыт у всего
@@ -525,12 +541,12 @@ function measure(width) {
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
-  // «Отметить» и названия в строке «Скоро» (Р-114).
+  // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
-    '.triage-open, .triage button, .cycle__foot .mark, .soon a'
+    '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height
@@ -668,7 +684,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done, .soon a')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done, .soon a, .nearby__row strong')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)
@@ -832,20 +848,65 @@ function datesReply(url) {
   ].map((each) => ({ show: each }))
 }
 
+/** Настоящая, пустая база того же временного профиля: без признака демо открывается она. */
+async function openOwn(route) {
+  await send('Page.navigate', { url: 'about:blank' })
+  await send('Page.navigate', { url: `${app}#${route}` })
+  await sleep(1000)
+  await run(`localStorage.removeItem('dnevniki:demo')`)
+  await send('Page.reload')
+  await sleep(1000)
+  await resize(360, 800)
+}
+
+/**
+ * «Рядом» (Р-117). В демо блока нет, поэтому — тоже после него, на настоящей
+ * базе. Соседи выдуманы: строки в общую базу кладёт сам шаг, как положило бы
+ * их ядро соседа. Поводы нарочно длинные, один — со днём.
+ */
+async function visitNearby() {
+  where = NEARBY
+  await openOwn('/')
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('nearby')
+    request.onupgradeneeded = () => request.result.createObjectStore('apps', { keyPath: 'key' })
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('apps', 'readwrite')
+      const put = (key, name, path, label, count, day, link) => tx.objectStore('apps').put({
+        key, value: { name, path, computedOn: '2026-12-22', attention: [{ label, count, day, link }] },
+      })
+      put('zloty', 'Злотые', '/Zloty/', 'Регулярные не внесены', 1, '2026-12-22', '/entries')
+      put('delu-vremya', 'Делу Время', '/Delu-Vremya/', 'Дни без единой записи о времени', 3, '2026-12-19', '/')
+      tx.oncomplete = () => { request.result.close(); done() }
+    }
+  })`)
+  await walk(
+    [
+      `press('Добавить позицию')`,
+      `const form = document.querySelector('form')
+       set(form.querySelector('input'), 'Фильтр для воды')`,
+      `press('Добавить', document.querySelector('form'))`,
+      `location.hash = '/feed'`,
+      `location.hash = '/'`,
+    ],
+    '.nearby li + li',
+  )
+  await frames(NEARBY, 'open')
+  await darkFrame(NEARBY)
+
+  await walk([`location.hash = '/settings'`, `press('Рядом')`], '.fold__head + .check')
+  await frames(`${NEARBY}-settings`, 'open')
+  await darkFrame(`${NEARBY}-settings`)
+}
+
 /**
  * «Найти дату выхода» (Р-111). В демо поиска нет, поэтому — после него, на
  * настоящей базе того же временного профиля: записи заводятся здесь же.
  */
 async function visitFind() {
   where = FIND
-  await send('Page.navigate', { url: 'about:blank' })
-  await send('Page.navigate', { url: `${app}#/content` })
-  await sleep(1000)
-  // Без признака демо открывается настоящая база.
-  await run(`localStorage.removeItem('dnevniki:demo')`)
-  await send('Page.reload')
-  await sleep(1000)
-  await resize(360, 800)
+  await openOwn('/content')
 
   const fill = (title, orig, more) => `const form = document.querySelector('form')
     const field = (name) => [...form.querySelectorAll('.field')]
@@ -935,8 +996,9 @@ const chosen = SCREENS.filter((screen) => screen.name.startsWith(only))
 const withBell = BELL.startsWith(only)
 const withFind = FIND.startsWith(only)
 const withWelcome = WELCOME.startsWith(only)
-if (chosen.length === 0 && !withBell && !withFind && !withWelcome) {
-  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL, WELCOME, FIND].join(', ')}`)
+const withNearby = NEARBY.startsWith(only)
+if (chosen.length === 0 && !withBell && !withFind && !withWelcome && !withNearby) {
+  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL, WELCOME, FIND, NEARBY].join(', ')}`)
   process.exit(1)
 }
 
@@ -1004,6 +1066,13 @@ try {
       problems.push(`${where}: ${failure.message}`)
     }
   }
+  if (withNearby) {
+    try {
+      await visitNearby()
+    } catch (failure) {
+      problems.push(`${where}: ${failure.message}`)
+    }
+  }
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -1044,7 +1113,7 @@ if (problems.length > 0) console.log(`\nОшибки: ${problems.length}\n${prob
 
 const bad = fresh.length > 0 || problems.length > 0
 console.log(
-  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + Number(withBell) + Number(withFind) + Number(withWelcome)}, снимков ${files.length}, ` +
+  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + Number(withBell) + Number(withFind) + Number(withWelcome) + Number(withNearby)}, снимков ${files.length}, ` +
     `новых нарушений ${fresh.length}, известных ${old.length}, ошибок ${problems.length}`,
 )
 process.exit(bad ? 1 : 0)
