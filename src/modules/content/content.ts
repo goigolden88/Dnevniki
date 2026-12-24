@@ -372,15 +372,16 @@ export function reopenPatch(
 }
 
 /**
- * Что записать по «Начал»: начало — день тапа, он известен (Р-107). Дата
- * начала уже есть — в правку не входит: запись, которую уже начинали,
- * началась тогда, а не сегодня.
+ * Что записать по «Начал»: начало — день тапа, он известен (Р-107). Дата,
+ * которую намерению положил прежний импорт, не в счёт: начала у него нет
+ * (Р-119). В другом статусе начало не трогается: такую запись уже начинали,
+ * и было это не сегодня.
  */
 export function startPatch(
-  entry: Pick<ContentEntry, 'start'>,
+  entry: Pick<ContentEntry, 'status'>,
   today: DateStr,
 ): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'start'>> {
-  return (entry.start ?? null) === null ? { status: 'active', start: today } : { status: 'active' }
+  return entry.status === 'planned' ? { status: 'active', start: today } : { status: 'active' }
 }
 
 /**

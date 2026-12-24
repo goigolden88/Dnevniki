@@ -2,9 +2,10 @@
  * Раздел «content» импорта записей (Р-60).
  *
  * Чистая функция: сырой раздел и имеющиеся записи на входе, новые записи
- * на выходе. Совпавшая по типу, названию и началу запись пропускается,
- * а не перезаписывается: повторная загрузка того же файла ничего не
- * удваивает и не затирает правок, сделанных в приложении.
+ * на выходе. Совпавшая по типу, названию и началу запись — а «к просмотру»
+ * по типу и названию (Р-119) — пропускается, а не перезаписывается: повторная
+ * загрузка того же файла ничего не удваивает и не затирает правок, сделанных
+ * в приложении.
  */
 
 import {
@@ -67,10 +68,15 @@ function startsOf({ status, start }: Pick<ContentEntry, 'status' | 'start'>): st
   return status === 'planned' ? ['', start ?? ''] : [start ?? '']
 }
 
-/** Одна ли это запись: тип, название без учёта регистра и начало (Р-60). */
+/** Одно ли это произведение: тип и название без учёта регистра. */
+function sameWork(a: ContentEntry, b: ContentEntry): boolean {
+  return a.type === b.type && sameText(a.title, b.title)
+}
+
+/** Одна ли это запись: произведение и начало (Р-60). */
 function sameEntry(a: ContentEntry, b: ContentEntry): boolean {
   const starts = startsOf(b)
-  return a.type === b.type && sameText(a.title, b.title) && startsOf(a).some((start) => starts.includes(start))
+  return sameWork(a, b) && startsOf(a).some((start) => starts.includes(start))
 }
 
 export function importContent(
@@ -139,9 +145,11 @@ export function importContent(
       ...(comment ? { comment } : {}),
     }
 
-    // Совпадение ищется ещё с датой из файла: по ней узнаётся запись, которая
-    // пришла из такого же файла раньше и с тех пор начата.
-    if ([...known, ...added].some((each) => sameEntry(each, entry))) {
+    // «К просмотру» среди записей приложения узнаётся без дат и статуса (Р-119):
+    // начатая с тех пор получила своё начало, а у намерения его нет. Внутри файла
+    // правило общее: просмотренное и «к просмотру» с одним названием — две записи.
+    const same = status === 'planned' ? sameWork : sameEntry
+    if (known.some((each) => same(each, entry)) || added.some((each) => sameEntry(each, entry))) {
       skipped += 1
       continue
     }
