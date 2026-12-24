@@ -259,13 +259,13 @@ describe('срез итогов — Р-91', () => {
     expect(overdue(DAY)?.basis).toContain('отложенные не считаются')
   })
 
-  it('зависло — то же правило, что на экране: 30 и 90 дней по типу, серия впереди — не в счёте — Р-110', () => {
-    const active = (id: string, type: ContentEntry['type'], start: string, over: Partial<ContentEntry> = {}): ContentEntry => ({
-      id, updatedAt: '2026-01-10T10:00:00.000Z', type, title: id, start, end: null, status: 'active', score: null, ...over,
-    })
-    const stale = (...content: ContentEntry[]) =>
-      summary({ ...empty(), content }, DAY).attention.find((each) => each.key === 'content.stale')
+  const active = (id: string, type: ContentEntry['type'], start: string, over: Partial<ContentEntry> = {}): ContentEntry => ({
+    id, updatedAt: '2026-01-10T10:00:00.000Z', type, title: id, start, end: null, status: 'active', score: null, ...over,
+  })
+  const stale = (...content: ContentEntry[]) =>
+    summary({ ...empty(), content }, DAY).attention.find((each) => each.key === 'content.stale')
 
+  it('зависло без привязки — то же правило, что на экране: 30 и 90 дней по типу, серия впереди — не в счёте — Р-110', () => {
     // До 25 сентября: с 26 августа — 30 дней, с 27-го — 29; с 27 июня — 90, с 28-го — 89.
     expect(stale(active('a', 'series', '2026-08-27'), active('b', 'game', '2026-06-28'))).toBeUndefined()
     expect(stale(active('a', 'series', '2026-08-26'), active('b', 'game', '2026-06-27'))?.count).toBe(2)
@@ -273,6 +273,27 @@ describe('срез итогов — Р-91', () => {
     expect(stale(active('a', 'series', '2026-08-26'))?.basis).toContain(
       '30 дней — аниме, сериал и фильм, 90 дней — игра, книга и курс',
     )
+  })
+
+  it('зависло у привязанного к базе дат — с 90 дней, а не с 30 — Р-121', () => {
+    const linked = { ext: { source: 'tvmaze', id: '82' } }
+    // До 25 сентября: с 26 августа — 30 дней, с 28 июня — 89, с 27-го — 90.
+    expect(stale(active('a', 'series', '2026-08-26', linked))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-06-28', linked))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-06-27', linked))?.count).toBe(1)
+    expect(stale(active('a', 'series', '2026-06-27', linked))?.basis).toContain(
+      'привязанное к базе дат — с 90 дней: найденных дат срез не видит',
+    )
+
+    // Чужая связь — не привязка: срок по типу.
+    expect(stale(active('a', 'series', '2026-08-26', { ext: { source: 'other', id: '82' } }))?.count).toBe(1)
+  })
+
+  it('привязанное с введённым расписанием: серия впереди — не в счёте, кончились — 90 дней от последней — Р-121', () => {
+    const linked = (date: string) => ({ ext: { source: 'tvmaze', id: '82' }, release: { date } })
+    expect(stale(active('a', 'series', '2026-01-10', linked('2026-09-26')))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-01-10', linked('2026-06-28')))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-01-10', linked('2026-06-27')))?.count).toBe(1)
   })
 
   it('нечего звать — пунктов нет; несколько незакрытых — день самого раннего, ссылка на «Здоровье»', () => {
