@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { onThisDay } from './shared/core/feed.ts'
+import { ulid } from './shared/core/id.ts'
 import { planTotal, type ImportPlan } from './shared/core/importing.ts'
 import {
   feedItems,
@@ -6,6 +8,8 @@ import {
   KIND_ORDER,
   KINDS,
   markdownExport,
+  memories,
+  MEMORY_ORDER,
   planImport,
   type Data,
 } from './registry.ts'
@@ -235,6 +239,74 @@ describe('markdown за период — «Спросить ИИ»', () => {
     for (const line of ['Позиций нет.', 'Эпизодов нет.', 'Измерений нет.', 'Тренировок нет.']) {
       expect(none).toContain(line)
     }
+  })
+})
+
+describe('«В этот день» — Р-116', () => {
+  const then = '2026-08-10'
+
+  /** По записи каждого вида в один день; порядок в базе — не порядок блока. */
+  function oneDay(): Data {
+    const data = empty()
+    data.tags.push({ id: 'a1', updatedAt: at, name: 'бег', scope: 'activity' })
+    data.items.push({ id: 'i1', updatedAt: at, name: 'Стрижка', cat: 'Гигиена', intervalDays: 30 })
+    data.cycleEvents.push({ id: 'c1', updatedAt: at, itemId: 'i1', date: then })
+    data.sessions.push({ id: 's1', updatedAt: at, activity: 'a1', date: then, durationMin: 30 })
+    data.measures.push({ id: 'm1', updatedAt: at, metric: 'weight', date: then, value: 75 })
+    data.episodes.push({ id: 'e1', updatedAt: at, title: 'ОРВИ', source: 'self', start: then, end: null, symptoms: [] })
+    data.content.push(
+      { id: 'k1', updatedAt: at, type: 'film', title: 'Дюна', start: then, end: then, status: 'done', score: 8 },
+      // Внесена в список в тот же день: время — в самом id.
+      { id: ulid(Date.parse(`${then}T12:00:00`)), updatedAt: at, type: 'book', title: 'Солярис', start: null, end: null, status: 'planned', score: null },
+    )
+    return data
+  }
+
+  const shown = (data: Data) =>
+    onThisDay(memories(data, '2026-09-10'), '2026-09-10', MEMORY_ORDER).flatMap((each) =>
+      [...each.shown.map((item) => item.id), ...(each.rest > 0 ? [`и ещё ${each.rest}`] : [])],
+    )
+
+  it('контент, болезнь, измерение, тренировка; цикла и «к просмотру» нет', () => {
+    // В ленте за тот день — все шесть: проверка не проходит впустую.
+    expect(feedItems(oneDay(), '2026-09-10').filter((item) => item.date === then)).toHaveLength(6)
+    expect(memories(oneDay(), '2026-09-10').map((item) => [item.kind, item.id])).toEqual([
+      ['content', 'k1'],
+      ['episode', 'e1'],
+      ['measure', 'm1'],
+      ['session', 's1'],
+    ])
+  })
+
+  it('порядок видов — тот же и в самом блоке', () => {
+    expect(shown(oneDay())).toEqual(['k1', 'e1', 'm1', 'и ещё 1'])
+  })
+
+  it('у каждой строки — адрес самой записи', () => {
+    expect(memories(oneDay(), '2026-09-10').map((item) => item.link)).toEqual([
+      '/content?open=k1',
+      '/episode/e1',
+      '/health?open=m1',
+      '/health?open=s1',
+    ])
+  })
+
+  it('удалённые не вспоминаются', () => {
+    const data = oneDay()
+    const gone = <T extends object>(list: T[]) => list.map((record) => ({ ...record, deleted: true as const }))
+    const deleted: Data = {
+      ...data,
+      content: gone(data.content),
+      episodes: gone(data.episodes),
+      measures: gone(data.measures),
+      sessions: gone(data.sessions),
+    }
+    expect(memories(deleted, '2026-09-10')).toEqual([])
+  })
+
+  it('пустая база — пусто', () => {
+    expect(memories(empty(), '2026-09-10')).toEqual([])
+    expect(shown(empty())).toEqual([])
   })
 })
 
