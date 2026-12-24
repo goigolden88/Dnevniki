@@ -34,11 +34,14 @@ import type { ContentEntry, StoreRecord, SyncedStore } from './app/model.ts'
 import {
   contentInPeriod,
   finishedInPeriod,
-  staleWatching,
+  LONG_STALE_DAYS,
+  staleAfter,
+  staleDays,
   SUGGEST_COUNT,
   suggestPlanned,
   watching,
 } from './modules/content/content.ts'
+import { linkOf } from './modules/content/found.ts'
 import { RANDOM_TEXT, STALE_RULE_TEXT, statusLabel, TYPES } from './modules/content/labels.ts'
 import { dayRandom } from './modules/content/reasons.ts'
 import { cycleStates, MIN_INTERVALS } from './modules/cycles/cycles.ts'
@@ -243,6 +246,15 @@ function contentMetrics(data: SummaryData, period: SummaryPeriod): Metric[] {
 
 // ─── Требует внимания ──────────────────────────────────────────────────────
 
+/**
+ * С какого дня тишины запись зависла — для среза (Р-121). У привязанной к базе
+ * дат срок длинный: найденные даты лежат на устройстве (Р-111), срезу их брать
+ * нельзя (Я-16 «FamilyCore»), а без них он звал бы посреди сезона.
+ */
+function staleAfterHere(entry: ContentEntry): number {
+  return linkOf(entry) === null ? staleAfter(entry.type) : LONG_STALE_DAYS
+}
+
 function attention(data: SummaryData, day: DateStr): Attention[] {
   const items: Attention[] = []
 
@@ -280,7 +292,7 @@ function attention(data: SummaryData, day: DateStr): Attention[] {
     })
   }
 
-  const stale = staleWatching(data.content, day)
+  const stale = data.content.filter((entry) => staleDays(entry, day, staleAfterHere(entry)) !== null)
   if (stale.length > 0) {
     items.push({
       key: KEYS.contentStale,
@@ -290,7 +302,8 @@ function attention(data: SummaryData, day: DateStr): Attention[] {
       link: '/content',
       basis:
         `В «${statusLabel('active')}» без начала, правок и вышедших серий столько дней и дольше: ` +
-        `${STALE_RULE_TEXT}; пока серия впереди — не в счёте. На день расчёта. ` +
+        `${STALE_RULE_TEXT}; привязанное к базе дат — с ${LONG_STALE_DAYS} дней: найденных дат срез не видит. ` +
+        'Пока серия впереди — не в счёте. На день расчёта. ' +
         'Когда приложение спрашивало «Ещё смотришь?», не учтено: это хранит устройство',
     })
   }
