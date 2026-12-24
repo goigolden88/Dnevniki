@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { ContentEntry } from '../../app/model.ts'
+import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
 import type { BeforeTap } from './content.ts'
 
 export type ClosedHere = BeforeTap & {
@@ -16,17 +17,6 @@ export type ClosedHere = BeforeTap & {
 }
 
 const NOTHING: ReadonlyMap<string, ClosedHere> = new Map()
-
-/** Приложение свернули — то же, что уйти с экрана. `forget` не меняется между отрисовками. */
-export function useForgetOnHide(forget: () => void): void {
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') forget()
-    }
-    document.addEventListener('visibilitychange', onHide)
-    return () => document.removeEventListener('visibilitychange', onHide)
-  }, [forget])
-}
 
 export function useClosedHere(entries: readonly ContentEntry[]): {
   closed: ReadonlyMap<string, ClosedHere>
