@@ -7,6 +7,7 @@ import { OpenEpisodes } from '../modules/health/OpenEpisodes.tsx'
 import { ContentNow } from '../modules/content/ContentNow.tsx'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
+import { Nearby } from '../shared/ui/Nearby.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
@@ -83,6 +84,10 @@ export function Today() {
       <ContentNow />
 
       <CycleList />
+
+      {/* «Рядом» (Р-117): что ждёт в соседних приложениях. Под циклами —
+          сначала свои дела; никто не зовёт — блока нет. */}
+      <Nearby />
 
       {/* «В этот день» (Р-116). Последним: это повод вспомнить, а не дело на сегодня. */}
       <OnThisDay feedItems={memories} order={MEMORY_ORDER} kindLabel={kindLabel} />
