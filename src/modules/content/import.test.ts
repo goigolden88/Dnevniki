@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { editedEntry, finishPatch, startPatch } from './content.ts'
 import { importContent } from './import.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
@@ -109,6 +110,61 @@ describe('импорт контента — Р-60', () => {
         expect([again.writes.content, again.skipped, again.notes]).toEqual([[], 1, []])
       }
       expect(load([...raw, { ...raw[0], start: '2026-04' }], []).skipped).toBe(1)
+    })
+  })
+
+  describe('«к просмотру» узнаётся по типу и названию — Р-119', () => {
+    const TODAY = '2026-12-24'
+    const load = (records: unknown, known: ContentEntry[]) => importContent(records, { content: known }, ctx)
+    const bare = { type: 'series', title: 'Сёгун', status: 'planned' }
+    const dated = { ...bare, start: '2026-03' }
+    const loaded = (record: object) => load([record], []).writes.content![0]!
+    const begun = (record: object) => editedEntry(loaded(record), startPatch(loaded(record), TODAY))
+
+    it('загрузил, «Начал», «Досмотрел» или «Бросил», загрузил снова — ничего не добавлено', () => {
+      for (const record of [bare, dated]) {
+        const active = begun(record)
+        expect(active).toMatchObject({ status: 'active', start: TODAY })
+        const closed = (['done', 'dropped'] as const).map((status) =>
+          editedEntry(active, finishPatch(active, status, TODAY)),
+        )
+        for (const known of [active, ...closed]) {
+          const again = load([record], [known])
+          expect([again.writes.content, again.skipped, again.notes]).toEqual([[], 1, []])
+        }
+      }
+    })
+
+    it('даты ни в файле, ни в записи не мешают, регистр названия — тоже', () => {
+      const known = { ...loaded(bare), status: 'done' as const, start: '2024-05-01' }
+      expect(load([{ ...dated, title: 'сёгун' }], [known]).skipped).toBe(1)
+      expect(load([dated], [{ ...known, status: 'planned' }]).skipped).toBe(1)
+    })
+
+    it('другой тип, другое название и удалённая — не совпадение', () => {
+      const known = begun(bare)
+      for (const other of [
+        { ...known, type: 'book' as const },
+        { ...known, title: 'Сёгун 2' },
+        { ...known, deleted: true as const },
+      ]) {
+        expect(load([bare], [other]).writes.content).toHaveLength(1)
+      }
+    })
+
+    it('остальные статусы — по-прежнему ещё и по началу: пересмотренное добавляется', () => {
+      const known = { ...begun(bare), status: 'done' as const }
+      for (const status of ['active', 'done', 'dropped']) {
+        expect(load([{ ...bare, status, start: '2026-11' }], [known]).writes.content).toHaveLength(1)
+        expect(load([{ ...bare, status, start: TODAY }], [known]).skipped).toBe(1)
+      }
+    })
+
+    it('просмотренное и «к просмотру» в одном файле: сначала добавятся оба, потом — ничего', () => {
+      const file = [{ ...bare, status: 'done', start: '2025-01' }, bare]
+      const first = load(file, []).writes.content ?? []
+      expect(first.map((entry) => entry.status)).toEqual(['done', 'planned'])
+      expect(load(file, first).skipped).toBe(2)
     })
   })
 })

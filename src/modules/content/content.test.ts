@@ -18,6 +18,7 @@ import {
   parseScore,
   placedEntries,
   reopenPatch,
+  returnedEntry,
   SCORE_NUMBERS,
   scoreAfterHalf,
   scoreAfterNumber,
@@ -559,19 +560,29 @@ describe('«Отменить» — Р-104', () => {
   })
 })
 
-describe('«Начал» — Р-107', () => {
+describe('«Начал» — Р-107, Р-119', () => {
   const TODAY = '2026-09-11'
   const planned = entry({ status: 'planned', start: null, score: null })
 
-  it('даты нет — начало сегодня, днём', () => {
-    expect(startPatch(planned, TODAY)).toEqual({ status: 'active', start: TODAY })
+  it('у «к просмотру» — сегодня, днём; дата прежнего импорта не в счёт: день, месяц и неразобранная', () => {
+    for (const start of [null, '2026-05-14', '2026-05', 'весной']) {
+      const before = { ...planned, start }
+      expect(startPatch(before, TODAY)).toEqual({ status: 'active', start: TODAY })
+    }
   })
 
-  it('дата есть — остаётся, какой была: день, месяц и неразобранная', () => {
-    for (const start of ['2026-05-14', '2026-05', 'весной']) {
-      const patch = startPatch({ start }, TODAY)
-      expect(patch).toEqual({ status: 'active' })
-      expect(editedEntry({ ...planned, start }, patch).start).toBe(start)
+  it('«Вернуть» возвращает и ту дату', () => {
+    const before = { ...planned, start: '2026-05' }
+    const started = editedEntry(before, startPatch(before, TODAY))
+    expect(returnedEntry(before, started)).toEqual(before)
+  })
+
+  it('в другом статусе начало не меняется — ни дата, ни пустое', () => {
+    for (const status of ['active', 'done', 'dropped'] as const) {
+      for (const start of ['2026-05-14', '2026-05', 'весной', null]) {
+        const before = entry({ status, start })
+        expect(editedEntry(before, startPatch(before, TODAY)).start).toBe(start)
+      }
     }
   })
 })
