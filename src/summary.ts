@@ -34,13 +34,12 @@ import type { ContentEntry, StoreRecord, SyncedStore } from './app/model.ts'
 import {
   contentInPeriod,
   finishedInPeriod,
-  STALE_AFTER_DAYS,
   staleWatching,
   SUGGEST_COUNT,
   suggestPlanned,
   watching,
 } from './modules/content/content.ts'
-import { RANDOM_TEXT, statusLabel, TYPES } from './modules/content/labels.ts'
+import { RANDOM_TEXT, STALE_RULE_TEXT, statusLabel, TYPES } from './modules/content/labels.ts'
 import { dayRandom } from './modules/content/reasons.ts'
 import { cycleStates, MIN_INTERVALS } from './modules/cycles/cycles.ts'
 import { illnessInPeriod, openEpisodes, trainingTotals } from './modules/health/health.ts'
@@ -290,7 +289,8 @@ function attention(data: SummaryData, day: DateStr): Attention[] {
       day,
       link: '/content',
       basis:
-        `В «${statusLabel('active')}» без начала и правок ${STALE_AFTER_DAYS} дней и дольше, на день расчёта. ` +
+        `В «${statusLabel('active')}» без начала, правок и вышедших серий столько дней и дольше: ` +
+        `${STALE_RULE_TEXT}; пока серия впереди — не в счёте. На день расчёта. ` +
         'Когда приложение спрашивало «Ещё смотришь?», не учтено: это хранит устройство',
     })
   }

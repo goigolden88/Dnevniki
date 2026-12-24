@@ -36,6 +36,7 @@ import { normalize } from '../../shared/core/feed.ts'
 import { ulidTime } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { changedFields } from '../../ui/edits.ts'
+import { aheadDay, lastReleased } from './release.ts'
 
 export type EntryType = ContentEntry['type']
 export type EntryStatus = ContentEntry['status']
@@ -90,6 +91,7 @@ export function byStartDesc(a: ContentEntry, b: ContentEntry): number {
  * Записи без даты сравниваются по названию, так что список «к просмотру»
  * выходит по алфавиту сам собой: даты у намерений нет по определению,
  * и порядок их заведения ничего не говорит о том, что смотреть первым.
+ * В «Записях» у него свой порядок, `sortPlanned`: сверху — что скоро выходит.
  */
 export function sortEntries(entries: readonly ContentEntry[]): ContentEntry[] {
   return [...entries].sort(byStartDesc)
@@ -244,8 +246,27 @@ export function suggestPlanned(
 
 // ─── Зависшее в «смотрю» (Р-58) ────────────────────────────────────────────
 
-/** Сколько дней без признаков жизни, прежде чем спросить «Ещё смотришь?». */
-export const STALE_AFTER_DAYS = 90
+/**
+ * Сколько дней без признаков жизни, прежде чем спросить «Ещё смотришь?» (Р-110):
+ * то, что смотрят, — месяц; то, что проходят и читают, — дольше.
+ */
+export const WATCH_STALE_DAYS = 30
+export const LONG_STALE_DAYS = 90
+
+/** Что смотрят: короткий срок. Остальные типы — игра, книга, курс — длинный. */
+const WATCHED: readonly EntryType[] = ['anime', 'series', 'film']
+
+/** Через сколько дней тишины спросить о записи такого типа. */
+export function staleAfter(type: EntryType): number {
+  return WATCHED.includes(type) ? WATCH_STALE_DAYS : LONG_STALE_DAYS
+}
+
+/**
+ * Через сколько дней тишины «Досмотрел» не ставит окончание (Р-103): день
+ * неизвестен. Свой порог, один на все типы, а не срок вопроса: досматривать
+ * сериал полтора месяца — обычное дело, и сегодняшний день там верный (Р-110).
+ */
+export const END_UNKNOWN_DAYS = 90
 
 /**
  * Последний признак жизни записи: позднее из дня начала и дня последней
@@ -264,14 +285,20 @@ export function lastSign(entry: ContentEntry): DateStr | null {
 /**
  * Сколько дней запись «смотрю» живёт без новостей — если пора спросить.
  * Null — не «смотрю», ещё не пора или признаков жизни не прочитать.
+ *
+ * Впереди есть серия — тоже null: смотреть ещё нечего, и тишина законная.
+ * Серии кончились — отсчёт от последней, если она позже остального (Р-110).
  */
 export function staleDays(
   entry: ContentEntry,
   today: DateStr,
-  after: number = STALE_AFTER_DAYS,
+  after: number = staleAfter(entry.type),
 ): number | null {
   if (entry.deleted || entry.status !== 'active') return null
-  const sign = lastSign(entry)
+  if (aheadDay(entry, today) !== null) return null
+  const own = lastSign(entry)
+  const out = lastReleased(entry, today)
+  const sign = out !== null && (own === null || out > own) ? out : own
   if (sign === null) return null
   const quiet = daysBetween(sign, today)
   return quiet >= after ? quiet : null
@@ -295,8 +322,9 @@ export function staleWatching(entries: readonly ContentEntry[], today: DateStr):
  * Что записать по тапу «Досмотрел» (`done`) или «Бросил» (`dropped`).
  *
  * Окончание — день тапа: он известен наверняка (Р-51). Кроме «Досмотрел»
- * у зависшей в «смотрю»: досмотрено когда-то за эти месяцы, и сегодняшний
- * день был бы выдумкой (Р-25) — `end` в правку не входит, прежний остаётся.
+ * у давно зависшей в «смотрю» (`END_UNKNOWN_DAYS`): досмотрено когда-то за эти
+ * месяцы, и сегодняшний день был бы выдумкой (Р-25) — `end` в правку не
+ * входит, прежний остаётся.
  * Бросить — решение, и принято оно сегодня, сколько бы запись ни висела.
  */
 export function finishPatch(
@@ -304,7 +332,7 @@ export function finishPatch(
   status: 'done' | 'dropped',
   today: DateStr,
 ): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'end'>> {
-  if (status === 'done' && staleDays(entry, today) !== null) return { status }
+  if (status === 'done' && staleDays(entry, today, END_UNKNOWN_DAYS) !== null) return { status }
   return { status, end: today }
 }
 

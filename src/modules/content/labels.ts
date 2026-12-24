@@ -19,12 +19,15 @@ import {
 } from '../../shared/core/dates.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import {
+  LONG_STALE_DAYS,
   monthRanges,
   SCORE_MAX,
   SCORE_MIN,
   scoreOf,
+  staleAfter,
   startOf,
   SUGGEST_COUNT,
+  WATCH_STALE_DAYS,
   type ContentStats,
   type EntryType,
   type Stale,
@@ -339,6 +342,20 @@ export const COUNT_NOTE = 'Сколько серий — целое число �
 export const RELEASE_DATE_NOTE = 'Даты нет — выбери день или месяц'
 
 // ─── «Ещё смотришь?» (Р-58) ────────────────────────────────────────────────
+
+/** «аниме, сериал и фильм» — типы с таким сроком. */
+function typesAsked(after: number): string {
+  const names = TYPES.filter((type) => staleAfter(type.key) === after).map((type) => type.label.toLowerCase())
+  return new Intl.ListFormat('ru').format(names)
+}
+
+/**
+ * Оба срока вопроса — для справки, «Настроек» и среза (Р-65):
+ * «30 дней — аниме, сериал и фильм, 90 дней — игра, книга и курс».
+ */
+export const STALE_RULE_TEXT = [WATCH_STALE_DAYS, LONG_STALE_DAYS]
+  .map((after) => `${days(after)} — ${typesAsked(after)}`)
+  .join(', ')
 
 /** «без новостей 94 дня» — строка на карточке зависшей записи. */
 export function staleText(count: number): string {

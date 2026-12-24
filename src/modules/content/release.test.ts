@@ -10,6 +10,9 @@ import {
   releaseOf,
   releaseState,
   SEASON_WEEKS,
+  sortPlanned,
+  upcoming,
+  UPCOMING_DAYS,
   weekdayOf,
   weeklyFrom,
   withCount,
@@ -151,6 +154,97 @@ describe('одна дата', () => {
     expect(text(month, '2027-01-01')).toBe('выходит в апреле')
     expect(text(month, '2027-04-30')).toBe('выходит в апреле')
     expect(text(month, '2027-05-01')).toBeNull()
+  })
+})
+
+describe('блок «Выходит» — Р-110', () => {
+  const planned = (title: string, release?: unknown, over: Partial<ContentEntry> = {}) =>
+    entry(release, { id: title, title, status: 'planned', start: null, ...over })
+  /** Строки блока: «название: когда». */
+  const rows = (entries: ContentEntry[], day: DateStr = DAY) =>
+    upcoming(entries, day).map((each) => `${each.entry.title}: ${releaseText(each.state, day)}`)
+
+  it('за 7 дней до даты и 7 после; на восьмой в обе стороны — нет', () => {
+    expect(UPCOMING_DAYS).toBe(7)
+    const once = [planned('Дюна', { date: '2027-04-12' })]
+    expect(rows(once, '2027-04-04')).toEqual([])
+    expect(rows(once, '2027-04-05')).toEqual(['Дюна: выходит 12 апреля'])
+    expect(rows(once, '2027-04-11')).toEqual(['Дюна: выходит завтра'])
+    expect(rows(once, '2027-04-12')).toEqual(['Дюна: выходит сегодня'])
+    expect(rows(once, '2027-04-15')).toEqual(['Дюна: вышла 3 дня назад'])
+    expect(rows(once, '2027-04-19')).toEqual(['Дюна: вышла 7 дней назад'])
+    expect(rows(once, '2027-04-20')).toEqual([])
+  })
+
+  it('месяц без дня — весь этот месяц и только он', () => {
+    const month = [planned('Дюна', { date: '2027-04' })]
+    expect(rows(month, '2027-03-31')).toEqual([])
+    expect(rows(month, '2027-04-01')).toEqual(['Дюна: выходит в апреле'])
+    expect(rows(month, '2027-04-30')).toEqual(['Дюна: выходит в апреле'])
+    expect(rows(month, '2027-05-01')).toEqual([])
+  })
+
+  it('недельное — за неделю до первой серии и пока серии выходят; кончилось — нет', () => {
+    const weekly = [planned('Шогун', { date: '2026-12-25', weekly: true, count: 3 })]
+    expect(rows(weekly, '2026-12-17')).toEqual([])
+    expect(rows(weekly, '2026-12-18')).toEqual(['Шогун: новая серия 25 декабря'])
+    expect(rows(weekly, '2026-12-26')).toEqual(['Шогун: вышла вчера, следующая в пятницу'])
+    expect(rows(weekly, '2027-01-15')).toEqual(['Шогун: вышла 7 дней назад'])
+    expect(rows(weekly, '2027-01-16')).toEqual([])
+    expect(rows([planned('Шогун', { date: '2026-01-02', weekly: true })])).toEqual([])
+  })
+
+  it('ближайшая сверху, при равных — предстоящая; месяц в конце', () => {
+    expect(
+      rows([
+        planned('Месяц', { date: '2026-12' }),
+        planned('Через пять', { date: '2026-12-29' }),
+        planned('Вчера', { date: '2026-12-23' }),
+        planned('Три назад', { date: '2026-12-21' }),
+        planned('Завтра', { date: '2026-12-25' }),
+        planned('Аниме сегодня', { date: DAY }),
+      ]),
+    ).toEqual([
+      'Аниме сегодня: выходит сегодня',
+      'Завтра: выходит завтра',
+      'Вчера: вышла вчера',
+      'Три назад: вышла 3 дня назад',
+      'Через пять: выходит во вторник',
+      'Месяц: выходит в декабре',
+    ])
+  })
+
+  it('только «к просмотру»: «смотрю», законченное, удалённое и без даты — нет', () => {
+    const date = '2026-12-25'
+    expect(
+      rows([
+        planned('Смотрю', { date }, { status: 'active' }),
+        planned('Готово', { date }, { status: 'done' }),
+        planned('Удалено', { date }, { deleted: true }),
+        planned('Без даты'),
+        planned('Кривая', { date: 'скоро' }),
+      ]),
+    ).toEqual([])
+  })
+
+  it('«к просмотру» в «Записях»: дата впереди — сверху, ближайшая первой, остальные по алфавиту', () => {
+    const list = [
+      planned('Ясон'),
+      planned('Берсерк', { date: '2026-12-20' }),
+      planned('Месяц', { date: '2027-04' }),
+      planned('День', { date: '2027-04-12' }),
+      planned('Аватар', undefined, { start: '2020-01' }),
+      planned('Эхо', { date: '2026-12-25', weekly: true }),
+    ]
+    expect(sortPlanned(list, DAY).map((each) => each.title)).toEqual([
+      'Эхо',
+      'День',
+      'Месяц',
+      'Аватар',
+      'Берсерк',
+      'Ясон',
+    ])
+    expect(list[0]?.title).toBe('Ясон')
   })
 })
 

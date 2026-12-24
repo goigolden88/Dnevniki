@@ -8,7 +8,7 @@ import { entryText, reasonText, releaseText, staleText } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
 import { releaseState } from './release.ts'
 import { useClosedHere } from './useClosedHere.ts'
-import { useContent, type Content } from './useContent.ts'
+import type { Content } from './useContent.ts'
 
 /**
  * «Что посмотреть» на месте пустого «Смотрю сейчас» (Р-108): одна запись,
@@ -65,10 +65,8 @@ function SuggestLine({ content }: { content: Content }) {
  * пока не ушли с экрана (Р-104, Р-107). В числе у заголовка её уже нет, но последняя держит блок —
  * и предложения рядом с ней нет.
  */
-export function Watching() {
-  const content = useContent()
+export function Watching({ content }: { content: Content }) {
   const { closed, hold, holdScore } = useClosedHere(content.entries)
-  if (content.status !== 'ready') return null
 
   const shown = watchingWith(content.entries, closed)
   if (shown.length === 0) return <SuggestLine content={content} />

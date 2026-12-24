@@ -160,6 +160,13 @@ const SCREENS = [
     steps: [`press('Северный маяк, 2 сезон')`, `press('Когда выходит')`],
     expected: '.release > .release__date:first-child',
   },
+  // «К просмотру» в «Записях»: что скоро выходит — сверху (Р-110).
+  {
+    name: 'content-planned',
+    route: '/content',
+    steps: [`press('к просмотру')`],
+    expected: '.month-group .release-line',
+  },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
   // Та же запись ниже, в раскрытом «Без оценки»: ряд стоит и на карточке.
   { name: 'content-unrated', route: '/content', tap: 'Досмотрел', then: ['Без оценки'] },
