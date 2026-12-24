@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  blockCount,
   compareUrgency,
   cyclePreset,
   cycleState,
@@ -7,6 +8,7 @@ import {
   cycleTemplates,
   dateTaken,
   DUE_RATIO,
+  FEW_ITEMS,
   groupByCategory,
   knownGroups,
   lastPrice,
@@ -19,16 +21,21 @@ import {
   medianInterval,
   MEDIAN_WINDOW,
   nextOrder,
+  SOON_DAYS,
+  soonStates,
   sortByUrgency,
   spendTree,
   spent,
   spread,
   templateMarks,
   templateState,
+  todayBlocks,
   totalSpent,
   unitsOf,
+  type CycleState,
 } from './cycles.ts'
 import type { CycleEvent, CycleItem, Template } from '../../app/model.ts'
+import { addDays } from '../../shared/core/dates.ts'
 
 describe('marksOfItem — Р-74', () => {
   const at = '2026-09-07T00:00:00.000Z'
@@ -467,6 +474,132 @@ describe('groupByCategory', () => {
 
   it('пустой вход — пустой выход', () => {
     expect(groupByCategory([])).toEqual([])
+  })
+})
+
+describe('блоки «Сейчас» — Р-114', () => {
+  const DAY = '2026-12-24'
+  /** Позиция с интервалом 100 дней, срок у которой — через `left` дней от `DAY`. */
+  const dueIn = (id: string, left: number, over: Partial<CycleItem> = {}, interval = 100) => ({
+    item: item({ id, name: id, intervalDays: interval, ...over }),
+    mark: event(addDays(DAY, left - interval), { id: `m-${id}`, itemId: id }),
+  })
+  const statesOf = (made: ReturnType<typeof dueIn>[], day = DAY) =>
+    cycleStates(made.map((each) => each.item), made.map((each) => each.mark), day)
+  const ids = (states: readonly CycleState[]) => states.map((state) => state.item.id)
+
+  describe('soonStates — кто скоро', () => {
+    it('срок через 1 и 30 дней — да, через 31 — нет', () => {
+      // У короткого интервала и за день до срока ещё «в норме»: 3 из 4 — это 75 %.
+      const states = statesOf([dueIn('завтра', 1, {}, 4), dueIn('край', SOON_DAYS), dueIn('за краем', SOON_DAYS + 1)])
+      expect(states.every((state) => state.status === 'ok')).toBe(true)
+      expect(ids(soonStates(states, DAY))).toEqual(['завтра', 'край'])
+    })
+
+    it('срок сегодня, просроченное, «подходит к сроку» и архивная не попадают', () => {
+      const states = statesOf([
+        dueIn('сегодня', 0),
+        dueIn('просрочено', -5),
+        dueIn('подходит', 10),
+        dueIn('архив', 25, { archived: true }),
+      ])
+      expect(states.map((state) => state.status)).toEqual(['overdue', 'overdue', 'due'])
+      expect(soonStates(states, DAY)).toEqual([])
+    })
+
+    it('без срока — не попадают', () => {
+      const never = cycleState(item({ intervalDays: 10 }), [], DAY)
+      const unset = cycleState(item(), [event('2026-12-20')], DAY)
+      expect(soonStates([never, unset], DAY)).toEqual([])
+    })
+
+    it('ближайший первым, при равном сроке — по названию', () => {
+      // У дальней прошла большая доля срока: порядок по дате, а не по доле.
+      const states = statesOf([dueIn('дальше', 28, {}, 130), dueIn('ближе', 26), dueIn('первая', 22)])
+      expect(ids(states)[0]).toBe('дальше')
+      expect(ids(soonStates(states, DAY))).toEqual(['первая', 'ближе', 'дальше'])
+      const equal = statesOf([dueIn('b', 25, { name: 'Щётка' }), dueIn('c', 25, { name: 'Аптечка' })])
+      expect(ids(soonStates(equal, DAY))).toEqual(['c', 'b'])
+    })
+  })
+
+  it('разбивка: срочное, в норме, без срока', () => {
+    const made = [dueIn('просрочено', -5), dueIn('подходит', 10), dueIn('норма', 60)]
+    const states = [
+      ...statesOf(made),
+      cycleState(item({ id: 'пусто', intervalDays: 10 }), [], DAY),
+      cycleState(item({ id: 'мало' }), [event('2026-12-20', { itemId: 'мало' })], DAY),
+    ]
+    const blocks = todayBlocks(states, DAY)
+    expect(ids(blocks.attention)).toEqual(['просрочено', 'подходит'])
+    expect(ids(blocks.ok)).toEqual(['норма'])
+    expect(ids(blocks.undated)).toEqual(['пусто', 'мало'])
+  })
+
+  it('пять позиций — мало, шесть — уже нет', () => {
+    const many = (count: number) => statesOf(Array.from({ length: count }, (_, i) => dueIn(`п${i}`, 60)))
+    expect(FEW_ITEMS).toBe(5)
+    expect(todayBlocks(many(5), DAY).few).toBe(true)
+    expect(todayBlocks(many(6), DAY).few).toBe(false)
+  })
+
+  describe('отмеченная здесь стоит на месте', () => {
+    // Интервал 20: отмеченная сегодня — «в норме» и попала бы в «Скоро».
+    const made = [dueIn('первая', -9, {}, 20), dueIn('вторая', -5, {}, 20), dueIn('третья', -1, {}, 20)]
+    const before = statesOf(made)
+    const items = made.map((each) => each.item)
+    const marks = made.map((each) => each.mark)
+    const marked = cycleStates(items, [...marks, event(DAY, { id: 'новая', itemId: 'вторая' })], DAY)
+    const held = new Map(before.filter((state) => state.item.id === 'вторая').map((state) => [state.item.id, state]))
+    const nowOf = (states: CycleState[]) => new Map(states.map((state) => [state.item.id, state]))
+
+    it('на прежнем месте, не в числе, второй раз нигде не показана', () => {
+      const blocks = todayBlocks(marked, DAY, held)
+      expect(ids(blocks.attention)).toEqual(['первая', 'вторая', 'третья'])
+      expect(blockCount(blocks.attention, nowOf(marked))).toBe(2)
+      expect(blocks.ok).toEqual([])
+      expect(blocks.soon).toEqual([])
+    })
+
+    it('ушли с экрана — она в «В норме» и в «Скоро»', () => {
+      const blocks = todayBlocks(marked, DAY)
+      expect(ids(blocks.attention)).toEqual(['первая', 'третья'])
+      expect(ids(blocks.ok)).toEqual(['вторая'])
+      expect(blockCount(blocks.ok, nowOf(marked))).toBe(1)
+      expect(ids(blocks.soon)).toEqual(['вторая'])
+    })
+
+    it('сняли отметку — всё как было', () => {
+      expect(todayBlocks(before, DAY, held)).toEqual(todayBlocks(before, DAY))
+      expect(blockCount(todayBlocks(before, DAY, held).attention, nowOf(before))).toBe(3)
+    })
+
+    it('единственная отмеченная держит блок с нулём', () => {
+      const alone = marked.filter((state) => state.item.id === 'вторая')
+      const blocks = todayBlocks(alone, DAY, held)
+      expect(ids(blocks.attention)).toEqual(['вторая'])
+      expect(blockCount(blocks.attention, nowOf(alone))).toBe(0)
+    })
+
+    it('в «В норме» место тоже прежнее, и из числа она не выпадает', () => {
+      const calm = [dueIn('а', 25), dueIn('б', 60)]
+      const was = statesOf(calm)
+      const now = cycleStates(
+        calm.map((each) => each.item),
+        [...calm.map((each) => each.mark), event(DAY, { id: 'новая', itemId: 'а' })],
+        DAY,
+      )
+      const blocks = todayBlocks(now, DAY, new Map(was.slice(0, 1).map((state) => [state.item.id, state])))
+      expect(ids(blocks.ok)).toEqual(['а', 'б'])
+      expect(blockCount(blocks.ok, nowOf(now))).toBe(2)
+      expect(blocks.soon).toEqual([])
+    })
+
+    it('настал новый день — стоит, где ей положено', () => {
+      const tomorrow = addDays(DAY, 1)
+      const later = cycleStates(items, [...marks, event(DAY, { id: 'новая', itemId: 'вторая' })], tomorrow)
+      expect(ids(todayBlocks(later, tomorrow, held).attention)).toEqual(['первая', 'третья'])
+    })
   })
 })
 

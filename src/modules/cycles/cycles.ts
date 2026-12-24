@@ -402,6 +402,88 @@ export function knownGroups(items: { group?: string }[]): string[] {
   return [...names].sort((a, b) => a.localeCompare(b, 'ru'))
 }
 
+// ─── Блоки «Сейчас» (Р-114)────────────────────────────────────────────────
+
+/** За сколько дней до срока позиция «в норме» попадает в «Скоро». */
+export const SOON_DAYS = 30
+
+/** Сколько позиций — ещё мало: при стольких и меньше все блоки раскрыты. */
+export const FEW_ITEMS = 5
+
+/** Требует внимания, в норме, без срока. */
+export type BlockName = 'attention' | 'ok' | 'undated'
+
+function blockOf(state: CycleState): BlockName {
+  if (state.status === 'overdue' || state.status === 'due') return 'attention'
+  return state.status === 'ok' ? 'ok' : 'undated'
+}
+
+/** Отмечена ли позиция в день, на который посчитано состояние. */
+export function isMarkedToday(state: CycleState): boolean {
+  return state.daysSince === 0
+}
+
+/**
+ * Кому срок в ближайшие `SOON_DAYS` дней из тех, кто «в норме»: ближайший
+ * первым, при равных — по названию. Просроченное и подходящее к сроку сюда
+ * не входят — они и так наверху.
+ */
+export function soonStates(states: readonly CycleState[], day: DateStr): CycleState[] {
+  return states
+    .filter((state) => state.status === 'ok' && state.next !== null && daysBetween(day, state.next) <= SOON_DAYS)
+    .sort(
+      (a, b) => (a.next ?? '').localeCompare(b.next ?? '') || a.item.name.localeCompare(b.item.name, 'ru'),
+    )
+}
+
+export type TodayBlocks = Record<BlockName, CycleState[]> & {
+  soon: CycleState[]
+  /** Позиций мало — прятать нечего: блоки раскрыты, пока их не трогали. */
+  few: boolean
+}
+
+/**
+ * Разбивка позиций по блокам «Сейчас».
+ *
+ * `held` — отмеченные на этом экране, какими они были до отметки: пока
+ * отметка стоит, позиция остаётся на прежнем месте — и в блоке, и по
+ * порядку, — а в «Скоро» не повторяется. Поэтому состояния в блоках — про
+ * место; показывать нужно нынешние. Отметку сняли или она уже вчерашняя —
+ * позиция стоит, где ей положено.
+ */
+export function todayBlocks(
+  states: readonly CycleState[],
+  day: DateStr,
+  held: ReadonlyMap<string, CycleState> = new Map(),
+): TodayBlocks {
+  const free: CycleState[] = []
+  const placed = states.map((state) => {
+    const before = isMarkedToday(state) ? held.get(state.item.id) : undefined
+    if (before !== undefined) return { ...before, item: state.item }
+    free.push(state)
+    return state
+  })
+
+  const blocks: TodayBlocks = {
+    attention: [],
+    ok: [],
+    undated: [],
+    soon: soonStates(free, day),
+    few: states.length <= FEW_ITEMS,
+  }
+  for (const state of sortByUrgency(placed)) blocks[blockOf(state)].push(state)
+  return blocks
+}
+
+/**
+ * Число у заголовка: сколько из стоящих здесь этому блоку и принадлежит.
+ * Просроченная, которую только что отметили, ещё стоит, но внимания уже
+ * не требует — в числе её нет.
+ */
+export function blockCount(placed: readonly CycleState[], now: ReadonlyMap<string, CycleState>): number {
+  return placed.filter((state) => blockOf(now.get(state.item.id) ?? state) === blockOf(state)).length
+}
+
 // ─── Категории (Р-59) ──────────────────────────────────────────────────────
 
 /**

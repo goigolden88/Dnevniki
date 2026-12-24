@@ -1,9 +1,13 @@
-import { Fragment, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  blockCount,
   groupByCategory,
+  isMarkedToday,
   knownGroups,
+  lastPrice,
   spendTree,
+  todayBlocks,
   totalSpent,
   type CycleState,
   type CycleUnit,
@@ -18,6 +22,7 @@ import {
   intervalText,
   MARKS_FOR_INTERVAL,
   parseInterval,
+  soonLine,
   spentText,
   statusText,
 } from './labels.ts'
@@ -26,9 +31,14 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { useCycles, type ItemDraft } from './useCycles.ts'
+import { useMarkedHere } from './useMarkedHere.ts'
 
 export function CycleList() {
   const cycles = useCycles()
+  const { held, hold } = useMarkedHere(cycles.states)
+  /** Только что заведённая позиция: её показывают и тут же забывают. */
+  const [added, setAdded] = useState<string | null>(null)
+  const forgetAdded = useCallback(() => setAdded(null), [])
 
   if (cycles.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (cycles.status === 'failed') return <p className="error">База не открылась: {cycles.error}</p>
@@ -37,15 +47,28 @@ export function CycleList() {
 
   // Срочное вынесено наверх и не разложено по категориям: просроченный
   // таймер на даче не должен теряться внизу экрана из-за того, что дача
-  // идёт последней. Всё остальное категориями — иначе получается каша.
-  const attention = cycles.states.filter(
-    (state) => state.status === 'overdue' || state.status === 'due',
-  )
-  const rest = cycles.states.filter(
-    (state) => state.status !== 'overdue' && state.status !== 'due',
-  )
-  const groups = groupByCategory(rest, cycles.catNames)
+  // идёт последней. Всё остальное категориями и свёрнуто (Р-114).
+  const blocks = todayBlocks(cycles.states, cycles.day, held)
   const waiting = cycles.states.filter((state) => state.status === 'unset').length
+
+  const cards: Cards = {
+    now: new Map(cycles.states.map((state) => [state.item.id, state])),
+    onMark: (state) => {
+      hold(state)
+      return cycles.mark(state.item)
+    },
+    added,
+    onShown: forgetAdded,
+  }
+
+  /** Заведённая позиция — внутри: блок и её категория раскрываются. */
+  const hasAdded = (states: readonly CycleState[]) => states.some((state) => state.item.id === added)
+
+  async function addItem(draft: ItemDraft) {
+    const item = await cycles.addItem(draft)
+    if (item) setAdded(item.id)
+    return item
+  }
 
   return (
     <>
@@ -56,7 +79,7 @@ export function CycleList() {
       {/* Наверху, а не под всем списком (Р-55): до низа экрана с десятком
           категорий иначе приходится листать ради каждой новой позиции. */}
       <AddItem
-        onAdd={cycles.addItem}
+        onAdd={addItem}
         groups={knownGroups(cycles.items)}
         categories={cycles.catNames}
       />
@@ -67,33 +90,55 @@ export function CycleList() {
         </p>
       )}
 
-      {attention.length > 0 && (
-        <Fold id="today:attention" title="Требует внимания" summary={attention.length}>
-          <CardList states={attention} onMark={cycles.mark} />
+      {blocks.attention.length > 0 && (
+        <Fold
+          id="today:attention"
+          title="Требует внимания"
+          summary={blockCount(blocks.attention, cards.now)}
+        >
+          <CardList states={blocks.attention} cards={cards} />
         </Fold>
       )}
 
-      {groups.map((group) => (
-        <Fold
-          key={group.cat}
-          id={`today:cat:${group.cat}`}
-          title={group.cat}
-          summary={group.units.reduce((count, unit) => count + unit.states.length, 0)}
-        >
-          {group.units.map((unit) => (
-            <Unit key={unit.group ?? unit.states[0]?.item.id} unit={unit} onMark={cycles.mark} />
-          ))}
-        </Fold>
-      ))}
+      <Soon states={blocks.soon} events={cycles.events} />
 
-      {/* Одной строкой (Р-73): абзац, одинаковый каждый день, после первого
-          прочтения становится шумом. Подробно — в справке и на экране позиции. */}
-      {waiting > 0 && (
-        <p className="muted">
-          Срок не посчитан у {waiting} {plural(waiting, ['позиции', 'позиций', 'позиций'])}: нужно{' '}
-          {MARKS_FOR_INTERVAL} {plural(MARKS_FOR_INTERVAL, ['отметка', 'отметки', 'отметок'])} или
-          интервал руками.
-        </p>
+      {blocks.ok.length > 0 && (
+        <Fold
+          id="today:ok"
+          title="В норме"
+          summary={blockCount(blocks.ok, cards.now)}
+          folded={!blocks.few}
+          reveal={hasAdded(blocks.ok)}
+        >
+          <Categories states={blocks.ok} order={cycles.catNames} idPrefix="today:cat:" cards={cards} />
+        </Fold>
+      )}
+
+      {blocks.undated.length > 0 && (
+        <Fold
+          id="today:undated"
+          title="Без срока"
+          summary={blockCount(blocks.undated, cards.now)}
+          folded={!blocks.few}
+          reveal={hasAdded(blocks.undated)}
+        >
+          {/* Одной строкой (Р-73): абзац, одинаковый каждый день, после первого
+              прочтения становится шумом. Подробно — в справке и на экране позиции. */}
+          {waiting > 0 && (
+            <p className="muted">
+              Срок не посчитан у {waiting} {plural(waiting, ['позиции', 'позиций', 'позиций'])}: нужно{' '}
+              {MARKS_FOR_INTERVAL} {plural(MARKS_FOR_INTERVAL, ['отметка', 'отметки', 'отметок'])} или
+              интервал руками.
+            </p>
+          )}
+          {/* Ключи свои: одна категория бывает в обоих блоках. */}
+          <Categories
+            states={blocks.undated}
+            order={cycles.catNames}
+            idPrefix="today:undated:cat:"
+            cards={cards}
+          />
+        </Fold>
       )}
 
       <Spending items={cycles.items} events={cycles.events} order={cycles.catNames} />
@@ -103,17 +148,75 @@ export function CycleList() {
   )
 }
 
-function CardList({
+/** Общее для всех карточек экрана, в каком бы блоке они ни стояли. */
+type Cards = {
+  /** Нынешние состояния: у отмеченной здесь место прежнее, а показать надо то, что есть. */
+  now: ReadonlyMap<string, CycleState>
+  onMark: (state: CycleState) => Promise<void>
+  /** Только что заведённая позиция: её карточка сама встаёт перед глазами. */
+  added: string | null
+  onShown: () => void
+}
+
+/** Что скоро — одной строкой, без блока: повод купить заранее, а не дело на сегодня. */
+function Soon({ states, events }: { states: CycleState[]; events: CycleEvent[] }) {
+  if (states.length === 0) return null
+
+  return (
+    <p className="soon muted">
+      Скоро:{' '}
+      {soonLine(states, (itemId) => lastPrice(events, itemId)).map((each) => (
+        <Fragment key={each.id}>
+          <Link to={`/cycle/${each.id}`}>{each.name}</Link>
+          {each.tail}
+        </Fragment>
+      ))}
+    </p>
+  )
+}
+
+/** Категории внутри «В норме» и «Без срока». */
+function Categories({
   states,
-  onMark,
+  order,
+  idPrefix,
+  cards,
 }: {
   states: CycleState[]
-  onMark: (item: CycleItem) => Promise<void>
+  order: string[]
+  idPrefix: string
+  cards: Cards
 }) {
+  return groupByCategory(states, order).map((group) => {
+    const inside = group.units.flatMap((unit) => unit.states)
+    return (
+      <Fold
+        key={group.cat}
+        id={`${idPrefix}${group.cat}`}
+        title={group.cat}
+        summary={blockCount(inside, cards.now)}
+        reveal={inside.some((state) => state.item.id === cards.added)}
+        sub
+      >
+        {group.units.map((unit) => (
+          <Unit key={unit.group ?? unit.states[0]?.item.id} unit={unit} cards={cards} />
+        ))}
+      </Fold>
+    )
+  })
+}
+
+function CardList({ states, cards }: { states: CycleState[]; cards: Cards }) {
   return (
     <ul className="cycles">
       {states.map((state) => (
-        <CycleCard key={state.item.id} state={state} onMark={onMark} />
+        <CycleCard
+          key={state.item.id}
+          state={cards.now.get(state.item.id) ?? state}
+          onMark={cards.onMark}
+          fresh={state.item.id === cards.added}
+          onShown={cards.onShown}
+        />
       ))}
     </ul>
   )
@@ -123,19 +226,13 @@ function CardList({
  * Куст внутри категории. Одиночная позиция рисуется как раньше, без
  * лишней обёртки: заголовок над одной карточкой — шум, а не структура.
  */
-function Unit({
-  unit,
-  onMark,
-}: {
-  unit: CycleUnit
-  onMark: (item: CycleItem) => Promise<void>
-}) {
-  if (unit.group === null) return <CardList states={unit.states} onMark={onMark} />
+function Unit({ unit, cards }: { unit: CycleUnit; cards: Cards }) {
+  if (unit.group === null) return <CardList states={unit.states} cards={cards} />
 
   return (
     <div className="unit">
-      <h3 className="unit__name">{unit.group}</h3>
-      <CardList states={unit.states} onMark={onMark} />
+      <h4 className="unit__name">{unit.group}</h4>
+      <CardList states={unit.states} cards={cards} />
     </div>
   )
 }
@@ -143,19 +240,32 @@ function Unit({
 function CycleCard({
   state,
   onMark,
+  fresh,
+  onShown,
 }: {
   state: CycleState
-  onMark: (item: CycleItem) => Promise<void>
+  onMark: (state: CycleState) => Promise<void>
+  fresh: boolean
+  onShown: () => void
 }) {
   // Отмечено сегодня — единственный случай, когда кнопка снимает отметку.
-  // Это и есть отмена ошибочного тапа: другой отмены на экране нет.
-  // Второй тап вдогонку гасит `guardTap`: карточка уходит в свою категорию,
-  // и под пальцем уже соседняя.
-  const markedToday = state.daysSince === 0
+  // Это и есть отмена ошибочного тапа: другой отмены на экране нет, поэтому
+  // отмеченная карточка и стоит на месте (Р-114). Второй тап вдогонку гасит
+  // `guardTap`: иначе он снял бы только что поставленную отметку.
+  const markedToday = isMarkedToday(state)
   const interval = intervalText(state)
+  const card = useRef<HTMLLIElement>(null)
+
+  // Карточка появляется, когда раскрылись и блок, и категория: только тут
+  // о заведённой позиции можно забыть, иначе свернуть блок было бы нельзя.
+  useEffect(() => {
+    if (!fresh) return
+    card.current?.scrollIntoView({ block: 'center' })
+    onShown()
+  }, [fresh, onShown])
 
   return (
-    <li className={`cycle cycle--${state.status}`}>
+    <li ref={card} className={`cycle cycle--${state.status}`}>
       <div className="cycle__head">
         <Link className="cycle__name" to={`/cycle/${state.item.id}`}>
           {state.item.name}
@@ -179,7 +289,7 @@ function CycleCard({
         <button
           type="button"
           className={markedToday ? 'mark mark--done' : 'mark'}
-          onClick={() => guardTap(() => void onMark(state.item))}
+          onClick={() => guardTap(() => void onMark(state))}
         >
           {markedToday ? 'Отмечено' : 'Отметить'}
         </button>

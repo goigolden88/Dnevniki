@@ -243,6 +243,15 @@ const SCREENS = [
     ],
     expected: '.watch .reason',
   },
+  // «Отметить» — карточка на месте с «Отмечено» (Р-114), «В норме» раскрыт.
+  // Быстрая кнопка перед этим — чтобы в «Скоро» было не одно название.
+  // Совсем последним: отметки остаются в демо-базе.
+  {
+    name: 'today-marked',
+    route: '/',
+    steps: [`press('Бельё и фильтр')`, `press('Отметить')`],
+    expected: '.soon a + a',
+  },
 ]
 
 /** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
@@ -508,12 +517,13 @@ function measure(width) {
 
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
-  // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112).
+  // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
+  // «Отметить» и названия в строке «Скоро» (Р-114).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
-    '.triage-open, .triage button'
+    '.triage-open, .triage button, .cycle__foot .mark, .soon a'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height
@@ -530,6 +540,18 @@ function measure(width) {
     const counts = [...lines.values()].join(' и ')
     if (!['10', '5 и 5'].includes(counts)) {
       found.push({ kind: `ряд оценок разбит на ${counts}`, element: named(numbers), over: 0 })
+    }
+  }
+
+  // Названия в «Скоро» друг на друга не налезают: палец попадает в одно (Р-114).
+  const soon = [...document.querySelectorAll('.soon a')]
+  for (const [index, el] of soon.entries()) {
+    const box = el.getBoundingClientRect()
+    for (const other of soon.slice(index + 1)) {
+      const next = other.getBoundingClientRect()
+      const across = Math.min(box.right, next.right) - Math.max(box.left, next.left)
+      const down = Math.min(box.bottom, next.bottom) - Math.max(box.top, next.top)
+      if (across > 0.5 && down > 0.5) found.push({ kind: 'ссылки налезают', element: named(el), over: Math.ceil(down) })
     }
   }
 
@@ -639,7 +661,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done, .soon a')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)

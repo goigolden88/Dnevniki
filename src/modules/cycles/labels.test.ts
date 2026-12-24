@@ -9,6 +9,7 @@ import {
   overdueNotice,
   parseInterval,
   parsePrice,
+  soonLine,
   spentText,
   statusText,
   templateButtonText,
@@ -50,6 +51,40 @@ describe('divergence', () => {
 
   it('молчит при совпадении день в день', () => {
     expect(divergence(cycleState(item({ intervalDays: 30 }), monthly, '2026-09-07'))).toBeNull()
+  })
+})
+
+describe('soonLine — строка «Скоро» (Р-114)', () => {
+  /** Срок — 4, 5, 6… января: последняя отметка 5, 6, 7… декабря, раз в 30 дней. */
+  const soon = (count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const date = `2026-12-${String(5 + i).padStart(2, '0')}`
+      return cycleState(item({ id: `i${i}`, name: `П${i}`, intervalDays: 30 }), [{ ...event(date), itemId: `i${i}` }], '2026-12-24')
+    })
+  const text = (count: number, priceOf: (id: string) => number | null = () => null) =>
+    soonLine(soon(count), priceOf)
+      .map((each) => each.name + each.tail)
+      .join('')
+
+  it('названия со сроками, последнее без запятой', () => {
+    expect(text(1)).toBe('П0 — 04.01')
+    expect(text(2)).toBe('П0 — 04.01, П1 — 05.01')
+  })
+
+  it('три — все по имени, больше — «и ещё N»', () => {
+    expect(text(3)).toBe('П0 — 04.01, П1 — 05.01, П2 — 06.01')
+    expect(text(5)).toBe('П0 — 04.01, П1 — 05.01, П2 — 06.01 и ещё 2')
+  })
+
+  it('цена есть — в скобках, нет — скобок нет; ноль — тоже цена', () => {
+    const prices: Record<string, number> = { i0: 1900, i2: 0 }
+    expect(text(4, (id) => prices[id] ?? null)).toBe(
+      `П0 — 04.01 (в прошлый раз 1${NBSP}900${NBSP}₽), П1 — 05.01, П2 — 06.01 (в прошлый раз 0${NBSP}₽) и ещё 1`,
+    )
+  })
+
+  it('никого — пусто', () => {
+    expect(soonLine([], () => null)).toEqual([])
   })
 })
 
