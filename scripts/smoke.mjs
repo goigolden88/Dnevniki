@@ -2006,6 +2006,7 @@ async function scenario() {
   await scoreScenario()
   await suggestScenario()
   await releaseScenario()
+  await triageScenario()
   await findScenario()
   await tapScenario()
 
@@ -2590,6 +2591,168 @@ async function releaseScenario() {
     `было ${JSON.stringify(soon)}; стало ${JSON.stringify(begun)}`,
   )
   await press('Ясная премьера', 'Досмотрел')
+}
+
+/** Номер записи, внесённой в это время: разбор берёт день добавления из него. */
+function ulidAt(ms, tail) {
+  const digits = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  let time = ''
+  for (let rest = ms; time.length < 10; rest = Math.floor(rest / 32)) time = digits[rest % 32] + time
+  return time + String(tail).padStart(16, '0')
+}
+
+/**
+ * Разбор «к просмотру» (Р-112): две одинаковые и одна старая. Повтор — первым,
+ * хотя старая в списке дольше; двойной тап убирает одну; «Вернуть» — с
+ * прежними полями; «Жду» — правка без изменений; «Хватит» — назад к списку,
+ * продолжается с оставшейся. Кнопки у короткой и длинной карточки — на месте.
+ *
+ * «Смотрю» после себя оставляет пустым.
+ */
+async function triageScenario() {
+  const planned = (days, tail, over) => {
+    const at = Date.now() - days * 86_400_000
+    return {
+      id: ulidAt(at, tail),
+      updatedAt: new Date(at).toISOString(),
+      type: 'film',
+      start: null,
+      end: null,
+      status: 'planned',
+      score: null,
+      ...over,
+    }
+  }
+  const twin = planned(30, 1, { title: 'Проба повтора', titleOrig: 'Repeat', comment: 'советовали' })
+  const second = planned(20, 2, { title: 'проба повтора' })
+  const old = planned(40, 3, {
+    title: 'Проба давней записи с таким длинным названием, что на телефоне оно занимает несколько строк подряд',
+    comment: 'Комментарий тоже длинный. '.repeat(12).trim(),
+  })
+  await restore('triage.json', { content: [twin, second, old] })
+
+  const saved = (id) => stored('content', 'id', id)
+  const same = (now, was) =>
+    now !== null && JSON.stringify({ ...now, updatedAt: '' }, Object.keys(was).sort()) ===
+      JSON.stringify({ ...was, updatedAt: '' }, Object.keys(was).sort()) &&
+    Object.keys(now).length === Object.keys(was).length
+  /** Что на экране разбора: счёт, название, строка о повторе, где кнопки. */
+  const card = () =>
+    act(`const root = document.querySelector('.triage')
+      if (!root) return null
+      const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' ') }
+      return {
+        count: root.querySelector('.triage__count').textContent,
+        title: root.querySelector('.cycle__name')?.textContent ?? null,
+        repeat: root.querySelector('.triage__repeat')?.textContent ?? null,
+        text: root.innerText.replace(/\\s+/g, ' '),
+        places: [...root.querySelectorAll('.triage__answers button')].map(box).join(' | '),
+        low: [...root.querySelectorAll('button')].filter((el) => el.getBoundingClientRect().height < 44).length,
+      }`)
+  /** Тап по кнопке разбора; второй — через 120 мс в ту же точку. */
+  const press = async (label, times = 1) => {
+    await act(`const button = [...document.querySelectorAll('.triage button')]
+        .find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}» в разборе`)})
+      const box = button.getBoundingClientRect()
+      const tap = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.click()
+      tap()
+      if (${times} === 1) return
+      return new Promise((done) => setTimeout(() => done(tap()), 120))`)
+    await sleep(700)
+  }
+  const opener = () => act(`return document.querySelector('.triage-open')?.textContent ?? null`)
+  const openTriage = async () => {
+    await act(`document.querySelector('.triage-open').click()`)
+    await sleep(700)
+  }
+
+  await go('/content')
+  await act(`byText('button.chip', 'к просмотру')?.click()`)
+  await sleep(500)
+  const offered = await opener()
+  await openTriage()
+  const first = await card()
+  check(
+    '«Разобрать список»: повтор — первым, со строкой «Уже есть», без вопроса — Р-112',
+    offered === 'Разобрать список · 3' &&
+      first?.count === '1 из 3' &&
+      first.title === twin.title &&
+      first.repeat === 'Уже есть: «проба повтора» — фильм, к просмотру' &&
+      has(first.text, 'в списке с') &&
+      has(first.text, 'советовали'),
+    `«${offered}»; ${JSON.stringify(first)}`,
+  )
+
+  await press('Убрать', 2)
+  const next = await card()
+  const gone = await saved(twin.id)
+  const others = [await saved(second.id), await saved(old.id)]
+  check(
+    'двойной тап «Убрать» убирает одну; дальше — кто дольше в списке, кнопки на том же месте — Р-112',
+    gone === null &&
+      others.every(Boolean) &&
+      next?.title === old.title &&
+      next.repeat === null &&
+      next.places === first?.places &&
+      next.low === 0,
+    `кнопки были ${first?.places}, стали ${next?.places}; ${next?.count}, ниже 44 px: ${next?.low}`,
+  )
+
+  await press('Вернуть')
+  const back = await card()
+  const returned = await saved(twin.id)
+  check(
+    '«Вернуть» — карточка снова на экране, у записи прежние поля — Р-112',
+    back?.title === twin.title && back.count === '1 из 3' && same(returned, twin) && returned.updatedAt > twin.updatedAt,
+    `${back?.count} «${back?.title}»; ${JSON.stringify(returned)}`,
+  )
+
+  await press('Убрать')
+  await press('Жду')
+  const waited = await saved(old.id)
+  const third = await card()
+  await press('Хватит')
+  const listed = await act(`return [...document.querySelectorAll('.month-group .cycle__name')].map((el) => el.textContent.trim())
+    .filter((title) => /^проба (повтора|давней)/i.test(title))`)
+  const rest = await opener()
+  check(
+    '«Жду» — правка без изменений; «Хватит» — в списке две, продолжится с оставшейся — Р-112',
+    same(waited, old) &&
+      waited.updatedAt > old.updatedAt &&
+      third?.title === second.title &&
+      listed.length === 2 &&
+      (await card()) === null &&
+      rest === 'Разобрать список · 1',
+    `${listed.length} в списке; «${rest}»; третьей была «${third?.title}»`,
+  )
+
+  // ─ «Правка» — обычная форма; «Начал» и «Вернуть» после последней
+  await openTriage()
+  await press('Правка')
+  const form = await act(`return ${fieldOf('Название')}?.value ?? null`)
+  // Низ формы — за краем окна: не тапом в точку, а самой кнопкой.
+  await act(`byText('.triage form button', 'Отмена').click()`)
+  await sleep(700)
+  await press('Начал')
+  const done = await card()
+  const begun = await saved(second.id)
+  await press('Вернуть')
+  const undone = await saved(second.id)
+  await press('Убрать')
+  const end = await card()
+  await press('К списку')
+  check(
+    '«Правка» открывает форму; «Начал» и «Вернуть» — прежние поля; кончились — «Список разобран» и сколько убрано — Р-112',
+    form === second.title &&
+      has(done?.text ?? '', 'Список разобран. Ничего не убрано') &&
+      begun?.status === 'active' &&
+      begun.start !== null &&
+      same(undone, second) &&
+      has(end?.text ?? '', 'Убрано: 1 запись') &&
+      (await opener()) === null,
+    `форма «${form}»; ${done?.text}; ${JSON.stringify(undone)}; ${end?.text}`,
+  )
 }
 
 /**

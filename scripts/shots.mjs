@@ -174,6 +174,36 @@ const SCREENS = [
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
   { name: 'ai', route: '/ai' },
+  // Разбор «к просмотру» (Р-112): повтор, следующая карточка с «Вернуть», конец.
+  // Повтор заводится здесь же, а второй шаг его убирает: в демо повторов нет.
+  {
+    name: 'content-triage',
+    route: '/content',
+    steps: [
+      `press('Добавить запись')`,
+      `const form = document.querySelector('form')
+       press('Фильм', form)
+       press('к просмотру', form)
+       set(form.querySelector('input'), 'Последний трамвай')
+       set(form.querySelector('textarea'), 'Советовали на работе: смотреть вечером и без пересказов')`,
+      `press('Добавить', document.querySelector('form'))`,
+      `press('к просмотру')`,
+      `document.querySelector('.triage-open').click()`,
+    ],
+    expected: '.triage__repeat',
+  },
+  {
+    name: 'content-triage-next',
+    route: '/content',
+    steps: [`press('к просмотру')`, `document.querySelector('.triage-open').click()`, `press('Убрать')`],
+    expected: '.triage__last',
+  },
+  {
+    name: 'content-triage-done',
+    route: '/content',
+    steps: [`press('к просмотру')`, `document.querySelector('.triage-open').click()`, `press('Жду')`],
+    expected: '.triage [role="status"]',
+  },
   // «Сейчас» с пустым «смотрю»: строка «Что посмотреть» (Р-108). Последним:
   // оба «смотрю» демо здесь досматриваются, и остальные экраны их лишились бы.
   {
@@ -449,11 +479,14 @@ function measure(width) {
 
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
-  // карточки и всё, что в «Когда выходит» (Р-109).
+  // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112).
+  // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
-    '.entry__links button, .release button, .release input, .find button, .find input, .release-source'
+    '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
+    '.triage-open, .triage button'
   for (const el of document.querySelectorAll(fingers)) {
+    if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height
     if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
   }
@@ -577,7 +610,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)
