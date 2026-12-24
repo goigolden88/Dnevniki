@@ -10,7 +10,7 @@ import {
   SIMILAR_FROM,
   SIMILAR_LIMIT,
 } from '../modules/content/content.ts'
-import { formatScore, RANDOM_TEXT, STALE_RULE_TEXT } from '../modules/content/labels.ts'
+import { formatScore, RANDOM_TEXT, SEASON_OUT, STALE_RULE_TEXT } from '../modules/content/labels.ts'
 import {
   DISLIKED_BELOW,
   LIKED_FROM,
@@ -209,7 +209,9 @@ export function Help() {
         <p>
           Что из «к просмотру» выходит на днях, стоит на «Сейчас» в блоке «Выходит»: за{' '}
           {days(UPCOMING_DAYS)} до выхода и {days(RECENT_DAYS)} после, ближайшее сверху; известен только
-          месяц — весь этот месяц. Там же новый сезон привязанного просмотренного с оценкой от{' '}
+          месяц — весь этот месяц. Выходит по серии — стоит там вокруг первой серии, а посреди сезона
+          строка о следующей только в карточке. Указано число серий — вернётся в день последней и ещё{' '}
+          {days(RECENT_DAYS)} скажет «{SEASON_OUT}»; без числа приложение конца не знает. Там же новый сезон привязанного просмотренного с оценкой от{' '}
           {LIKED_FROM} — за {days(SEASON_AHEAD_DAYS)} до первой серии. «Начал» переносит запись в «Смотрю сейчас». В «Записях» среди «к
           просмотру» то, что ещё выйдет, — сверху, остальное по алфавиту.
         </p>

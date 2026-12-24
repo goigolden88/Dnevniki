@@ -361,6 +361,9 @@ function isPremiere(episode: FoundEpisode): boolean {
   return episode.number === 1 && episode.season !== null
 }
 
+/** Дождался: вышла последняя серия того, что копил в «к просмотру» (Р-120). */
+export const SEASON_OUT = 'сезон вышел целиком'
+
 /** Строка о выходе — в карточке и на «Сейчас». `day` — сегодня. */
 export function releaseText(state: ReleaseState, day: DateStr): string {
   switch (state.kind) {
@@ -377,7 +380,8 @@ export function releaseText(state: ReleaseState, day: DateStr): string {
       return `выходит в ${name}${year === day.slice(0, 4) ? '' : ` ${year}`}`
     }
     case 'out': {
-      const when = state.days === 1 ? 'вчера' : `${days(state.days)} назад`
+      if (state.whole === true) return SEASON_OUT
+      const when =state.days === 1 ? 'вчера' : `${days(state.days)} назад`
       const which = episodeText(state.episode)
       if (state.episode !== undefined && isPremiere(state.episode)) return `${which} вышел ${when}`
       return which === null ? `вышла ${when}` : `${which} вышла ${when}`
