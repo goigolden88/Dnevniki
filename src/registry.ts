@@ -119,6 +119,22 @@ export function feedItems(data: Data, day: DateStr): FeedItem[] {
 }
 
 /**
+ * Что вспоминает «В этот день» и в каком порядке (Р-116): контент первым.
+ * Отметок циклов нет — когда было в прошлый раз, сказано у самой позиции.
+ */
+export const MEMORY_ORDER: readonly EventKind[] = ['content', 'episode', 'measure', 'session']
+
+/**
+ * Строки «В этот день»: лента без циклов и без «к просмотру» — день, когда
+ * запись попала в список, вспоминать нечего. Список отсеивается по статусу
+ * записи, до ленты: в строке от него осталась бы только подпись.
+ */
+export function memories(data: Data, day: DateStr): FeedItem[] {
+  const started: Data = { ...data, content: data.content.filter((entry) => entry.status !== 'planned') }
+  return MEMORY_ORDER.flatMap((kind) => KINDS[kind].feed(started, day))
+}
+
+/**
  * Выгрузка в markdown одним файлом: раздел на вид события.
  *
  * Читать глазами, а не переносить: обратно файл не загружается (Р-11),

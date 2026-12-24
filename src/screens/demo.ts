@@ -3,8 +3,8 @@
  * каждого хранилища от дня входа в демо — позиции циклов в четырёх
  * категориях с отметками обслуживания (у одной срок прошёл, у пары —
  * подходит), быстрая кнопка, теги, эпизод болезни, ряд измерений,
- * тренировки и контент за последние недели. Даты — от `day`, так демо
- * всегда живое.
+ * тренировки и контент за последние недели, а ещё год и месяц назад — для
+ * «В этот день». Даты — от `day`, так демо всегда живое.
  *
  * Ядро кладёт эти записи в свою базу `dnevniki-demo` при её создании;
  * синхронизации у неё нет. Репозиторий публичный — ничего настоящего.
@@ -14,7 +14,7 @@
  * без строки здесь — красный тест.
  */
 
-import { addDays, type DateStr } from '../shared/core/dates.ts'
+import { addDays, addMonths, isDateStr, monthOf, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import type {
   ContentEntry,
@@ -182,6 +182,25 @@ export function demo(day: DateStr): DemoData {
       updatedAt: `${ago(100)}T08:00:00.000Z`,
     },
   ]
+
+  // «В этот день» (Р-116): начатое ровно в это число год и месяц назад.
+  // Числа в том месяце нет — записи нет: блок такой срок пропускает.
+  const sameDay = (months: number): DateStr | null => {
+    const then = `${addMonths(monthOf(day), -months)}${day.slice(7)}`
+    return isDateStr(then) ? then : null
+  }
+  const yearAgo = sameDay(12)
+  if (yearAgo !== null) {
+    content.push(
+      entry({ type: 'film', title: 'Дом с флюгером', start: yearAgo, end: yearAgo, status: 'done', score: 7.5 }),
+    )
+  }
+  const monthAgo = sameDay(1)
+  if (monthAgo !== null) {
+    content.push(
+      entry({ type: 'game', title: 'Город на сваях', start: monthAgo, end: ago(12), status: 'done', score: 8 }),
+    )
+  }
 
   return { items, categories, tags, templates, cycleEvents, episodes, measures, sessions, content }
 }

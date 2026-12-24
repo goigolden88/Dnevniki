@@ -14,11 +14,12 @@ import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
-import { YearAgo } from './YearAgo.tsx'
+import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
+import { kindLabel, memories, MEMORY_ORDER } from '../registry.ts'
 
 export function Today() {
-  // Число в шапке сменяется в полночь само, вместе с ним перерисовываются
-  // «Смотрю сейчас» и «Год назад»: свой день они берут при отрисовке.
+  // Число в шапке сменяется в полночь само, вместе с ним перерисовывается
+  // «Смотрю сейчас»: свой день оно берёт при отрисовке.
   const day = useToday()
   const status = useSyncStatus()
   const first = useFirstRun(OWN_STORES)
@@ -83,8 +84,8 @@ export function Today() {
 
       <CycleList />
 
-      {/* Последним: это повод вспомнить, а не дело на сегодня. */}
-      <YearAgo />
+      {/* «В этот день» (Р-116). Последним: это повод вспомнить, а не дело на сегодня. */}
+      <OnThisDay feedItems={memories} order={MEMORY_ORDER} kindLabel={kindLabel} />
     </>
   )
 }

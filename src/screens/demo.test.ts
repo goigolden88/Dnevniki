@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../app/config.ts'
 import { SYNCED_STORES } from '../app/model.ts'
+import { memories } from '../registry.ts'
 import { checkDemo } from '../shared/core/demo.ts'
+import { onThisDay } from '../shared/core/feed.ts'
 import { suggestByReason } from '../modules/content/reasons.ts'
 import { releaseState, upcoming } from '../modules/content/release.ts'
 import { triageQueue } from '../modules/content/triage.ts'
@@ -77,6 +79,18 @@ describe('демо «Дневников»', () => {
       { kind: 'ahead', weekly: false, date: '2026-10-13' },
     ])
     expect(upcoming(demo(DAY).content, DAY).map(({ entry }) => entry.title)).toEqual(['Ночной экспресс'])
+  })
+
+  it('«В этот день» есть что вспомнить: год и месяц назад; нет такого числа — нет и записи — Р-116', () => {
+    const labels = (day: string) =>
+      onThisDay(
+        memories(demo(day), day).filter((item) => item.kind === 'content'),
+        day,
+      ).map((then) => then.label)
+    expect(labels(DAY)).toEqual(['Год назад', 'Месяц назад'])
+    expect(labels('2027-03-31')).toEqual(['Год назад'])
+    expect(labels('2028-02-29')).toEqual(['Месяц назад'])
+    expect(checkDemo(config, '2028-02-29')).toEqual([])
   })
 
   it('другой день — другие даты: демо не стареет', () => {

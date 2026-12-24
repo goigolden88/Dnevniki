@@ -33,6 +33,9 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// Из TypeScript здесь только этот файл: кроме типов, он ничего не импортирует,
+// и Node (22.18+) читает его сам.
+import { CHANGES } from '../src/changes.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -1619,35 +1622,68 @@ async function scenario() {
 
   // «Что нового» (Р-71). Свежая установка отметила всё прочитанным ещё на
   // пустой базе и блока не видит. Копия, обновившаяся со старой версии,
-  // помнит своё последнее прочитанное — подставляем ноль и перезапускаем,
-  // как это делает автообновление.
-  check('свежая установка «Что нового» не показывает — Р-71', !has(await screen(), 'Что нового'))
-  await run(`new Promise((resolve, reject) => {
-    const request = indexedDB.open('dnevniki')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const tx = request.result.transaction('settings', 'readwrite')
-      tx.objectStore('settings').put({ key: 'seenChanges', value: 0 })
-      tx.oncomplete = () => {
-        request.result.close()
-        resolve(true)
+  // помнит своё последнее прочитанное — подставляем его и перезапускаем,
+  // как это делает автообновление. Записи — из самого списка: каждая
+  // следующая задача добавляет свою.
+  const updatedFrom = async (seen) => {
+    await run(`new Promise((resolve, reject) => {
+      const request = indexedDB.open('dnevniki')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction('settings', 'readwrite')
+        tx.objectStore('settings').put({ key: 'seenChanges', value: ${seen} })
+        tx.oncomplete = () => {
+          request.result.close()
+          resolve(true)
+        }
+        tx.onerror = () => reject(tx.error)
       }
-      tx.onerror = () => reject(tx.error)
-    }
-  })`)
-  await send('Page.reload')
-  await sleep(2000)
-  const news = await screen()
+    })`)
+    await send('Page.reload')
+    await sleep(2000)
+    return screen()
+  }
+  const lastChange = CHANGES.at(-1).lines[0]
+  const beforeLast = CHANGES.at(-2)
+  const counted = `Обновлений: ${CHANGES.length}`
+
+  check('свежая установка «Что нового» не показывает — Р-71', !has(await screen(), 'Что нового'))
+  const news = await updatedFrom(beforeLast.id)
   check(
-    'после обновления на «Сейчас» — «Что нового» — Р-71',
-    has(news, 'Что нового') && has(news, 'Справка сверена'),
+    'после обновления на «Сейчас» — «Что нового» с последней записью — Р-71',
+    has(news, 'Что нового') && has(news, lastChange) && !has(news, beforeLast.lines[0]),
     news.replace(/\s+/g, ' ').slice(0, 160),
+  )
+
+  // Накопилось много — одной строкой (Я-59 «FamilyCore»), и «Сейчас» под ней на месте.
+  const many = await updatedFrom(0)
+  check(
+    'много обновлений — строкой со счётом, а под ней свои блоки — Я-59 «FamilyCore»',
+    has(many, counted) &&
+      !has(many, lastChange) &&
+      many.toLowerCase().indexOf('затянувшийся кашель') > many.toLowerCase().indexOf('обновлений:') &&
+      has(many, 'Стрижка'),
+    many.replace(/\s+/g, ' ').slice(0, 200),
+  )
+  await act(`byText('button', 'Показать')?.click()`)
+  await sleep(400)
+  const allNews = await screen()
+  check(
+    '«Показать» раскрывает весь список — Я-59 «FamilyCore»',
+    has(allNews, 'Что нового') && has(allNews, lastChange) && has(allNews, CHANGES[0].lines[0]) && !has(allNews, counted),
+    allNews.replace(/\s+/g, ' ').slice(0, 160),
   )
   await act(`byText('button', 'Понятно')?.click()`)
   await sleep(400)
+  const closedNews = await screen()
   await send('Page.reload')
   await sleep(2000)
-  check('«Понятно» закрывает «Что нового» до следующего обновления — Р-71', !has(await screen(), 'Что нового'))
+  const afterNews = await screen()
+  check(
+    '«Понятно» закрывает «Что нового» до следующего обновления — Р-71',
+    [closedNews, afterNews].every((text) => !has(text, 'Что нового') && !has(text, counted)),
+    afterNews.replace(/\s+/g, ' ').slice(0, 160),
+  )
 
   // Справка (Р-63): «?» рядом с шестерёнкой, вопросы свёрнуты.
   await act(`document.querySelector('[aria-label="Справка"]')?.click()`)
@@ -3427,6 +3463,8 @@ async function demoScenario() {
     line(today, 'Демо'),
   )
 
+  await memoriesScenario()
+
   await go('/health')
   await unfoldAll()
   const health = await screen()
@@ -3489,6 +3527,76 @@ async function demoScenario() {
       !has(back, 'Северный маяк') &&
       !String(bases).includes('dnevniki-demo'),
     `${asked}; базы: ${bases}`,
+  )
+}
+
+/**
+ * «В этот день» (Р-116) — в демо, где есть начатое ровно год и месяц назад:
+ * хотя бы один из двух сроков есть в любой день года. Блок последний на
+ * «Сейчас», прежнего «Год назад» нет, строка ведёт к самой записи,
+ * «Скрыть на сегодня» прячет и после перезагрузки.
+ */
+async function memoriesScenario() {
+  // По заголовку блока, а не по тексту экрана: «В этот день» есть и в «Что нового».
+  const block = `[...document.querySelectorAll('.fold__btn')]
+    .find((el) => el.textContent.trim() === 'В этот день')?.closest('section')`
+  const seen = await act(`const block = ${block}
+    const titles = [...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim())
+    return {
+      titles,
+      last: Boolean(block) && block.nextElementSibling === null,
+      rows: block ? [...block.querySelectorAll('.then__row')].map((el) => [el.getAttribute('href'), el.innerText]) : [],
+    }`)
+  const own = seen?.rows.find(([href]) => href?.startsWith('#/content?open='))
+  check(
+    'демо «Сейчас»: «В этот день» — последним, «Год назад» отдельным блоком нет — Р-116',
+    seen?.last === true && !seen.titles.includes('Год назад') && own !== undefined,
+    JSON.stringify(seen),
+  )
+  check(
+    '«В этот день»: циклов нет, у каждой строки есть адрес записи — Р-116',
+    seen?.rows.length > 0 && seen.rows.every(([href, text]) => /^#\/(content\?open=|episode\/|health\?open=)/.test(href ?? '') && !has(text, 'Циклы')),
+    JSON.stringify(seen?.rows),
+  )
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const narrow = await act(`const block = ${block}
+    return {
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: Math.max(...[...block.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)),
+      low: Math.min(...[...block.querySelectorAll('.then__row, .btn')].map((el) => el.getBoundingClientRect().height)),
+    }`)
+  check(
+    '320 px: «В этот день» без прокрутки вбок, строки и кнопка под палец — Р-116',
+    narrow?.scroll === 0 && narrow.right <= 320 && narrow.low >= 44,
+    JSON.stringify(narrow),
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  await act(`const row = [...document.querySelectorAll('.then__row')].find((el) => el.getAttribute('href') === ${JSON.stringify(own?.[0] ?? '')})
+    row?.click()`)
+  await sleep(900)
+  const focused = await run(`document.querySelector('.cycle--focus')?.innerText ?? ''`)
+  check(
+    'тап по строке «В этот день» разворачивает саму запись — Р-116',
+    own !== undefined && has(focused, own[1].split('\n')[0]) && has(focused, 'Правка'),
+    focused.replace(/\s+/g, ' ').slice(0, 70),
+  )
+
+  await go('/')
+  const shownBefore = await run(`Boolean(${block})`)
+  await act(`byText('button', 'Скрыть на сегодня')?.click()`)
+  await sleep(400)
+  const shownAfter = await run(`Boolean(${block})`)
+  await send('Page.reload')
+  await sleep(2000)
+  const reloaded = await run(`Boolean(${block})`)
+  check(
+    '«Скрыть на сегодня» прячет «В этот день» и после перезагрузки — Р-116',
+    shownBefore === true && shownAfter === false && reloaded === false && has(await screen(), 'Зубная щётка'),
+    `виден: до ${shownBefore}, после тапа ${shownAfter}, после перезагрузки ${reloaded}`,
   )
 }
 
