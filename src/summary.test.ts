@@ -248,6 +248,22 @@ describe('срез итогов — Р-91', () => {
     ])
   })
 
+  it('зависло — то же правило, что на экране: 30 и 90 дней по типу, серия впереди — не в счёте — Р-110', () => {
+    const active = (id: string, type: ContentEntry['type'], start: string, over: Partial<ContentEntry> = {}): ContentEntry => ({
+      id, updatedAt: '2026-01-10T10:00:00.000Z', type, title: id, start, end: null, status: 'active', score: null, ...over,
+    })
+    const stale = (...content: ContentEntry[]) =>
+      summary({ ...empty(), content }, DAY).attention.find((each) => each.key === 'content.stale')
+
+    // До 25 сентября: с 26 августа — 30 дней, с 27-го — 29; с 27 июня — 90, с 28-го — 89.
+    expect(stale(active('a', 'series', '2026-08-27'), active('b', 'game', '2026-06-28'))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-08-26'), active('b', 'game', '2026-06-27'))?.count).toBe(2)
+    expect(stale(active('a', 'series', '2026-08-26', { release: { date: '2026-09-26' } }))).toBeUndefined()
+    expect(stale(active('a', 'series', '2026-08-26'))?.basis).toContain(
+      '30 дней — аниме, сериал и фильм, 90 дней — игра, книга и курс',
+    )
+  })
+
   it('нечего звать — пунктов нет; несколько незакрытых — день самого раннего, ссылка на «Здоровье»', () => {
     expect(summary(empty(), DAY).attention).toEqual([])
 

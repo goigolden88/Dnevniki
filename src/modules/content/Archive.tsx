@@ -15,6 +15,7 @@ import {
 } from './content.ts'
 import { entriesText, monthHeading, periodText, statusLabel, TYPES } from './labels.ts'
 import { EntryCard } from './EntryCard.tsx'
+import { sortPlanned } from './release.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
@@ -170,17 +171,19 @@ export function Archive({
   const inStatusEntries = entries.filter((entry) => entry.status === status)
   const months = monthsOf(inStatusEntries, period.year === ALL_YEARS ? null : period.year)
 
-  const shown = sortEntries(
-    filterEntries(entries, {
-      status,
-      type,
-      query,
-      year: dated && period.year !== ALL_YEARS ? period.year : null,
-      months: dated ? period.months : [],
-      undated: status !== 'planned' && period.year === UNDATED,
-    }),
-  )
-  const groups = groupByMonth(shown)
+  const found = filterEntries(entries, {
+    status,
+    type,
+    query,
+    year: dated && period.year !== ALL_YEARS ? period.year : null,
+    months: dated ? period.months : [],
+    undated: status !== 'planned' && period.year === UNDATED,
+  })
+  // У «к просмотру» порядок свой — что скоро выходит, сверху (Р-110), — и месяцы
+  // начала его не режут: группа одна.
+  const shown = status === 'planned' ? sortPlanned(found, today()) : sortEntries(found)
+  const groups =
+    status === 'planned' && shown.length > 0 ? [{ month: null, entries: shown }] : groupByMonth(shown)
   const inStatus = inStatusEntries.length
 
   /** Смена года: выбранные месяцы не сбрасываются, а сужаются до доступных. */

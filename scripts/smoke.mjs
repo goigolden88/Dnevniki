@@ -1557,7 +1557,8 @@ async function scenario() {
   const helpAll = await screen()
   check(
     'числа справки подставлены из констант — Р-65',
-    has(helpAll, '90 дней висит') &&
+    has(helpAll, '30 дней — аниме, сериал и фильм, 90 дней — игра, книга и курс') &&
+      has(helpAll, 'где 90 дней и дольше нет новостей') &&
       has(helpAll, 'через 5 секунд') &&
       has(helpAll, 'с 12 до 20') &&
       has(helpAll, '4 отметки') &&
@@ -2404,7 +2405,8 @@ async function suggestScenario() {
  * «Когда выходит» (Р-109): «Пт» в карточке — строка на «Сейчас»; после
  * «Досмотрел» её нет, после «Отменить» — есть; непонятое число серий не
  * пишется; правка названия расписание не трогает, расписание — остальное;
- * «Убрать» стирает поле. У «к просмотру» первой стоит дата.
+ * «Убрать» стирает поле. У «к просмотру» первой стоит дата, а завтрашняя
+ * премьера — в блоке «Выходит» (Р-110).
  *
  * «Смотрю» после себя оставляет пустым.
  */
@@ -2522,6 +2524,47 @@ async function releaseScenario() {
       planned === `выходит в апреле ${nextYear}`,
     `первым «${first}»; ${JSON.stringify(premiere)}; «${planned}»`,
   )
+
+  // ─ Блок «Выходит» (Р-110): завтрашняя — на «Сейчас», «Начал» уводит её
+  // в «Смотрю сейчас»; в «Записях» она выше премьеры следующего года.
+  const tomorrow = await run(`(() => {
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  })()`)
+  await restore('upcoming.json', {
+    content: [{ id: 'out-3', title: 'Ясная премьера', ...base, status: 'planned', start: null, release: { date: tomorrow } }],
+  })
+  /** Строки блока на «Сейчас»: название и всё, что под ним. */
+  const block = (title) =>
+    act(`const section = [...document.querySelectorAll('section')]
+        .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(title)})
+      return [...(section?.querySelectorAll('li') ?? [])].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())`)
+  await go('/content')
+  await act(`byText('button.chip', 'к просмотру')?.click()`)
+  await sleep(500)
+  const order = await act(`return [...document.querySelectorAll('.month-group .cycle__name')].map((el) => el.textContent.trim())`)
+  check(
+    '«Записи» → «к просмотру»: с датой впереди — сверху, ближайшая первой — Р-110',
+    order[0] === 'Ясная премьера' && order[1] === 'Проба премьеры' && order.length > 2,
+    order.join(', '),
+  )
+
+  await go('/')
+  const soon = await block('Выходит')
+  await press('Ясная премьера', 'Начал')
+  const begun = { upcoming: await block('Выходит'), watching: await block('Смотрю сейчас') }
+  const started = await saved('out-3')
+  check(
+    '«Выходит» на «Сейчас»: завтрашняя есть, «Начал» переносит её в «Смотрю сейчас» — Р-110',
+    soon.length === 1 &&
+      soon[0].startsWith('Ясная премьера выходит завтра') &&
+      begun.upcoming.length === 0 &&
+      begun.watching.some((each) => each.startsWith('Ясная премьера выходит завтра')) &&
+      started?.status === 'active',
+    `было ${JSON.stringify(soon)}; стало ${JSON.stringify(begun)}`,
+  )
+  await press('Ясная премьера', 'Досмотрел')
 }
 
 /**

@@ -98,11 +98,14 @@ export function EntryCard({
 
   // Пока форма открыта, карточка стоит, где стояла: переехала бы в другой
   // блок — форма закрылась бы вместе с набранным.
+  // То же у «к просмотру» с раскрытым «Когда выходит»: дата меняет место
+  // в списке (Р-110), и карточка уехала бы из-под пальца посреди ввода.
   const { pin } = content
+  const still = editing || (open && releasing && entry.status === 'planned')
   useEffect(() => {
-    if (editing) return pin(placed)
+    if (still) return pin(placed)
     // Место — на момент открытия формы, а не каждой новой версии записи.
-  }, [editing, pin])
+  }, [still, pin])
 
   if (editing) {
     return (

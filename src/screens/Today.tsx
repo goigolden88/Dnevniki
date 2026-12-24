@@ -4,7 +4,7 @@ import { CHANGES } from '../changes.ts'
 import { formatDateLong } from '../shared/core/dates.ts'
 import { CycleList } from '../modules/cycles/CycleList.tsx'
 import { OpenEpisodes } from '../modules/health/OpenEpisodes.tsx'
-import { Watching } from '../modules/content/Watching.tsx'
+import { ContentNow } from '../modules/content/ContentNow.tsx'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
@@ -78,7 +78,8 @@ export function Today() {
           раньше сроков, потому что он про сегодня, а срок про календарь. */}
       <OpenEpisodes />
 
-      <Watching />
+      {/* «Смотрю сейчас» и «Выходит» (Р-110). */}
+      <ContentNow />
 
       <CycleList />
 

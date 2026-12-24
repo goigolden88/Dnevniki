@@ -3,7 +3,7 @@ import { config } from '../app/config.ts'
 import { SYNCED_STORES } from '../app/model.ts'
 import { checkDemo } from '../shared/core/demo.ts'
 import { suggestByReason } from '../modules/content/reasons.ts'
-import { releaseState } from '../modules/content/release.ts'
+import { releaseState, upcoming } from '../modules/content/release.ts'
 import { cycleStates, templateMarks } from '../modules/cycles/cycles.ts'
 import { demo } from './demo.ts'
 
@@ -64,10 +64,14 @@ describe('демо «Дневников»', () => {
     expect(suggestByReason(demo(DAY).content, DAY).map((offer) => offer.reason.kind)).toEqual(['series', 'waits'])
   })
 
-  it('у одной записи «смотрю» — недельное расписание, и строка о нём есть — Р-109', () => {
+  it('у одной записи «смотрю» — недельное расписание, у одной «к просмотру» — премьера завтра — Р-109, Р-110', () => {
     const scheduled = demo(DAY).content.filter((entry) => entry.release !== undefined)
-    expect(scheduled.map((entry) => entry.status)).toEqual(['active'])
-    expect(scheduled.map((entry) => releaseState(entry, DAY))).toMatchObject([{ kind: 'ahead', weekly: true }])
+    expect(scheduled.map((entry) => entry.status)).toEqual(['active', 'planned'])
+    expect(scheduled.map((entry) => releaseState(entry, DAY))).toMatchObject([
+      { kind: 'ahead', weekly: true },
+      { kind: 'ahead', weekly: false, date: '2026-10-13' },
+    ])
+    expect(upcoming(demo(DAY).content, DAY).map(({ entry }) => entry.title)).toEqual(['Ночной экспресс'])
   })
 
   it('другой день — другие даты: демо не стареет', () => {

@@ -7,7 +7,7 @@ import type { EventKind, SyncedStore } from '../app/model.ts'
 import { deletedRows } from '../deleted.ts'
 import { CONTENT_EVERY_DAYS, enableReminders, reminders } from '../notify.ts'
 import { CategorySettings } from '../modules/cycles/Categories.tsx'
-import { STALE_AFTER_DAYS } from '../modules/content/content.ts'
+import { STALE_RULE_TEXT } from '../modules/content/labels.ts'
 import { QuickSettings } from '../modules/cycles/Quick.tsx'
 import { HealthNames } from '../modules/health/Names.tsx'
 import { importPrompt, KIND_ORDER, KINDS, markdownExport, planImport } from '../registry.ts'
@@ -432,8 +432,9 @@ const REMINDERS = { ...reminders, enableReminders }
 const REMINDER_ABOUT =
   'Закрытое приложение напомнит о сроках в циклах и о болезни, которую не закрыли. В выбранный час — ' +
   'в день срока, а потом всё реже; без него — о просроченном и болезни примерно раз в сутки. ' +
-  `О том, что ${days(STALE_AFTER_DAYS)} висит в «смотрю» без правок, спросит ` +
-  `не чаще раза в ${days(CONTENT_EVERY_DAYS)} — тогда же и о новом просмотренном без оценки.`
+  `О том, что висит в «смотрю» без новостей (${STALE_RULE_TEXT}), спросит ` +
+  `не чаще раза в ${days(CONTENT_EVERY_DAYS)} — тогда же и о новом просмотренном без оценки. ` +
+  'Пока впереди есть серия, не спрашивает.'
 
 /**
  * Где лежит копия данных и стоит ли об этом беспокоиться.

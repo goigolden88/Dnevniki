@@ -4,6 +4,7 @@ import {
   finishedInPeriod,
   contentStats,
   editedEntry,
+  END_UNKNOWN_DAYS,
   entryChanges,
   filterEntries,
   finishPatch,
@@ -29,7 +30,6 @@ import {
   sortEntries,
   scoreOf,
   scoreRejected,
-  STALE_AFTER_DAYS,
   staleDays,
   staleWatching,
   startForStatus,
@@ -126,10 +126,54 @@ describe('зависшее в «смотрю» — Р-58', () => {
     expect(lastSign(active({ start: 'чепуха' }))).toBe('2026-01-01')
   })
 
-  it('порог 90 дней включительно', () => {
-    expect(STALE_AFTER_DAYS).toBe(90)
-    expect(staleDays(active({ start: '2026-06-13' }), TODAY)).toBe(90)
-    expect(staleDays(active({ start: '2026-06-14' }), TODAY)).toBeNull()
+  it.each(['anime', 'series', 'film'] as const)('%s — через 30 дней включительно — Р-110', (type) => {
+    expect(staleDays(active({ type, start: '2026-08-13' }), TODAY)).toBeNull()
+    expect(staleDays(active({ type, start: '2026-08-12' }), TODAY)).toBe(30)
+  })
+
+  it.each(['game', 'book', 'course'] as const)('%s — через 90 дней включительно — Р-110', (type) => {
+    expect(staleDays(active({ type, start: '2026-06-14' }), TODAY)).toBeNull()
+    expect(staleDays(active({ type, start: '2026-06-13' }), TODAY)).toBe(90)
+  })
+
+  it('начато месяцем — тридцать дней с его последнего дня', () => {
+    const series = active({ type: 'series', start: '2026-08' })
+    expect(staleDays(series, '2026-09-29')).toBeNull()
+    expect(staleDays(series, '2026-09-30')).toBe(30)
+  })
+
+  it('серия впереди — молчит, сколько бы ни прошло; то же до премьеры и в её месяц', () => {
+    const old = { type: 'series', start: '2026-01' } as const
+    const tomorrow = '2026-09-12'
+    expect(staleDays(active(old), TODAY)).toBe(223)
+    expect(staleDays(active({ ...old, release: { date: '2026-07-04', weekly: true } }), TODAY)).toBeNull()
+    expect(staleDays(active({ ...old, release: { date: tomorrow } }), TODAY)).toBeNull()
+    expect(staleDays(active({ ...old, release: { date: TODAY } }), TODAY)).toBeNull()
+    expect(staleDays(active({ ...old, release: { date: '2026-09' } }), TODAY)).toBeNull()
+    expect(staleDays(active({ ...old, type: 'game', release: { date: tomorrow } }), TODAY)).toBeNull()
+  })
+
+  it('серии кончились — отсчёт от последней вышедшей', () => {
+    const watched = (release: ContentEntry['release']) =>
+      staleDays(active({ type: 'series', start: '2026-01', ...(release && { release }) }), TODAY)
+    // Три серии: последняя через две недели после первой — 13 и 12 августа.
+    expect(watched({ date: '2026-07-30', weekly: true, count: 3 })).toBeNull()
+    expect(watched({ date: '2026-07-29', weekly: true, count: 3 })).toBe(30)
+    // Число серий не задано — последней считается тринадцатая.
+    expect(watched({ date: '2026-05-21', weekly: true })).toBeNull()
+    expect(watched({ date: '2026-05-20', weekly: true })).toBe(30)
+    expect(watched({ date: '2026-08-13' })).toBeNull()
+    expect(watched({ date: '2026-08-12' })).toBe(30)
+    // Месяц без дня — последним днём (Р-25).
+    expect(watched({ date: '2026-08' })).toBeNull()
+    expect(watched({ date: '2026-07' })).toBe(42)
+  })
+
+  it('правка позже последней серии — отсчёт от правки', () => {
+    const release = { date: '2026-07-01' }
+    const edited = active({ type: 'series', start: '2026-01', release, updatedAt: '2026-08-20T10:00:00.000Z' })
+    expect(staleDays(edited, TODAY)).toBeNull()
+    expect(staleDays(edited, '2026-09-19')).toBe(30)
   })
 
   it('месяц начала считается в пользу записи: май — 103 дня, а не 133', () => {
@@ -158,7 +202,7 @@ describe('«Досмотрел» и «Бросил» — Р-103', () => {
   const TODAY = '2026-09-11'
   const OLD = '2026-01-01T10:00:00.000Z'
   const active = (over: Partial<ContentEntry>) => entry({ status: 'active', score: null, updatedAt: OLD, ...over })
-  // Порог — ровно STALE_AFTER_DAYS: с 13 июня 90 дней, с 14-го — 89.
+  // Порог — ровно END_UNKNOWN_DAYS: с 13 июня 90 дней, с 14-го — 89.
   const fresh = active({ start: '2026-06-14' })
   const stale = active({ start: '2026-06-13' })
 
@@ -172,10 +216,17 @@ describe('«Досмотрел» и «Бросил» — Р-103', () => {
   })
 
   it('«Досмотрел» у зависшей даты не ставит, прежняя остаётся', () => {
-    expect(staleDays(stale, TODAY)).toBe(STALE_AFTER_DAYS)
+    expect(staleDays(stale, TODAY)).toBe(END_UNKNOWN_DAYS)
     expect(finishPatch(stale, 'done', TODAY)).toEqual({ status: 'done' })
     const dated = { ...stale, end: '2026-07' }
     expect({ ...dated, ...finishPatch(dated, 'done', TODAY) }).toMatchObject({ status: 'done', end: '2026-07' })
+  })
+
+  it('про сериал уже спрашивают, а «Досмотрел» ещё пишет сегодня: 45-й день — да, 90-й — нет — Р-110', () => {
+    const series = active({ type: 'series', start: '2026-07-28' })
+    expect(staleDays(series, TODAY)).toBe(45)
+    expect(finishPatch(series, 'done', TODAY)).toEqual({ status: 'done', end: TODAY })
+    expect(finishPatch(active({ type: 'series', start: '2026-06-13' }), 'done', TODAY)).toEqual({ status: 'done' })
   })
 
   it('«Бросил» — сегодня и у зависшей', () => {
