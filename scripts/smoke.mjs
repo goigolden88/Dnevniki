@@ -2423,7 +2423,8 @@ async function scoreScenario() {
  * «Что посмотреть» (Р-108): при пустом «смотрю» — строка на «Сейчас»; на
  * «Контенте» — карточка с причиной, «Начал» её убирает, и на её место никто
  * не встаёт; «3 случайных» и чип типа; пока досмотренная стоит с «Отменить»,
- * строки на «Сейчас» нет.
+ * строки на «Сейчас» нет. Не вышедшее не предлагается, а стоящее в «Выходит»
+ * на «Сейчас» не повторяется (Р-115).
  *
  * «Смотрю» после себя оставляет пустым.
  */
@@ -2530,6 +2531,104 @@ async function suggestScenario() {
     busy === null && held === null && undo && again?.length === 1 && again[0].title !== begun,
     `смотрел — ${JSON.stringify(busy)}; с «Отменить» — ${JSON.stringify(held)}; вернулся — ${JSON.stringify(again)}`,
   )
+
+  // ─ Ещё не вышло и «Выходит» (Р-115). Оставшаяся из серии вышла вчера, у
+  // курса впереди продолжение понравившегося, у игр — всё.
+  const dates = await run(`(() => {
+    const on = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+    const now = new Date()
+    const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()]
+    return { yesterday: on(new Date(y, m, d - 1)), later: on(new Date(y, m, d + 31)), month: on(new Date(y, m + 1, 1)).slice(0, 7) }
+  })()`)
+  const stamp = new Date().toISOString()
+  const out = (await storedAll('content')).find((each) => reasons[each.title] && each.status === 'planned')
+  const ahead = [
+    { ...out, updatedAt: stamp, release: { date: dates.yesterday } },
+    { id: 'ahead-1', title: 'Проба курса', ...base, type: 'course', status: 'done', start: '2026-02', score: 9 },
+    { id: 'ahead-2', title: 'Проба курса 2', ...planned, type: 'course', release: { date: dates.month } },
+    { id: 'ahead-3', title: 'Курс наугад', ...planned, type: 'course' },
+    { id: 'ahead-4', title: 'Игра впереди', ...planned, type: 'game', release: { date: dates.later } },
+  ]
+  await restore('ahead.json', { content: ahead })
+  const chip = async (label) => {
+    await act(`byText('.suggest .chip', ${JSON.stringify(label)}).click()`)
+    await sleep(500)
+  }
+  const titles = async () => ((await block()) ?? []).map((each) => each.title)
+  const suggest = () =>
+    act(`const root = document.querySelector('.suggest')
+      return {
+        text: root.innerText.replace(/\\s+/g, ' '),
+        chips: [...root.querySelectorAll('.chip')].map((el) => el.textContent.trim()).join(', '),
+        random: [...root.querySelectorAll('button')].some((el) => el.textContent.trim() === '3 случайных'),
+        count: Number(root.closest('section').querySelector('.fold__summary').textContent.replace(/\\D/g, '')),
+      }`)
+
+  await go('/content')
+  const everything = new Set(await titles())
+  for (let i = 0; i < 6; i++) {
+    await press('3 случайных')
+    for (const title of await titles()) everything.add(title)
+  }
+  await go('/feed')
+  await go('/content')
+  await chip('Курс')
+  const why = await titles()
+  await press('3 случайных')
+  const courses = await titles()
+  check(
+    'дата впереди — нет ни с причиной, ни в «3 случайных»; без даты — есть — Р-115',
+    !everything.has('Проба курса 2') &&
+      !everything.has('Игра впереди') &&
+      everything.has(out.title) &&
+      why.length === 0 &&
+      courses.join() === 'Курс наугад',
+    `за шесть нажатий: ${[...everything].join(', ')}; курсы: с причиной ${why.join(', ') || 'нет'}, случайно ${courses.join(', ')}`,
+  )
+
+  await chip('Игра')
+  const games = await suggest()
+  const waiting = (await storedAll('content')).filter((each) => each.status === 'planned').length
+  check(
+    'весь тип ещё не вышел — строка вместо «3 случайных», чип на месте, в числе — весь список — Р-115',
+    has(games.text, 'Всё из этого списка ещё не вышло') &&
+      !games.random &&
+      games.chips.includes('Игра') &&
+      games.count === waiting,
+    `${JSON.stringify(games)}, «к просмотру» ${waiting}`,
+  )
+
+  // Дата, вписанная прямо здесь: пока форма открыта, карточка стоит.
+  await chip('Курс')
+  await press('3 случайных')
+  await press('Курс наугад', 'Курс наугад')
+  await press('Когда выходит', 'Курс наугад')
+  await press('Только месяц', 'Курс наугад')
+  await act(`set(document.querySelector('.suggest .release input[type=month]'), '${dates.month}')`)
+  await press('Записать дату', 'Курс наугад')
+  const typing = await titles()
+  const dated = (await stored('content', 'id', 'ahead-3'))?.release
+  await press('Когда выходит', 'Курс наугад')
+  const shut = { titles: await titles(), ...(await suggest()) }
+  check(
+    'вписал в предложенной дату впереди — стоит, пока открыта форма, закрыл — ушла — Р-115',
+    typing.join() === 'Курс наугад' && dated?.date === dates.month && shut.titles.length === 0 && !shut.random,
+    `с формой: ${typing.join(', ')}; ${JSON.stringify(dated)}; закрыл: ${JSON.stringify(shut)}`,
+  )
+
+  await go('/')
+  const once = await act(`return [...document.querySelectorAll('section')]
+    .filter((el) => [...el.querySelectorAll('.watch__title')].some((each) => each.textContent.trim() === ${JSON.stringify(out.title)}))
+    .map((el) => el.querySelector('.fold__btn').textContent.trim())`)
+  const line2 = await block()
+  check(
+    '«Сейчас»: вышедшая вчера стоит один раз — в «Выходит», других нет — нет и строки — Р-115',
+    once.join() === 'Выходит' && line2 === null,
+    `«${out.title}» в блоках: ${once.join(', ')}; «Что посмотреть»: ${JSON.stringify(line2)}`,
+  )
+  // Следующим сценариям эти записи не нужны: «Выходит» и порядок списка у них свои.
+  const later = new Date().toISOString()
+  await restore('ahead-gone.json', { content: ahead.map((each) => ({ ...each, updatedAt: later, deleted: true })) })
 }
 
 /**

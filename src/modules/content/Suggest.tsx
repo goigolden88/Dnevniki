@@ -6,6 +6,7 @@ import { suggestPlanned, type EntryType } from './content.ts'
 import { EntryCard } from './EntryCard.tsx'
 import { RANDOM_TEXT, reasonText, statusLabel, TYPES } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
+import { isUnreleased } from './release.ts'
 import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
@@ -20,15 +21,37 @@ type Moment = { entries: readonly ContentEntry[]; day: DateStr }
  * список прыгал бы под пальцем. Показать пока нечего — по нынешним: занимать
  * ещё некому, а записи могли только что приехать синхронизацией.
  */
-function useMoment(entries: readonly ContentEntry[]): Moment {
+function useMoment({ entries, dates }: Content): Moment {
   const day = useToday()
   const [held, setHeld] = useState<Moment | null>(null)
   useForgetOnHide(useCallback(() => setHeld(null), []))
 
   if (held !== null && held.day === day) return held
   const now = { entries, day }
-  if (suggestByReason(entries, day).length > 0) setHeld(now)
+  if (suggestByReason(entries, day, null, dates).length > 0) setHeld(now)
   return now
+}
+
+/**
+ * Записи, у карточек которых здесь открыта форма, и `content` для этих
+ * карточек. Записал в карточке дату впереди — она стоит, пока форма открыта:
+ * исчезни карточка сразу, форма закрылась бы под пальцем (Р-115).
+ */
+function useOpenHere(content: Content): { open: ReadonlySet<string>; cards: Content } {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const { pin } = content
+  const pinHere = useCallback(
+    (entry: ContentEntry) => {
+      const unpin = pin(entry)
+      setOpen((all) => new Set(all).add(entry.id))
+      return () => {
+        unpin()
+        setOpen((all) => new Set([...all].filter((id) => id !== entry.id)))
+      }
+    },
+    [pin],
+  )
+  return { open, cards: { ...content, pin: pinHere } }
 }
 
 /**
@@ -39,19 +62,31 @@ function useMoment(entries: readonly ContentEntry[]): Moment {
  * пишутся и живут, пока открыт экран. Карточки те же, что в «Записях», и
  * тап по ним делает то же самое.
  *
- * Хранятся номера, а не сами записи: начал смотреть или удалил —
- * запись уходит из набора сразу, без нового нажатия.
+ * Хранятся номера, а не сами записи: начал смотреть, удалил или вписал дату
+ * впереди — запись уходит из набора сразу, без нового нажатия.
+ *
+ * Не вышедшее не предлагается (Р-115). Записи для причин — на момент, а
+ * найденные даты — нынешние: читаются они позже записей.
  */
 export function Suggest({ content }: { content: Content }) {
-  const moment = useMoment(content.entries)
+  const moment = useMoment(content)
   const [type, setType] = useState<EntryType | null>(null)
   const [ids, setIds] = useState<string[]>([])
-  const offers = useMemo(() => suggestByReason(moment.entries, moment.day, type), [moment, type])
+  const { open, cards } = useOpenHere(content)
+  const { dates } = content
+  const offers = useMemo(() => {
+    // Привязал в открытой карточке к сериалу, который ещё не вышел, — она стоит.
+    const known = new Map([...dates].filter(([id]) => !open.has(id)))
+    return suggestByReason(moment.entries, moment.day, type, known)
+  }, [moment, type, dates, open])
 
   const planned = content.placed.filter((entry) => entry.status === 'planned')
   if (planned.length === 0) return null
 
-  const find = (id: string) => planned.find((entry) => entry.id === id)
+  /** По записи, какая она сейчас: в `placed` правимая — какой была. */
+  const isAhead = (entry: ContentEntry) =>
+    !open.has(entry.id) && isUnreleased(content.entryOf(entry.id) ?? entry, moment.day, dates)
+  const find = (id: string) => planned.find((entry) => entry.id === id && !isAhead(entry))
   // Начал последнюю из выбранного типа — его чип остаётся: иначе выбор
   // сбросился бы сам, и на место ушедшей встали бы записи других типов.
   const types = TYPES.filter(({ key }) => key === type || planned.some((entry) => entry.type === key))
@@ -60,10 +95,11 @@ export function Suggest({ content }: { content: Content }) {
     return now === undefined ? [] : [{ entry: now, reason: reasonText(reason, moment.day) }]
   })
   const random = ids.flatMap((id) => find(id) ?? [])
-  const left = type === null || planned.some((entry) => entry.type === type)
+  const left = planned.filter((entry) => type === null || entry.type === type)
 
   const draw = (of: EntryType | null, previous: readonly string[]) => {
-    const pool = of === null ? content.entries : content.entries.filter((entry) => entry.type === of)
+    // Отбор — до `suggestPlanned`: она общая со срезом, а тот выбирает из всего списка.
+    const pool = content.entries.filter((entry) => (of === null || entry.type === of) && !isAhead(entry))
     setIds(suggestPlanned(pool, previous).map((entry) => entry.id))
   }
   const pick = (next: EntryType | null) => {
@@ -95,23 +131,25 @@ export function Suggest({ content }: { content: Content }) {
         {reasons.length > 0 && (
           <ul className="cycles">
             {reasons.map(({ entry, reason }) => (
-              <EntryCard key={entry.id} entry={entry} content={content} reason={reason} />
+              <EntryCard key={entry.id} entry={entry} content={cards} reason={reason} />
             ))}
           </ul>
         )}
 
-        {left ? (
+        {left.length === 0 ? (
+          <p className="muted">Этого типа в «{statusLabel('planned')}» больше нет.</p>
+        ) : left.every(isAhead) ? (
+          <p className="muted">Всё из этого списка ещё не вышло.</p>
+        ) : (
           <button type="button" className="btn btn--wide" onClick={() => draw(type, ids)}>
             {RANDOM_TEXT}
           </button>
-        ) : (
-          <p className="muted">Этого типа в «{statusLabel('planned')}» больше нет.</p>
         )}
 
         {random.length > 0 && (
           <ul className="cycles">
             {random.map((entry) => (
-              <EntryCard key={entry.id} entry={entry} content={content} />
+              <EntryCard key={entry.id} entry={entry} content={cards} />
             ))}
           </ul>
         )}

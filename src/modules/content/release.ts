@@ -172,6 +172,21 @@ export function aheadDay(entry: ContentEntry, day: DateStr, dates: Dates = NO_DA
 }
 
 /**
+ * Ещё не вышло (Р-115): первая серия или премьера впереди — смотреть нечего.
+ * Выходит сегодня — уже можно; у месяца день не объявлен, и ждут его конца.
+ *
+ * Не по `releaseState`: у недельного он называет следующую серию, а здесь
+ * решает первая. Введённое руками главнее и прошедшее: человек назвал день,
+ * и он настал. Из найденного хватает одной вышедшей серии.
+ */
+export function isUnreleased(entry: ContentEntry, day: DateStr, dates: Dates = NO_DATES): boolean {
+  const release = releaseOf(entry)
+  if (release !== null) return isMonthStr(release.date) ? release.date >= day.slice(0, 7) : release.date > day
+  const found = dates.get(entry.id) ?? []
+  return found.length > 0 && found.every((each) => each.day > day)
+}
+
+/**
  * День последней вышедшей серии, когда впереди ничего не осталось, — от него
  * считается «Ещё смотришь?» (Р-110). Null — выхода не знаем или он ещё идёт.
  * Есть и введённая, и найденная — поздняя из двух.

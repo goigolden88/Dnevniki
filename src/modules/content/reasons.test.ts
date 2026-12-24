@@ -8,11 +8,13 @@ import {
   LIKED_FROM,
   seriesKey,
   suggestByReason,
+  suggestForToday,
   TYPE_MIN_LEAD,
   TYPE_MIN_SCORES,
   typeLead,
   WAITS_FROM_DAYS,
 } from './reasons.ts'
+import { upcoming } from './release.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
 /** Предложения с причиной (Р-108): правила серии, типа, ожидания и выбор дня. */
@@ -245,6 +247,53 @@ describe('вместе', () => {
     expect(kinds([series, film, waits])).toEqual(['waits: Старый курс'])
     expect(kinds([planned({ id: addedAgo(1) }), planned({ id: addedAgo(1) })])).toEqual([])
     expect(kinds([])).toEqual([])
+  })
+})
+
+describe('ещё не вышло и «Выходит» — Р-115', () => {
+  const liked = [...scores('film', times(TYPE_MIN_SCORES, 9)), ...scores('game', times(TYPE_MIN_SCORES, 6))]
+  const before = entry({ title: 'Фрирен', score: 9 })
+  const series = planned({ title: 'Фрирен 2 сезон' })
+  const film = planned({ title: 'Фильм на вечер', type: 'film' })
+  const waits = planned({ id: addedAgo(90), title: 'Старый курс', type: 'course' })
+  const ahead = { release: { date: '2026-10' } }
+  const yesterday = { release: { date: addDays(DAY, -1) } }
+
+  it('дата впереди — не предлагается ни по одной причине', () => {
+    expect(kinds([...liked, before, waits, film, series])).toHaveLength(3)
+    expect(kinds([...liked, before, { ...waits, ...ahead }, { ...film, ...ahead }, { ...series, ...ahead }])).toEqual([])
+  })
+
+  it('впереди — берётся другая, кому подходит та же причина', () => {
+    expect(kinds([before, { ...series, ...ahead }, planned({ title: 'Фрирен 3 сезон' })])).toEqual(['series: Фрирен 3 сезон'])
+  })
+
+  it('найденная дата: ни одной вышедшей — нет, есть прошлая — предлагается', () => {
+    const found = (...days: string[]) => new Map([[series.id, days.map((day) => ({ day, season: 2, number: null }))]])
+    const next = addDays(DAY, 5)
+    expect(suggestByReason([before, series], DAY, null, found(next))).toEqual([])
+    expect(suggestByReason([before, series], DAY, null, found(addDays(DAY, -2), next))).toHaveLength(1)
+  })
+
+  it('на «Сейчас» — без тех, кто в «Выходит»: следующая по причине, а других нет — ничего', () => {
+    const out = { ...series, ...yesterday }
+    const title = (list: readonly ContentEntry[]) => suggestForToday(list, DAY)?.entry.title ?? null
+    expect(title([before, waits, series])).toBe('Фрирен 2 сезон')
+    expect(kinds([before, waits, out])[0]).toBe('series: Фрирен 2 сезон')
+    expect(title([before, waits, out])).toBe('Старый курс')
+    expect(title([before, out])).toBeNull()
+    // Та же причина, другая запись — какой бы жребий ни выпал стоящей в «Выходит».
+    const others = [3, 4, 5].map((season) => planned({ title: `Фрирен ${season} сезон` }))
+    for (const each of others) {
+      const list = others.map((other) => (other === each ? other : { ...other, ...yesterday }))
+      expect(title([before, waits, ...list])).toBe(each.title)
+    }
+  })
+
+  it('просмотренное в «Выходит» — новый сезон — причину даёт по-прежнему', () => {
+    const found = new Map([[before.id, [{ day: addDays(DAY, 10), season: 2, number: 1 }]]])
+    expect(upcoming([before, series], DAY, found).map((each) => each.entry)).toEqual([before])
+    expect(suggestForToday([before, series], DAY, found)?.entry).toBe(series)
   })
 })
 
