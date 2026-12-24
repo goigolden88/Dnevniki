@@ -1978,6 +1978,7 @@ async function scenario() {
   )
 
   await closedScenario()
+  await scoreScenario()
   await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
@@ -2012,7 +2013,7 @@ async function scenario() {
 
 /**
  * «Досмотрел» и «Бросил» (Р-104): второй тап вдогонку ничего не делает,
- * запись стоит на месте с «Отменить», соседи не сдвигаются; ушёл с экрана
+ * запись стоит на месте с «Отменить», строки выше не сдвигаются; ушёл с экрана
  * или свернул приложение — строки нет. На «Сейчас» и на «Контенте».
  *
  * Записи приходят слепком: зависшим нужна давняя правка, а форма ставит
@@ -2070,6 +2071,22 @@ async function closedScenario() {
     return hit
   }
   const places = (state) => state.rows.map((each) => `${each.title} ${each.top}`).join(', ')
+  /**
+   * Сама закрытая и всё, что выше, — где стояли; ниже — не поднялось: ряд
+   * оценок раскрывается вниз (Р-107), а сожмись строка — сосед встал бы под палец.
+   */
+  const steady = (from, to, title) => {
+    const at = from.rows.findIndex((each) => each.title === title)
+    return (
+      at >= 0 &&
+      from.rows.length === to.rows.length &&
+      from.rows.every(
+        (each, index) =>
+          each.title === to.rows[index].title &&
+          (index <= at ? each.top === to.rows[index].top : each.top <= to.rows[index].top),
+      )
+    )
+  }
   const undoable = (state) => state.rows.filter((each) => each.undo).map((each) => each.title).join(', ')
   const seen = (state) => `смотрю ${state.count}, с «Отменить»: ${undoable(state) || 'нет'}; ${places(state)}`
 
@@ -2085,8 +2102,8 @@ async function closedScenario() {
     await tap(title, 'Досмотрел', 2)
     const twice = await block()
     check(
-      `${name}: двойной тап «Досмотрел» закрывает одну запись, соседи на месте — Р-104`,
-      twice.count === before.count - 1 && undoable(twice) === title && places(twice) === places(before),
+      `${name}: двойной тап «Досмотрел» закрывает одну запись, строки выше на месте — Р-104`,
+      twice.count === before.count - 1 && undoable(twice) === title && steady(before, twice, title),
       `было ${seen(before)}; стало ${seen(twice)}`,
     )
     await tap(title, 'Отменить')
@@ -2103,10 +2120,10 @@ async function closedScenario() {
     await tap(stale, label)
     const closed = await block()
     check(
-      `${name}: «${label}» у зависшей — «${said}», соседи на месте — Р-104`,
+      `${name}: «${label}» у зависшей — «${said}», строки выше на месте — Р-104`,
       closed.rows.some((each) => each.title === stale && each.text.includes(said)) &&
         undoable(closed) === stale &&
-        places(closed) === places(asked),
+        steady(asked, closed, stale),
       `было ${seen(asked)}; стало ${seen(closed)}`,
     )
 
@@ -2135,6 +2152,137 @@ async function closedScenario() {
       `стояли: ${both}; ${seen(left)}`,
     )
   }
+}
+
+/**
+ * Ряд оценок и «Начал» (Р-107): «Начал» пишет сегодняшний день; двойной тап
+ * «Досмотрел» и «Бросил» оценку не ставит; «8» → «8,5» — в записи 8,5,
+ * «Отменить» её убирает; в «Без оценки» оценённая стоит на месте до ухода
+ * с экрана.
+ *
+ * Записи после себя оставляет закрытыми: следующий сценарий считает «смотрю».
+ */
+async function scoreScenario() {
+  const now = new Date().toISOString()
+  const base = { type: 'film', end: null, score: null, updatedAt: now }
+  const old = '2026-03-15T10:00:00.000Z'
+  await restore('scores.json', {
+    content: [
+      { id: 'rate-new', title: 'Проба оценки', ...base, status: 'planned', start: null, comment: 'цел' },
+      { id: 'rate-twice', title: 'Проба двойного', ...base, status: 'active', start: now.slice(0, 7) },
+      { id: 'rate-stale', title: 'Проба зависшей', ...base, status: 'active', start: '2026-01', updatedAt: old },
+      { id: 'rate-old-1', title: 'Старая А', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-03T10:00:00.000Z' },
+      { id: 'rate-old-2', title: 'Старая Б', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-02T10:00:00.000Z' },
+      { id: 'rate-old-3', title: 'Старая В', ...base, status: 'done', start: '2026-02', updatedAt: '2026-03-01T10:00:00.000Z' },
+    ],
+  })
+  const day = await run(`(() => {
+    const d = new Date()
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  })()`)
+
+  /** Строка или карточка записи внутри блока. */
+  const row = (block, title) => `[...([...document.querySelectorAll('section')]
+    .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(block)})
+    ?.querySelectorAll('li') ?? [])]
+    .find((li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  /** Тапы в одну точку; второй — через 120 мс. Возвращает, во что попал второй. */
+  const tap = async (block, title, label, times = 1) => {
+    const second = await act(`
+      const button = [...(${row(block, title)}?.querySelectorAll('button') ?? [])]
+        .find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}» у «${title}»`)})
+      button.scrollIntoView({ block: 'center' })
+      const box = button.getBoundingClientRect()
+      const press = () => {
+        const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        under?.click()
+        return under?.textContent.trim().slice(0, 20) ?? ''
+      }
+      const first = press()
+      if (${times} === 1) return first
+      return new Promise((done) => setTimeout(() => done(press()), 120))`)
+    await sleep(700)
+    return second
+  }
+  const saved = (id) => stored('content', 'id', id)
+  const pressed = (block, title) =>
+    act(`return [...(${row(block, title)}?.querySelectorAll('.score-row [aria-pressed="true"]') ?? [])]
+      .map((el) => el.textContent.trim()).join(' ')`)
+
+  // ─ «Начал»
+  await go('/content')
+  await act(`byText('button.chip', 'к просмотру')?.click()`)
+  await sleep(500)
+  await tap('Записи', 'Проба оценки', 'Начал')
+  const started = await saved('rate-new')
+  check('«Начал» ставит начало сегодняшним днём — Р-107', started?.status === 'active' && started?.start === day, `начало ${started?.start}`)
+
+  // ─ Второй тап вдогонку: под палец встал «Отменить» или сам ряд.
+  await go('/')
+  const underDone = await tap('Смотрю сейчас', 'Проба двойного', 'Досмотрел', 2)
+  const twice = await saved('rate-twice')
+  await go('/content')
+  const underDrop = await tap('Смотрю сейчас', 'Проба зависшей', 'Бросил', 2)
+  const dropped = await saved('rate-stale')
+  check(
+    'двойной тап «Досмотрел» и «Бросил» оценку не ставит — Р-107',
+    twice?.status === 'done' && twice?.score === null && dropped?.status === 'dropped' && dropped?.score === null,
+    `оценки ${twice?.score}, ${dropped?.score}; второй тап попал в «${underDone}», «${underDrop}»`,
+  )
+
+  // ─ Оценка в строке после «Досмотрел»
+  await go('/')
+  const here = ['Смотрю сейчас', 'Проба оценки']
+  await tap(...here, 'Досмотрел')
+  await tap(...here, '8')
+  const eight = `${(await saved('rate-new'))?.score}, нажаты ${await pressed(...here)}`
+  await tap(...here, '8,5')
+  const half = `${(await saved('rate-new'))?.score}, нажаты ${await pressed(...here)}`
+  await tap(...here, 'Отменить')
+  const undone = await saved('rate-new')
+  check(
+    '«Отменить» убирает и оценку, поставленную в этой строке — Р-107',
+    undone?.status === 'active' && undone?.score === null && undone?.end === null && undone?.comment === 'цел',
+    JSON.stringify(undone),
+  )
+  await tap(...here, 'Досмотрел')
+  await tap(...here, '8')
+  await tap(...here, '8,5')
+  const rated = await saved('rate-new')
+  check(
+    '«Досмотрел» → «8» → «8,5» — в записи 8,5 — Р-107',
+    eight === '8, нажаты 8' && half === '8.5, нажаты 8 8,5' && rated?.status === 'done' && rated?.score === 8.5,
+    `после «8» — ${eight}; после «8,5» — ${half}; в конце ${rated?.score}`,
+  )
+
+  // ─ «Без оценки»: карточка стоит, пока не ушли с экрана.
+  await go('/content')
+  await unfold('Без оценки')
+  const block = () =>
+    act(`const section = [...document.querySelectorAll('section')]
+        .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === 'Без оценки')
+      return {
+        count: Number((section?.querySelector('.fold__summary')?.textContent ?? '0').replace(/\\D/g, '')),
+        rows: [...(section?.querySelectorAll('li') ?? [])].map((li) =>
+          li.querySelector('.cycle__name').textContent.trim() + ' ' + Math.round(li.getBoundingClientRect().top + scrollY)).join(', '),
+      }`)
+  const before = await block()
+  await tap('Без оценки', 'Старая Б', '7')
+  const after = await block()
+  check(
+    '«Без оценки»: оценённая стоит на месте, в числе её нет — Р-107',
+    (await saved('rate-old-2'))?.score === 7 && after.rows === before.rows && after.count === before.count - 1,
+    `было ${before.count}: ${before.rows}; стало ${after.count}: ${after.rows}`,
+  )
+  await go('/')
+  await go('/content')
+  const back = await block()
+  check(
+    '«Без оценки»: ушёл и вернулся — оценённой в блоке нет — Р-107',
+    back.count === after.count && !back.rows.includes('Старая Б') && back.rows.includes('Старая А'),
+    `${back.count}: ${back.rows}`,
+  )
 }
 
 /**
