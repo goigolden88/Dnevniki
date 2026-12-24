@@ -175,9 +175,11 @@ export function demo(day: DateStr): DemoData {
       score: null,
       release: { date: ago(-1) },
     }),
+    // Не тронута с добавления — её спросит и разбор списка (Р-112).
     {
       ...entry({ type: 'course', title: 'Основы фотографии', start: null, end: null, status: 'planned', score: null }),
       id: ulid(Date.parse(`${ago(100)}T08:00:00.000Z`)),
+      updatedAt: `${ago(100)}T08:00:00.000Z`,
     },
   ]
 

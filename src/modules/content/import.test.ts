@@ -81,4 +81,34 @@ describe('импорт контента — Р-60', () => {
     ])
     expect(plan.issues.map((issue) => issue.title)).toEqual(['Пикник'])
   })
+
+  describe('«к просмотру» с датой начала — Р-112', () => {
+    const raw = [{ type: 'film', title: 'Дюна', start: '2026-03', status: 'planned' }]
+    const load = (records: unknown, known: ContentEntry[]) => importContent(records, { content: known }, ctx)
+
+    it('ложится без даты, и об этом сказано', () => {
+      const plan = load(raw, [])
+      expect(plan.writes.content?.map((entry) => [entry.title, entry.status, entry.start])).toEqual([
+        ['Дюна', 'planned', null],
+      ])
+      expect(plan.notes).toEqual([
+        { section: 'content', title: 'Дюна', text: 'дата начала не взята, у «к просмотру» её не бывает' },
+      ])
+      expect(plan.issues).toEqual([])
+    })
+
+    it('без даты — молча', () => {
+      expect(load([{ type: 'film', title: 'Дюна', status: 'planned' }], []).notes).toEqual([])
+    })
+
+    it('повтор файла ничего не удваивает: загруженное теперь, прежним импортом и начатое с тех пор', () => {
+      const once = load(raw, []).writes.content ?? []
+      const legacy: ContentEntry = { ...once[0]!, start: '2026-03' }
+      for (const known of [once[0]!, legacy, { ...legacy, status: 'active' as const }]) {
+        const again = load(raw, [known])
+        expect([again.writes.content, again.skipped, again.notes]).toEqual([[], 1, []])
+      }
+      expect(load([...raw, { ...raw[0], start: '2026-04' }], []).skipped).toBe(1)
+    })
+  })
 })

@@ -11,7 +11,7 @@
 import { daysBetween, type DateStr } from '../../shared/core/dates.ts'
 import { normalize } from '../../shared/core/feed.ts'
 import type { ContentEntry } from '../../app/model.ts'
-import { addedOn, isFinished, scoreOf, startOf, type EntryType } from './content.ts'
+import { addedOn, isFinished, scoreOf, startedOn, startOf, type EntryType } from './content.ts'
 
 /** С какой оценки последней записи серии предлагать следующую. */
 export const LIKED_FROM = 8
@@ -177,7 +177,7 @@ export function typeLead(entries: readonly ContentEntry[], type: EntryType): Typ
   const rest = { sum: 0, count: 0 }
   for (const entry of entries) {
     const score = scoreOf(entry)
-    if (entry.deleted || score === null || startOf(entry) === null) continue
+    if (entry.deleted || score === null || startedOn(entry) === null) continue
     const side = entry.type === type ? own : rest
     side.sum += score
     side.count += 1

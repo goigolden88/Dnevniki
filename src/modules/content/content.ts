@@ -57,6 +57,15 @@ export function startOf(entry: ContentEntry): string | null {
   return entry.start !== null && isDateOrMonth(entry.start) ? entry.start : null
 }
 
+/**
+ * Начало для счёта начатого: «Итоги», годы, срез. У «к просмотру» его нет
+ * ни с какой датой (Р-21, Р-112): прежний импорт мог положить намерение
+ * с датой, и считалось оно начатым.
+ */
+export function startedOn(entry: ContentEntry): string | null {
+  return entry.status === 'planned' ? null : startOf(entry)
+}
+
 /** День добавления записи — из времени в её `id` (Р-93). null — время не читается. */
 export function addedOn(entry: Pick<ContentEntry, 'id'>): DateStr | null {
   const ms = ulidTime(entry.id)
@@ -123,7 +132,7 @@ export const SIMILAR_FROM = 2
 export const SIMILAR_LIMIT = 5
 
 /** Названия записи, приведённые для поиска: русское и оригинальное. */
-function titlesOf(entry: ContentEntry): string[] {
+export function titlesOf(entry: ContentEntry): string[] {
   return entry.titleOrig ? [normalize(entry.title), normalize(entry.titleOrig)] : [normalize(entry.title)]
 }
 
@@ -374,6 +383,16 @@ export function startPatch(
   return (entry.start ?? null) === null ? { status: 'active', start: today } : { status: 'active' }
 }
 
+/**
+ * Запись после «Вернуть» в разборе (Р-112). `before` — какой она была до
+ * ответа, `now` — живая сейчас; удалённой в живых нет, и тогда возвращается
+ * прежняя целиком. Живой — только то, что менял «Начал»: комментарий или
+ * связь, приехавшие между тапами, остаются.
+ */
+export function returnedEntry(before: ContentEntry, now: ContentEntry | null): ContentEntry {
+  return now === null ? before : { ...now, status: before.status, start: before.start }
+}
+
 // ─── Правка записи ─────────────────────────────────────────────────────────
 
 /** Что правят у записи форма и кнопки. */
@@ -606,7 +625,7 @@ export function groupByMonth(entries: readonly ContentEntry[]): MonthGroup[] {
 export function yearsOf(entries: readonly ContentEntry[]): string[] {
   const years = new Set<string>()
   for (const entry of live(entries)) {
-    const start = startOf(entry)
+    const start = startedOn(entry)
     if (start !== null) years.add(start.slice(0, 4))
   }
   return [...years].sort((a, b) => b.localeCompare(a))
@@ -846,9 +865,9 @@ export type ContentStats = {
   top: ContentEntry[]
 }
 
-/** Год записи — по дате начала. */
+/** Год записи — по дате начала. «К просмотру» не входит ни в какой. */
 function inYear(entry: ContentEntry, year: string | null): boolean {
-  const start = startOf(entry)
+  const start = startedOn(entry)
   if (start === null) return false
   if (year === null) return true
   return start.slice(0, 4) === year
@@ -864,9 +883,8 @@ function inYear(entry: ContentEntry, year: string | null): boolean {
  * относится к году в здоровье. Иначе год на экране разошёлся бы с годом
  * в файле.
  *
- * Записи без разбираемой даты начала — список «к просмотру» и записи
- * с испорченной датой — в итоги не входят вовсе, даже за «всё время»:
- * «начато» про них неправда.
+ * «К просмотру» — с датой и без — и записи без разбираемой даты начала
+ * в итоги не входят вовсе, даже за «всё время»: «начато» про них неправда.
  */
 export function contentStats(
   entries: readonly ContentEntry[],
@@ -952,14 +970,14 @@ export type ContentInPeriod = {
  * если лежит в нём целиком, — календарный месяц и год считаются точно.
  * Задевает частично — запись идёт отдельным счётом `monthOnly`.
  *
- * Записи без разбираемой даты начала — «к просмотру» и испорченные —
- * не в счёт, как и в `contentStats`.
+ * «К просмотру» — с датой и без — и записи с испорченной датой не в счёт,
+ * как и в `contentStats`.
  */
 export function contentInPeriod(entries: readonly ContentEntry[], period: Period): ContentInPeriod {
   const result: ContentInPeriod = { started: 0, done: 0, dropped: 0, monthOnly: 0 }
 
   for (const entry of live(entries)) {
-    const start = startOf(entry)
+    const start = startedOn(entry)
     if (start === null) continue
 
     let inside: boolean

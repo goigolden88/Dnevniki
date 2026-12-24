@@ -18,6 +18,7 @@ import {
 } from '../modules/content/reasons.ts'
 import { ASK_LIKED_EVERY_DAYS } from '../modules/content/found.ts'
 import { RECENT_DAYS, SEASON_AHEAD_DAYS, SEASON_WEEKS, UPCOMING_DAYS } from '../modules/content/release.ts'
+import { TRIAGE_NEW_DAYS, TRIAGE_WAIT_DAYS } from '../modules/content/triage.ts'
 import { SHOWS_LIMIT, TVMAZE_HOST } from '../modules/content/tvmaze.ts'
 import { DUE_PERCENT, MARKS_FOR_INTERVAL } from '../modules/cycles/labels.ts'
 import { RECENT_LIMIT } from '../modules/health/health.ts'
@@ -201,6 +202,16 @@ export function Help() {
           на её место никто не встаёт, пока не уйдёшь с экрана или не свернёшь приложение. Чипы сверху
           оставляют один тип. «{RANDOM_TEXT}» — без причин, из всего списка, каждое нажатие — новый
           набор. Когда в «смотрю» пусто, первая из предложенных стоит и на «Сейчас».
+        </p>
+        <p>
+          «Разобрать список» — в «Записях» под «к просмотру»: карточки по одной и три ответа. «Убрать»
+          удаляет без вопроса, «Начал» переносит в «смотрю», «Жду» оставляет — и разбор не спросит о
+          записи {days(TRIAGE_WAIT_DAYS)}; столько же молчит он и после любой правки. Новую запись не
+          трогает {days(TRIAGE_NEW_DAYS)}, а ту, что ждёт своей даты выхода, — пока дата впереди.
+          Первыми идут повторы: такая же запись того же типа — по названию или оригинальному названию —
+          уже есть, и карточка говорит, какая. Это подсказка: второй сезон с тем же оригинальным
+          названием — не ошибка. «Вернуть» отменяет последний ответ, «Хватит» возвращает к списку;
+          отвеченное уже записано.
         </p>
         <p>
           В «Итогах» тап по столбику месяца открывает «Записи»

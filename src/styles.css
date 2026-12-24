@@ -962,6 +962,89 @@
   min-height: 44px;
 }
 
+/* Разбор «к просмотру» (Р-112): ответы — над карточкой, и её длина их не
+   двигает. Высота — не меньше окна: короткая карточка после длинной не
+   укорачивает страницу, и прокрученный экран не дёргается под пальцем. */
+.triage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100dvh;
+}
+
+.triage > h2,
+.triage__head p,
+.triage__card p,
+.triage > .lead {
+  margin: 0;
+}
+
+.triage__head,
+.triage__last {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.triage__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.triage__answers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(min-content, 1fr));
+  gap: 8px;
+}
+
+.triage__answers .mark {
+  padding: 0 8px;
+}
+
+.triage__answers .triage__remove {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.triage__done {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.triage__last .btn {
+  flex: none;
+}
+
+.triage__card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.triage__card > * {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.triage__card .cycle__name {
+  font-size: 18px;
+}
+
+.triage__repeat {
+  font-weight: 600;
+}
+
+.triage__edit {
+  min-height: 44px;
+}
+
+.triage-open {
+  margin: 8px 0 4px;
+}
+
 /* Запись после «Досмотрел» и «Бросил» (Р-104): что записано и «Отменить» —
    там же, где стояла кнопка, и в строке «Сейчас», и в карточке. */
 .after-tap__head {

@@ -19,6 +19,7 @@ import {
 } from '../../shared/core/dates.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import {
+  addedOn,
   LONG_STALE_DAYS,
   monthRanges,
   SCORE_MAX,
@@ -282,6 +283,37 @@ export function reasonText(reason: Reason, day: DateStr): string {
     `${typeLabel(reason.type).toLowerCase()} — твоя средняя ${average(own)} против ${average(rest)} у остального ` +
     `(оценок ${ownCount} и ${restCount})`
   )
+}
+
+// ─── Разбор «к просмотру» (Р-112) ──────────────────────────────────────────
+
+/** «в списке с 8 сентября». Пусто — день добавления не читается. */
+export function listedText(entry: ContentEntry, day: DateStr): string {
+  const added = addedOn(entry)
+  return added === null ? '' : `в списке с ${dayText(added, day)}`
+}
+
+/** «Уже есть: «Дюна» — фильм, просмотрено, 9». Пусто — повторов нет. */
+export function repeatText(found: readonly ContentEntry[]): string {
+  if (found.length === 0) return ''
+  const list = found.map((entry) => {
+    const score = scoreOf(entry)
+    return `«${entry.title}» — ${kindText(entry)}${score === null ? '' : `, ${formatScore(score)}`}`
+  })
+  return `Уже есть: ${list.join('; ')}`
+}
+
+export type TriageAnswer = 'removed' | 'kept' | 'started'
+
+/** Последнее действие рядом с «Вернуть»: «Убрано: «Дюна»». */
+export function answeredText(did: TriageAnswer, title: string): string {
+  const what = { removed: 'Убрано', kept: 'Ждёт дальше', started: 'Начато' }[did]
+  return `${what}: «${title}»`
+}
+
+/** Итог разбора: сколько убрано. */
+export function triagedText(removed: number): string {
+  return removed === 0 ? 'Ничего не убрано.' : `Убрано: ${entriesText(removed)}.`
 }
 
 // ─── «Когда выходит» (Р-109) ───────────────────────────────────────────────
