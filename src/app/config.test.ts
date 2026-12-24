@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDb } from '../shared/core/db.ts'
 import { createImporting } from '../shared/core/importing.ts'
-import { createLayout } from '../shared/core/layout.ts'
+import { createLayout, parseFile } from '../shared/core/layout.ts'
 import { LOCAL_STORES } from '../shared/core/model.ts'
 import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { config } from './config.ts'
@@ -138,6 +138,30 @@ describe('схема базы', () => {
     // Неотправленное до обновления уедет первым же проходом.
     expect(await db.listDirty()).toEqual([{ store: 'cycleEvents', id: 'm1', at: AT }])
     expect(await db.meta.get('schemaVersion')).toBe(2)
+  })
+})
+
+describe('необязательное поле записи — без миграции (Р-109)', () => {
+  const release = { date: '2026-12-25', weekly: true, count: 12 } as const
+
+  it('копия файлом и обратно хранит расписание, запись без него — без него', async () => {
+    await db.ready()
+    await db.put('content', { ...entry('with', null), release })
+    await db.put('content', entry('without', null))
+    const text = JSON.stringify(await db.exportAll())
+
+    await db.close()
+    globalThis.indexedDB = new IDBFactory()
+    await db.importAll(db.parseSnapshot(text))
+
+    expect((await db.get('content', 'with'))?.release).toEqual(release)
+    expect(await db.get('content', 'without')).not.toHaveProperty('release')
+  })
+
+  it('файл репозитория и обратно — тоже', () => {
+    const files = layout.buildFiles(data({ content: [{ ...entry('with', '2026-12'), release }] }))
+    const file = files.find((each) => each.path === 'content/2026.json')
+    expect(parseFile('content/2026.json', file?.content ?? '')).toMatchObject([{ id: 'with', release }])
   })
 })
 

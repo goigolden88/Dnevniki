@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { db } from '../../app/core.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
+import { useToday } from '../../shared/ui/useToday.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import {
   editedEntry,
@@ -22,6 +23,7 @@ import {
   startPatch,
   type BeforeTap,
 } from './content.ts'
+import { withRelease, type Release } from './release.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -52,6 +54,8 @@ export type Content = {
   addEntry: (draft: EntryDraft) => Promise<ContentEntry>
   /** Из формы, как `addEntry`. В правке — только изменённое; стёртый текст — пустой строкой. */
   updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
+  /** Когда выходит (Р-109): пишется только это поле, null — убрать. Сбой — исключением. */
+  setRelease: (id: string, release: Release | null) => Promise<void>
   removeEntry: (id: string) => Promise<void>
   /** Начать смотреть: статус `active` и начало — сегодня, если его ещё нет (Р-107). */
   startEntry: (id: string) => Promise<void>
@@ -94,6 +98,10 @@ export function useContent(): Content {
   const [entries, setEntries] = useState<ContentEntry[]>([])
   const [status, setStatus] = useState<Status>('loading')
   const [error, setError] = useState('')
+
+  // День экрана, как в `useCycles`: в полночь и по возврату из фона списки
+  // перерисовываются, и «новая серия завтра» сама становится «сегодня».
+  useToday()
 
   useEffect(() => {
     let cancelled = false
@@ -192,13 +200,13 @@ export function useContent(): Content {
     [entries, commit],
   )
 
-  const updateEntry = useCallback(
-    async (id: string, patch: Partial<EntryDraft>) => {
+  const saveEntry = useCallback(
+    async (id: string, change: (current: ContentEntry) => ContentEntry) => {
       const previous = entries
       const current = previous.find((each) => each.id === id)
       if (!current) return
 
-      const updated: ContentEntry = { ...editedEntry(current, patch), updatedAt: nowIso() }
+      const updated: ContentEntry = { ...change(current), updatedAt: nowIso() }
       const saved = await commit(
         () => setEntries(previous.map((each) => (each.id === id ? updated : each))),
         () => setEntries(previous),
@@ -207,6 +215,18 @@ export function useContent(): Content {
       setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
     [entries, commit],
+  )
+
+  const updateEntry = useCallback(
+    async (id: string, patch: Partial<EntryDraft>) =>
+      saveEntry(id, (current) => editedEntry(current, patch)),
+    [saveEntry],
+  )
+
+  const setRelease = useCallback(
+    async (id: string, release: Release | null) =>
+      saveEntry(id, (current) => withRelease(current, release)),
+    [saveEntry],
   )
 
   /** `updateEntry` с кнопки, а не из формы: сбой — строкой сверху экрана. */
@@ -280,6 +300,7 @@ export function useContent(): Content {
     entryOf,
     addEntry,
     updateEntry,
+    setRelease,
     removeEntry,
     startEntry,
     finishEntry,

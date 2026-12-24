@@ -8,6 +8,7 @@
 
 import {
   days,
+  daysBetween,
   formatDateLong,
   formatDateOrMonth,
   formatMonth,
@@ -30,6 +31,7 @@ import {
   type TypeCount,
 } from './content.ts'
 import type { Reason } from './reasons.ts'
+import { weekdayOf, type ReleaseState } from './release.ts'
 
 /**
  * Шесть типов из модели. Порядок — тот, в котором они предлагаются
@@ -276,6 +278,65 @@ export function reasonText(reason: Reason, day: DateStr): string {
     `(оценок ${ownCount} и ${restCount})`
   )
 }
+
+// ─── «Когда выходит» (Р-109) ───────────────────────────────────────────────
+
+/** Дни недели с понедельника: чип, полное имя и «когда» — «в пятницу». */
+export const WEEKDAYS: readonly { short: string; name: string; on: string }[] = [
+  { short: 'Пн', name: 'понедельник', on: 'в понедельник' },
+  { short: 'Вт', name: 'вторник', on: 'во вторник' },
+  { short: 'Ср', name: 'среда', on: 'в среду' },
+  { short: 'Чт', name: 'четверг', on: 'в четверг' },
+  { short: 'Пт', name: 'пятница', on: 'в пятницу' },
+  { short: 'Сб', name: 'суббота', on: 'в субботу' },
+  { short: 'Вс', name: 'воскресенье', on: 'в воскресенье' },
+]
+
+/** Предложный падеж: «в апреле». Ядро отдаёт именительный и родительный. */
+const MONTHS_IN = [
+  'январе', 'феврале', 'марте', 'апреле', 'мае', 'июне',
+  'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре',
+]
+
+/** «26 декабря»; год — когда он не нынешний: «12 апреля 2027». */
+export function dayText(date: DateStr, day: DateStr): string {
+  const long = formatDateLong(date)
+  return date.slice(0, 4) === day.slice(0, 4) ? long.slice(0, long.lastIndexOf(' ')) : long
+}
+
+/** «сегодня», «завтра», ближе недели — «в пятницу», дальше — дата. */
+function whenText(date: DateStr, day: DateStr): string {
+  const left = daysBetween(day, date)
+  if (left === 0) return 'сегодня'
+  if (left === 1) return 'завтра'
+  return (left < WEEKDAYS.length ? WEEKDAYS[weekdayOf(date)]?.on : undefined) ?? dayText(date, day)
+}
+
+/** Строка о выходе — в карточке и на «Сейчас». `day` — сегодня. */
+export function releaseText(state: ReleaseState, day: DateStr): string {
+  switch (state.kind) {
+    case 'ahead': {
+      const when = whenText(state.date, day)
+      if (state.cameYesterday) return `вышла вчера, следующая ${when}`
+      return state.weekly ? `новая серия ${when}` : `выходит ${when}`
+    }
+    case 'month': {
+      const [year, month] = state.month.split('-')
+      const name = MONTHS_IN[Number(month) - 1]
+      return `выходит в ${name}${year === day.slice(0, 4) ? '' : ` ${year}`}`
+    }
+    case 'out':
+      return state.days === 1 ? 'вышла вчера' : `вышла ${days(state.days)} назад`
+    case 'over':
+      return 'расписание кончилось — обновить?'
+  }
+}
+
+/** Замечание под числом серий, которое не удалось прочитать. */
+export const COUNT_NOTE = 'Сколько серий — целое число от 1, например 12. Не знаешь — оставь пустым'
+
+/** Замечание под датой выхода: её нет или она не читается. */
+export const RELEASE_DATE_NOTE = 'Даты нет — выбери день или месяц'
 
 // ─── «Ещё смотришь?» (Р-58) ────────────────────────────────────────────────
 

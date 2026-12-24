@@ -136,6 +136,30 @@ const SCREENS = [
     steps: [`press('3 случайных')`],
     expected: '.suggest .btn + .cycles .cycle',
   },
+  // «Когда выходит» (Р-109): у «смотрю» первыми дни недели, у «к просмотру» — дата.
+  {
+    name: 'content-release-notes',
+    route: '/content',
+    fill: [
+      `press('Звёздный почтальон')`,
+      `press('Когда выходит')`,
+      `set(document.querySelector('.release input[inputmode="numeric"]'), 'полсезона')`,
+      `press('Записать')
+       press('Записать дату')`,
+    ],
+  },
+  {
+    name: 'content-release',
+    route: '/content',
+    steps: [`press('Звёздный почтальон')`, `press('Когда выходит')`],
+    expected: '.release .chip--on',
+  },
+  {
+    name: 'content-release-planned',
+    route: '/content',
+    steps: [`press('Северный маяк, 2 сезон')`, `press('Когда выходит')`],
+    expected: '.release > .release__date:first-child',
+  },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
   // Та же запись ниже, в раскрытом «Без оценки»: ряд стоит и на карточке.
   { name: 'content-unrated', route: '/content', tap: 'Досмотрел', then: ['Без оценки'] },
@@ -401,8 +425,11 @@ function measure(width) {
   }
 
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
-  // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108).
-  const fingers = '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark'
+  // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
+  // карточки и всё, что в «Когда выходит» (Р-109).
+  const fingers =
+    '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
+    '.entry__links button, .release button, .release input'
   for (const el of document.querySelectorAll(fingers)) {
     const short = 44 - el.getBoundingClientRect().height
     if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
@@ -419,6 +446,12 @@ function measure(width) {
     if (!['10', '5 и 5'].includes(counts)) {
       found.push({ kind: `ряд оценок разбит на ${counts}`, element: named(numbers), over: 0 })
     }
+  }
+
+  // Дни недели — всегда одной строкой (Р-109).
+  for (const days of document.querySelectorAll('.weekdays')) {
+    const lines = new Set([...days.children].map((el) => Math.round(el.getBoundingClientRect().top)))
+    if (lines.size !== 1) found.push({ kind: `дни недели в ${lines.size} строки`, element: named(days), over: 0 })
   }
 
   // Вместе с виновником за край выходят и его обёртки: называем виновника.

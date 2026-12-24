@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ContentEntry } from '../../app/model.ts'
+import { addDays, type DateStr } from '../../shared/core/dates.ts'
+import { editedEntry, finishPatch, reopenPatch, startPatch } from './content.ts'
+import { releaseText, WEEKDAYS } from './labels.ts'
+import {
+  nearestWeekday,
+  parseCount,
+  RECENT_DAYS,
+  releaseOf,
+  releaseState,
+  SEASON_WEEKS,
+  weekdayOf,
+  weeklyFrom,
+  withCount,
+  withRelease,
+  type Release,
+} from './release.ts'
+
+/** Четверг. Завтра, 25 декабря, — пятница. */
+const DAY = '2026-12-24'
+const FRIDAY = 4
+
+function entry(release?: unknown, over: Partial<ContentEntry> = {}): ContentEntry {
+  return {
+    id: 'c1',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    type: 'series',
+    title: 'Шогун',
+    start: '2026-12',
+    end: null,
+    status: 'active',
+    score: null,
+    comment: 'с субтитрами',
+    ...(release === undefined ? {} : { release: release as Release }),
+    ...over,
+  }
+}
+
+/** Строка на экране в этот день. Null — строки нет. */
+function text(release: unknown, day: DateStr, over: Partial<ContentEntry> = {}): string | null {
+  const state = releaseState(entry(release, over), day)
+  return state === null ? null : releaseText(state, day)
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('ближайший день недели', () => {
+  it('понедельник — 0, воскресенье — 6', () => {
+    expect(weekdayOf('2026-12-21')).toBe(0)
+    expect(weekdayOf(DAY)).toBe(3)
+    expect(weekdayOf('2026-12-27')).toBe(6)
+  })
+
+  it('сегодня тот самый день — сегодня, иначе ближайший впереди', () => {
+    expect(nearestWeekday('2026-12-25', FRIDAY)).toBe('2026-12-25')
+    expect(nearestWeekday(DAY, FRIDAY)).toBe('2026-12-25')
+    expect(nearestWeekday('2026-12-26', FRIDAY)).toBe('2027-01-01')
+    WEEKDAYS.forEach((_, weekday) => expect(weekdayOf(nearestWeekday(DAY, weekday))).toBe(weekday))
+  })
+})
+
+describe('недельное расписание', () => {
+  const weekly = { date: '2026-12-25', weekly: true }
+
+  it('впереди: сегодня, завтра, 6 дней — днём недели, 7 — датой', () => {
+    expect(text(weekly, '2026-12-25')).toBe('новая серия сегодня')
+    expect(text(weekly, '2026-12-24')).toBe('новая серия завтра')
+    expect(text(weekly, '2026-12-19')).toBe('новая серия в пятницу')
+    expect(text(weekly, '2026-12-18')).toBe('новая серия 25 декабря')
+  })
+
+  it('назавтра — «вышла вчера» и когда следующая, дальше — только следующая', () => {
+    expect(text(weekly, '2026-12-26')).toBe('вышла вчера, следующая в пятницу')
+    expect(text(weekly, '2026-12-27')).toBe('новая серия в пятницу')
+    expect(text(weekly, '2026-12-31')).toBe('новая серия завтра')
+  })
+
+  it('через год — без сбоя', () => {
+    expect(text(weekly, '2027-01-01')).toBe('новая серия сегодня')
+    expect(text(weekly, '2027-01-02')).toBe('вышла вчера, следующая в пятницу')
+  })
+
+  it('через перевод часов — день недели тот же', () => {
+    // Европа: 28 марта и 31 октября 2027 — сутки в 23 и 25 часов.
+    vi.stubEnv('TZ', 'Europe/Berlin')
+    expect(new Date(2027, 2, 27).getTimezoneOffset()).not.toBe(new Date(2027, 2, 29).getTimezoneOffset())
+    for (const [date, after] of [
+      ['2027-03-26', '2027-04-02'],
+      ['2027-10-29', '2027-11-05'],
+    ] as const) {
+      expect(text({ date, weekly: true }, addDays(after, -1))).toBe('новая серия завтра')
+      expect(text({ date, weekly: true }, after)).toBe('новая серия сегодня')
+      expect(text({ date, weekly: true }, addDays(after, 1))).toBe('вышла вчера, следующая в пятницу')
+    }
+  })
+
+  it('последняя серия при `count`: «вышла» — неделю, дальше молчит', () => {
+    const three = { ...weekly, count: 3 }
+    expect(text(three, '2027-01-02')).toBe('вышла вчера, следующая в пятницу')
+    expect(text(three, '2027-01-08')).toBe('новая серия сегодня')
+    expect(text(three, '2027-01-09')).toBe('вышла вчера')
+    expect(text(three, '2027-01-11')).toBe('вышла 3 дня назад')
+    expect(text(three, '2027-01-15')).toBe('вышла 7 дней назад')
+    expect(text(three, '2027-01-16')).toBeNull()
+    expect(text({ ...weekly, count: 1 }, '2026-12-26')).toBe('вышла вчера')
+  })
+
+  it('без `count` живёт сезон, потом спрашивает', () => {
+    const last = addDays(weekly.date, 7 * (SEASON_WEEKS - 1))
+    expect(text(weekly, addDays(last, -1))).toBe('новая серия завтра')
+    expect(text(weekly, last)).toBe('новая серия сегодня')
+    // Следующую уже не обещает: через день расписание могло бы кончиться.
+    expect(text(weekly, addDays(last, 1))).toBe('вышла вчера')
+    expect(text(weekly, addDays(last, 6))).toBe('вышла 6 дней назад')
+    expect(releaseState(entry(weekly), addDays(last, 7))).toEqual({ kind: 'over' })
+    expect(text(weekly, addDays(last, 400))).toBe('расписание кончилось — обновить?')
+  })
+
+  it('число серий больше сезона — расписание живёт дольше сезона', () => {
+    const long = { ...weekly, count: 30 }
+    expect(text(long, addDays(weekly.date, 7 * SEASON_WEEKS))).toBe('новая серия сегодня')
+  })
+})
+
+describe('одна дата', () => {
+  const once = { date: '2027-04-12' }
+
+  it('впереди: дата, ближе недели — день недели, завтра, сегодня', () => {
+    expect(text(once, DAY)).toBe('выходит 12 апреля 2027')
+    expect(text(once, '2027-01-01')).toBe('выходит 12 апреля')
+    expect(text(once, '2027-04-05')).toBe('выходит 12 апреля')
+    expect(text(once, '2027-04-06')).toBe('выходит в понедельник')
+    expect(text(once, '2027-04-11')).toBe('выходит завтра')
+    expect(text(once, '2027-04-12')).toBe('выходит сегодня')
+  })
+
+  it('позади: 1 и 7 дней — «вышла», на восьмой молчит', () => {
+    expect(RECENT_DAYS).toBe(7)
+    expect(text(once, '2027-04-13')).toBe('вышла вчера')
+    expect(text(once, '2027-04-14')).toBe('вышла 2 дня назад')
+    expect(text(once, '2027-04-19')).toBe('вышла 7 дней назад')
+    expect(text(once, '2027-04-20')).toBeNull()
+  })
+
+  it('месяц без дня: пока не кончился — «выходит в», «вышла» не говорится', () => {
+    const month = { date: '2027-04' }
+    expect(text(month, DAY)).toBe('выходит в апреле 2027')
+    expect(text(month, '2027-01-01')).toBe('выходит в апреле')
+    expect(text(month, '2027-04-30')).toBe('выходит в апреле')
+    expect(text(month, '2027-05-01')).toBeNull()
+  })
+})
+
+describe('кто показывает и что поле переживает', () => {
+  const weekly = { date: '2026-12-25', weekly: true }
+
+  it('«к просмотру» — как «смотрю»; законченное, удалённое и без поля — ничего', () => {
+    expect(text(weekly, DAY, { status: 'planned', start: null })).toBe('новая серия завтра')
+    expect(text(weekly, DAY, { status: 'done' })).toBeNull()
+    expect(text(weekly, DAY, { status: 'dropped' })).toBeNull()
+    expect(text(weekly, DAY, { deleted: true })).toBeNull()
+    expect(text(undefined, DAY)).toBeNull()
+  })
+
+  it('«Досмотрел», «Бросил», «Отменить», «Начал» и правка названия поле не трогают', () => {
+    const before = entry(weekly)
+    for (const status of ['done', 'dropped'] as const) {
+      const closed = editedEntry(before, finishPatch(before, status, DAY))
+      expect(closed.release).toEqual(weekly)
+      expect(editedEntry(closed, reopenPatch({ end: null, score: null }, closed))).toEqual(before)
+    }
+    const planned = entry(weekly, { status: 'planned', start: null })
+    expect(editedEntry(planned, startPatch(planned, DAY)).release).toEqual(weekly)
+    expect(editedEntry(before, { title: 'Сёгун' })).toEqual({ ...before, title: 'Сёгун' })
+  })
+
+  it('правка расписания не трогает остального, «Убрать» — поля нет совсем', () => {
+    const before = entry(weekly)
+    expect(withRelease(before, { date: '2027-04' })).toEqual({ ...before, release: { date: '2027-04' } })
+    expect(withRelease(before, null)).toEqual(entry())
+    expect('release' in withRelease(before, null)).toBe(false)
+    expect(before.release).toEqual(weekly)
+  })
+})
+
+describe('кривое поле — как будто его нет', () => {
+  it.each([
+    ['null', null],
+    ['строка', 'по пятницам'],
+    ['число', 5],
+    ['список', ['2026-12-25']],
+    ['пустой объект', {}],
+    ['дата не строкой', { date: 20261225 }],
+    ['несуществующий день', { date: '2026-02-30' }],
+    ['тринадцатый месяц', { date: '2026-13' }],
+    ['каждую неделю без дня', { date: '2026-12', weekly: true }],
+    ['weekly не true', { date: '2026-12-25', weekly: 'да' }],
+    ['ноль серий', { date: '2026-12-25', weekly: true, count: 0 }],
+    ['полторы серии', { date: '2026-12-25', weekly: true, count: 1.5 }],
+    ['число серий строкой', { date: '2026-12-25', weekly: true, count: '12' }],
+  ])('%s', (_name, release) => {
+    expect(releaseOf(entry(release))).toBeNull()
+    expect(text(release, DAY)).toBeNull()
+  })
+
+  it('огромное число серий ничего не роняет', () => {
+    const release = { date: '2026-12-25', weekly: true, count: Number.MAX_SAFE_INTEGER }
+    expect(text(release, '2030-01-01')).toMatch(/^новая серия/)
+  })
+})
+
+describe('ввод', () => {
+  it('тап по дню недели — каждую неделю с ближайшего', () => {
+    expect(weeklyFrom(null, FRIDAY, DAY)).toEqual({ date: '2026-12-25', weekly: true })
+    expect(weeklyFrom(null, FRIDAY, '2026-12-25')).toEqual({ date: '2026-12-25', weekly: true })
+  })
+
+  it('названа дата впереди — с неё; прошедшая не в счёт', () => {
+    expect(weeklyFrom({ date: '2027-04-12' }, 0, DAY).date).toBe('2027-04-12')
+    expect(weeklyFrom({ date: '2027-04-12' }, FRIDAY, DAY).date).toBe('2027-04-16')
+    expect(weeklyFrom({ date: '2027-04' }, FRIDAY, DAY).date).toBe('2027-04-02')
+    expect(weeklyFrom({ date: '2026-12' }, FRIDAY, DAY).date).toBe('2026-12-25')
+    expect(weeklyFrom({ date: '2026-11-01' }, FRIDAY, DAY).date).toBe('2026-12-25')
+  })
+
+  it('ошибся днём недели — следующий тап ставит нужный в ту же неделю', () => {
+    const wrong = weeklyFrom(null, FRIDAY, DAY)
+    expect(weeklyFrom(wrong, 3, DAY).date).toBe(DAY)
+    const april = weeklyFrom({ date: '2027-04-12' }, 1, DAY)
+    expect(april.date).toBe('2027-04-13')
+    expect(weeklyFrom(april, 0, DAY).date).toBe('2027-04-12')
+  })
+
+  it('сменили день недели — число серий становится оставшимся', () => {
+    const current: Release = { date: '2026-12-04', weekly: true, count: 12 }
+    // 4, 11 и 18 декабря вышли, осталось девять.
+    expect(weeklyFrom(current, 5, DAY)).toEqual({ date: '2026-12-26', weekly: true, count: 9 })
+    // Сегодняшняя ещё не в счёт вышедших.
+    expect(weeklyFrom(current, FRIDAY, '2026-12-25')).toEqual({ date: '2026-12-25', weekly: true, count: 9 })
+    expect(weeklyFrom({ ...current, count: 3 }, FRIDAY, DAY)).toEqual({ date: '2026-12-25', weekly: true })
+  })
+
+  it('число серий меняется, не трогая день; пустое — убирается', () => {
+    const current: Release = { date: '2026-12-04', weekly: true, count: 12 }
+    expect(withCount(current, 8)).toEqual({ ...current, count: 8 })
+    expect(withCount(current, null)).toEqual({ date: '2026-12-04', weekly: true })
+  })
+
+  it('число серий — целое от одной', () => {
+    for (const good of ['12', ' 12 ', '12 серий']) expect(parseCount(good)).toBe(12)
+    expect(parseCount('1')).toBe(1)
+    expect(parseCount('')).toBeNull()
+    expect(parseCount('  ')).toBeNull()
+    for (const bad of ['0', '-3', '1,5', '12/24', 'много', '99999999999999999999']) {
+      expect(parseCount(bad)).toBe('bad')
+    }
+  })
+})

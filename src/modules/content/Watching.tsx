@@ -4,8 +4,9 @@ import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, staleDays, watching, watchingWith } from './content.ts'
-import { entryText, reasonText, staleText } from './labels.ts'
+import { entryText, reasonText, releaseText, staleText } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
+import { releaseState } from './release.ts'
 import { useClosedHere } from './useClosedHere.ts'
 import { useContent, type Content } from './useContent.ts'
 
@@ -104,11 +105,16 @@ export function Watching() {
           }
 
           const stale = staleDays(entry, day)
+          const release = releaseState(entry, day)
           return (
             <li className="watch__row" key={entry.id}>
               <div className="watch__line">
                 <div className="watch__main">
                   {title}
+                  {/* Кончившееся расписание здесь молчит: обновляют его в карточке (Р-109). */}
+                  {release !== null && release.kind !== 'over' && (
+                    <span className="release-line">{releaseText(release, day)}</span>
+                  )}
                   <span className="muted">{entryText(entry)}</span>
                   {stale !== null && <span className="error">{staleText(stale)} — ещё смотришь?</span>}
                 </div>

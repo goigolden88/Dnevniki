@@ -1980,6 +1980,7 @@ async function scenario() {
   await closedScenario()
   await scoreScenario()
   await suggestScenario()
+  await releaseScenario()
   await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
@@ -2396,6 +2397,130 @@ async function suggestScenario() {
     '«Сейчас»: «смотрю» не пусто или стоит «Отменить» — строки нет, вернулся — есть — Р-108',
     busy === null && held === null && undo && again?.length === 1 && again[0].title !== begun,
     `смотрел — ${JSON.stringify(busy)}; с «Отменить» — ${JSON.stringify(held)}; вернулся — ${JSON.stringify(again)}`,
+  )
+}
+
+/**
+ * «Когда выходит» (Р-109): «Пт» в карточке — строка на «Сейчас»; после
+ * «Досмотрел» её нет, после «Отменить» — есть; непонятое число серий не
+ * пишется; правка названия расписание не трогает, расписание — остальное;
+ * «Убрать» стирает поле. У «к просмотру» первой стоит дата.
+ *
+ * «Смотрю» после себя оставляет пустым.
+ */
+async function releaseScenario() {
+  const base = { type: 'series', end: null, score: null, updatedAt: new Date().toISOString() }
+  await restore('release.json', {
+    content: [
+      { id: 'out-1', title: 'Проба выхода', ...base, status: 'active', start: '2026-02', comment: 'цел' },
+      { id: 'out-2', title: 'Проба премьеры', ...base, status: 'planned', start: null },
+    ],
+  })
+  const saved = (id) => stored('content', 'id', id)
+  const row = (title) => `[...document.querySelectorAll('li')]
+    .find((li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  const line = (title) => act(`return ${row(title)}?.querySelector('.release-line')?.textContent.trim() ?? null`)
+  /** Кнопка в строке или карточке; тап раньше полусекунды не считается (Р-104). */
+  const press = async (title, label) => {
+    await act(`const button = [...(${row(title)}?.querySelectorAll('button') ?? [])]
+        .find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}» у «${title}»`)})
+      button.click()`)
+    await sleep(700)
+  }
+
+  // ─ День недели: тап — и записано
+  await go('/content?open=out-1')
+  await press('Проба выхода', 'Когда выходит')
+  await press('Проба выхода', 'Пт')
+  const friday = await run(`(() => {
+    const d = new Date()
+    const left = (5 - d.getDay() + 7) % 7
+    d.setDate(d.getDate() + left)
+    const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+    return { day, text: 'новая серия ' + (left === 0 ? 'сегодня' : left === 1 ? 'завтра' : 'в пятницу') }
+  })()`)
+  const tapped = await saved('out-1')
+  const inCard = await line('Проба выхода')
+  await go('/')
+  const onToday = await line('Проба выхода')
+  check(
+    '«Пт» в карточке — каждую неделю с ближайшей пятницы, строка в карточке и на «Сейчас» — Р-109',
+    JSON.stringify(tapped?.release) === JSON.stringify({ date: friday.day, weekly: true }) &&
+      tapped?.comment === 'цел' &&
+      inCard === friday.text &&
+      onToday === friday.text,
+    `${JSON.stringify(tapped?.release)}; карточка «${inCard}», «Сейчас» «${onToday}», ждали «${friday.text}»`,
+  )
+
+  await press('Проба выхода', 'Досмотрел')
+  const closed = await line('Проба выхода')
+  const kept = (await saved('out-1'))?.release
+  await press('Проба выхода', 'Отменить')
+  const undone = await line('Проба выхода')
+  check(
+    'после «Досмотрел» строки о выходе нет, после «Отменить» — есть — Р-109',
+    closed === null && kept?.date === friday.day && undone === friday.text,
+    `после «Досмотрел» «${closed}», в записи ${JSON.stringify(kept)}; после «Отменить» «${undone}»`,
+  )
+
+  // ─ Число серий
+  const count = `document.querySelector('.release input[inputmode="numeric"]')`
+  await go('/content?open=out-1')
+  await press('Проба выхода', 'Когда выходит')
+  await act(`set(${count}, 'полсезона')`)
+  await press('Проба выхода', 'Записать')
+  const note = await act(`return { note: document.querySelector('.release .field__error')?.textContent ?? null, typed: ${count}.value }`)
+  const refused = (await saved('out-1'))?.release
+  await act(`set(${count}, '12')`)
+  await press('Проба выхода', 'Записать')
+  const counted = (await saved('out-1'))?.release
+  check(
+    '«Сколько серий»: не понято — замечание, введённое на месте, записи нет; «12» — записано — Р-109',
+    note?.note?.includes('целое число') &&
+      note.typed === 'полсезона' &&
+      refused?.count === undefined &&
+      counted?.count === 12 &&
+      counted?.date === friday.day,
+    `${JSON.stringify(note)}; ${JSON.stringify(refused)}; ${JSON.stringify(counted)}`,
+  )
+
+  // ─ Правка названия, «Убрать»
+  await press('Проба выхода', 'Правка')
+  await act(`set(${fieldOf('Название')}, 'Проба выхода 2')`)
+  await act(`byText('button', 'Сохранить').click()`)
+  await sleep(700)
+  const renamed = await saved('out-1')
+  await press('Проба выхода 2', 'Убрать')
+  const removed = await saved('out-1')
+  check(
+    'правка названия расписание не трогает; «Убрать» — поля нет, остальное цело — Р-109',
+    renamed?.title === 'Проба выхода 2' &&
+      renamed?.release?.count === 12 &&
+      removed !== null &&
+      !('release' in removed) &&
+      removed.comment === 'цел' &&
+      removed.status === 'active',
+    `${JSON.stringify(renamed)}; ${JSON.stringify(removed)}`,
+  )
+  await press('Проба выхода 2', 'Досмотрел')
+
+  // ─ «К просмотру»: первой — дата; только месяц — без дня
+  await go('/content?open=out-2')
+  await press('Проба премьеры', 'Когда выходит')
+  const first = await act(`return document.querySelector('.release > *')?.className ?? null`)
+  await press('Проба премьеры', 'Только месяц')
+  const nextYear = new Date().getFullYear() + 1
+  await act(`set(document.querySelector('.release input[type=month]'), '${nextYear}-04')`)
+  await press('Проба премьеры', 'Записать дату')
+  const premiere = (await saved('out-2'))?.release
+  const planned = await line('Проба премьеры')
+  check(
+    '«К просмотру»: первой — дата, месяц без дня — «выходит в апреле» — Р-109',
+    first === 'release__date' &&
+      JSON.stringify(premiere) === JSON.stringify({ date: `${nextYear}-04` }) &&
+      planned === `выходит в апреле ${nextYear}`,
+    `первым «${first}»; ${JSON.stringify(premiere)}; «${planned}»`,
   )
 }
 
