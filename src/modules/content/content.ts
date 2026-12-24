@@ -36,7 +36,7 @@ import { normalize } from '../../shared/core/feed.ts'
 import { ulidTime } from '../../shared/core/id.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { changedFields } from '../../ui/edits.ts'
-import { aheadDay, lastReleased } from './release.ts'
+import { aheadDay, lastReleased, type Dates } from './release.ts'
 
 export type EntryType = ContentEntry['type']
 export type EntryStatus = ContentEntry['status']
@@ -288,16 +288,18 @@ export function lastSign(entry: ContentEntry): DateStr | null {
  *
  * Впереди есть серия — тоже null: смотреть ещё нечего, и тишина законная.
  * Серии кончились — отсчёт от последней, если она позже остального (Р-110).
+ * `dates` — найденные даты устройства (Р-111); без них — по введённым.
  */
 export function staleDays(
   entry: ContentEntry,
   today: DateStr,
   after: number = staleAfter(entry.type),
+  dates?: Dates,
 ): number | null {
   if (entry.deleted || entry.status !== 'active') return null
-  if (aheadDay(entry, today) !== null) return null
+  if (aheadDay(entry, today, dates) !== null) return null
   const own = lastSign(entry)
-  const out = lastReleased(entry, today)
+  const out = lastReleased(entry, today, dates)
   const sign = out !== null && (own === null || out > own) ? out : own
   if (sign === null) return null
   const quiet = daysBetween(sign, today)
@@ -307,10 +309,10 @@ export function staleDays(
 export type Stale = { entry: ContentEntry; days: number }
 
 /** Записи, о которых пора спросить, — самые давние первыми. */
-export function staleWatching(entries: readonly ContentEntry[], today: DateStr): Stale[] {
+export function staleWatching(entries: readonly ContentEntry[], today: DateStr, dates?: Dates): Stale[] {
   const stale: Stale[] = []
   for (const entry of live(entries)) {
-    const days = staleDays(entry, today)
+    const days = staleDays(entry, today, staleAfter(entry.type), dates)
     if (days !== null) stale.push({ entry, days })
   }
   return stale.sort((a, b) => b.days - a.days)
@@ -331,8 +333,9 @@ export function finishPatch(
   entry: ContentEntry,
   status: 'done' | 'dropped',
   today: DateStr,
+  dates?: Dates,
 ): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'end'>> {
-  if (status === 'done' && staleDays(entry, today, END_UNKNOWN_DAYS) !== null) return { status }
+  if (status === 'done' && staleDays(entry, today, END_UNKNOWN_DAYS, dates) !== null) return { status }
   return { status, end: today }
 }
 

@@ -33,8 +33,10 @@ import {
   type Stale,
   type TypeCount,
 } from './content.ts'
-import type { Reason } from './reasons.ts'
-import { weekdayOf, type ReleaseState } from './release.ts'
+import { isLiked, type Known } from './found.ts'
+import { LIKED_FROM, type Reason } from './reasons.ts'
+import { isFound, weekdayOf, type FoundEpisode, type ReleaseState } from './release.ts'
+import { TVMAZE_HOST, type Show } from './tvmaze.ts'
 
 /**
  * Шесть типов из модели. Порядок — тот, в котором они предлагаются
@@ -315,11 +317,25 @@ function whenText(date: DateStr, day: DateStr): string {
   return (left < WEEKDAYS.length ? WEEKDAYS[weekdayOf(date)]?.on : undefined) ?? dayText(date, day)
 }
 
+/** «5-я серия», а первая в сезоне — «2-й сезон» (Р-111). Null — номера нет. */
+function episodeText(episode: FoundEpisode | undefined): string | null {
+  if (episode === undefined || episode.number === null) return null
+  if (isPremiere(episode)) return `${episode.season}-й сезон`
+  return `${episode.number}-я серия`
+}
+
+/** Первая серия сезона, номер которого известен. */
+function isPremiere(episode: FoundEpisode): boolean {
+  return episode.number === 1 && episode.season !== null
+}
+
 /** Строка о выходе — в карточке и на «Сейчас». `day` — сегодня. */
 export function releaseText(state: ReleaseState, day: DateStr): string {
   switch (state.kind) {
     case 'ahead': {
       const when = whenText(state.date, day)
+      const which = episodeText(state.episode)
+      if (which !== null) return `${state.cameYesterday ? 'вышла вчера, ' : ''}${which} — ${when}`
       if (state.cameYesterday) return `вышла вчера, следующая ${when}`
       return state.weekly ? `новая серия ${when}` : `выходит ${when}`
     }
@@ -328,11 +344,51 @@ export function releaseText(state: ReleaseState, day: DateStr): string {
       const name = MONTHS_IN[Number(month) - 1]
       return `выходит в ${name}${year === day.slice(0, 4) ? '' : ` ${year}`}`
     }
-    case 'out':
-      return state.days === 1 ? 'вышла вчера' : `вышла ${days(state.days)} назад`
+    case 'out': {
+      const when = state.days === 1 ? 'вчера' : `${days(state.days)} назад`
+      const which = episodeText(state.episode)
+      if (state.episode !== undefined && isPremiere(state.episode)) return `${which} вышел ${when}`
+      return which === null ? `вышла ${when}` : `${which} вышла ${when}`
+    }
     case 'over':
       return 'расписание кончилось — обновить?'
   }
+}
+
+// ─── «Найти дату выхода» (Р-111) ───────────────────────────────────────────
+
+/** Что уйдёт в сеть — рядом с кнопкой, до первой отправки. */
+export const FIND_PRIVACY = `Название уйдёт на ${TVMAZE_HOST}. Больше ничего`
+
+/** Не нашлось — обычный исход: русские названия база знает плохо. */
+export const FIND_NOTHING = 'Не нашлось. Попробуй оригинальное название или впиши день сам'
+
+/** Нет сети, долго молчит, отказала или ответила непонятно. */
+export const FIND_FAILED = 'База не ответила, попробуй позже'
+
+/** Запрос пустой — отправлять нечего. */
+export const FIND_EMPTY = 'Впиши название'
+
+/** Приметы найденного: «2023 · Япония · идёт». Нет страны — канал. */
+export function showText(show: Show): string {
+  const where =
+    show.country === null ? show.channel : new Intl.DisplayNames('ru', { type: 'region' }).of(show.country)
+  const running = show.running === null ? null : show.running ? 'идёт' : 'закончен'
+  return [show.year, where, running].filter(Boolean).join(' · ')
+}
+
+/**
+ * Почему у привязанной записи нет найденной даты — или почему она не видна.
+ * Пусто — дата на месте.
+ */
+export function linkedNote(entry: ContentEntry, known: Known | undefined, state: ReleaseState | null): string {
+  if (isFound(state)) return ''
+  if (state !== null && state.kind !== 'over') return 'Показана дата, введённая руками: она главнее найденной.'
+  if (entry.status === 'done' && !isLiked(entry)) {
+    return `О новом сезоне просмотренного приложение скажет, если оценка от ${LIKED_FROM}.`
+  }
+  if (known === undefined) return 'Дат пока нет: придут, когда база ответит.'
+  return entry.status === 'done' ? 'О новом сезоне база пока не знает.' : 'Дня следующей серии база пока не знает.'
 }
 
 /** Замечание под числом серий, которое не удалось прочитать. */

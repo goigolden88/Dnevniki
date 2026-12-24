@@ -150,6 +150,12 @@ function check(what, passed, seen = '') {
 /** Сколько запросов к api.github.com увидела вкладка. */
 let githubHits = 0
 
+/** Запросы страницы к TVmaze (Р-111). Наружу они не уходят: отвечает прогон. */
+const datesAsked = []
+
+/** Что ответить на запрос к TVmaze: код и тело. Меняет сценарий поиска. */
+let datesReply = () => ({ status: 200, body: [] })
+
 let socket
 let seq = 0
 const waiting = new Map()
@@ -179,6 +185,22 @@ function connect(url) {
     // запросы к GitHub — их не должно быть ни одного (Я-44 «FamilyCore»).
     if (message.method === 'Network.requestWillBeSent' && message.params.request.url.includes('api.github.com')) {
       githubHits++
+    }
+
+    // Перехвачены только адреса базы дат — `Fetch.enable` в начале сценария.
+    if (message.method === 'Fetch.requestPaused') {
+      const { requestId, request } = message.params
+      datesAsked.push(request)
+      const { status, body } = datesReply(request.url)
+      void send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: status,
+        responseHeaders: [
+          { name: 'Access-Control-Allow-Origin', value: '*' },
+          { name: 'Content-Type', value: 'application/json' },
+        ],
+        body: Buffer.from(JSON.stringify(body)).toString('base64'),
+      })
     }
   }
 
@@ -379,6 +401,8 @@ const fieldOf = (name) => `[...document.querySelectorAll('form .field')]
 async function scenario() {
   await send('Runtime.enable')
   await send('Page.enable')
+  // База дат — подставная с первой загрузки: настоящую прогон не зовёт (Р-111).
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*api.tvmaze.com*' }] })
   // Скачанное — во временный профиль, который удаляется после прогона.
   // Без этого безголовый Chrome клал выгрузку markdown в «Загрузки» человека.
   await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile })
@@ -1982,6 +2006,7 @@ async function scenario() {
   await scoreScenario()
   await suggestScenario()
   await releaseScenario()
+  await findScenario()
   await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
@@ -2568,6 +2593,159 @@ async function releaseScenario() {
 }
 
 /**
+ * «Найти дату выхода» (Р-111) на подставной базе: найти → выбрать → строка
+ * с номером серии в карточке и на «Сейчас»; новый сезон просмотренного —
+ * в «Выходит»; в записи только связь, «Отвязать» её убирает; в сеть уходит
+ * только название и номер; после 429 — ни запроса.
+ *
+ * «Смотрю» после себя оставляет пустым.
+ */
+async function findScenario() {
+  /** Тот же час через столько дней — серия выйдет в этот день по часам машины. */
+  const inDays = (days) => {
+    const at = new Date()
+    at.setDate(at.getDate() + days)
+    return at.toISOString()
+  }
+  const show = (id, name, over) => ({ id, name, premiered: '2023-09-29', status: 'Running', network: null, ...over })
+  const japan = { network: { name: 'NTV', country: { name: 'Japan', code: 'JP' } } }
+  const embedded = {
+    901: { nextepisode: { season: 1, number: 5, airstamp: inDays(1) }, previousepisode: { season: 1, number: 4, airstamp: inDays(-6) } },
+    902: { nextepisode: { season: 2, number: 1, airstamp: inDays(20) } },
+  }
+  datesReply = (url) => {
+    const id = /\/shows\/(\d+)\?/.exec(url)?.[1]
+    if (id) return { status: 200, body: { ...show(Number(id), `Show ${id}`), _embedded: embedded[id] } }
+    if (url.includes('Nothing')) return { status: 200, body: [] }
+    return {
+      status: 200,
+      body: [{ show: show(901, 'Find Probe', japan) }, { show: show(903, 'Find Probe: Old', { status: 'Ended' }) }],
+    }
+  }
+
+  const base = { type: 'series', end: null, updatedAt: new Date().toISOString() }
+  const askedBefore = datesAsked.length
+  await restore('find.json', {
+    content: [
+      { id: 'find-1', title: 'Проба поиска', titleOrig: 'Find Probe', ...base, status: 'active', start: '2026-02', score: null, comment: 'цел' },
+      { id: 'find-2', title: 'Проба сезона', ...base, type: 'anime', status: 'done', start: '2026-01', score: 9, ext: { source: 'tvmaze', id: '902' } },
+    ],
+  })
+  const saved = () => stored('content', 'id', 'find-1')
+  const card = (title) => `[...document.querySelectorAll('li')]
+    .find((li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  const textOf = (title) => act(`return ${card(title)}?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  /** Тап раньше полусекунды не считается (Р-104). */
+  const press = async (label) => {
+    await act(`const button = [...(${card('Проба поиска')}?.querySelectorAll('button') ?? [])]
+        .find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}»`)})
+      button.click()`)
+    await sleep(800)
+  }
+  const field = `document.querySelector('.find input')`
+
+  // ─ Найти: поле заполнено, что уйдёт — сказано, выбирает человек
+  await go('/content?open=find-1')
+  await press('Когда выходит')
+  await press('Найти дату выхода')
+  const before = { value: await run(`${field}?.value`), text: await textOf('Проба поиска') }
+  const searches = () => datesAsked.slice(askedBefore).filter(({ url }) => url.includes('/search/'))
+  const early = searches().length
+  await act(`byText('.find form button', 'Найти').click()`)
+  await sleep(800)
+  const options = await run(`[...document.querySelectorAll('.find__item')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim())`)
+  const untouched = await saved()
+  check(
+    '«Найти дату выхода»: в поле оригинальное название, до отправки сказано, что уйдёт; найденное с приметами — Р-111',
+    before.value === 'Find Probe' &&
+      has(before.text, 'Название уйдёт на tvmaze.com. Больше ничего.') &&
+      early === 0 &&
+      JSON.stringify(options) === JSON.stringify(['Find Probe 2023 · Япония · идёт', 'Find Probe: Old 2023 · закончен']) &&
+      !('ext' in untouched),
+    `в поле «${before.value}»; запросов до отправки ${early}; ${JSON.stringify(options)}`,
+  )
+
+  // ─ Выбрать: строка с номером серии, в записи — только связь
+  await press('Find Probe')
+  await sleep(700)
+  const linked = await saved()
+  const inCard = await textOf('Проба поиска')
+  const source = await run(`document.querySelector('.release-source')?.href ?? null`)
+  const { ext, updatedAt, ...rest } = linked
+  const { updatedAt: _, ...plain } = untouched
+  check(
+    'выбрал — «5-я серия — завтра» и источник; в записи прибавилась только связь — Р-111',
+    has(inCard, '5-я серия — завтра') &&
+      has(inCard, 'Даты: TVmaze') &&
+      source === 'https://www.tvmaze.com/shows/901' &&
+      JSON.stringify(ext) === JSON.stringify({ source: 'tvmaze', id: '901' }) &&
+      JSON.stringify(rest) === JSON.stringify(plain),
+    `${inCard.slice(0, 90)}; ${source}; ${JSON.stringify(linked)}`,
+  )
+
+  // ─ «Сейчас»: и та же строка, и новый сезон просмотренного — без «Начал»
+  await send('Page.reload')
+  await sleep(1500)
+  await go('/')
+  const now = await textOf('Проба поиска')
+  const season = await textOf('Проба сезона')
+  const again = await saved()
+  check(
+    '«Сейчас»: серия — в «Смотрю сейчас», новый сезон оценённого — в «Выходит», без «Начал» — Р-111',
+    has(now, '5-я серия — завтра') && has(season, 'Проба сезона 2-й сезон — ') && !has(season, 'Начал'),
+    `${now}; ${season}`,
+  )
+
+  // ─ Что ушло: одно название, по разу на номер; ни cookie, ни адреса страницы
+  const asked = datesAsked.slice(askedBefore)
+  const urls = asked.map(({ url }) => url.replace('https://api.tvmaze.com', ''))
+  const embed = '?embed[]=nextepisode&embed[]=previousepisode'
+  const headers = asked.flatMap(({ headers }) => Object.keys(headers)).map((name) => name.toLowerCase())
+  check(
+    'в сеть ушли только название и номера, по разу; обновление запись не правит — Р-111',
+    JSON.stringify([...urls].sort()) ===
+      JSON.stringify(['/search/shows?q=Find%20Probe', `/shows/901${embed}`, `/shows/902${embed}`]) &&
+      !headers.includes('cookie') &&
+      !headers.includes('referer') &&
+      again.updatedAt === updatedAt,
+    `${urls.join(', ')}; заголовки: ${[...new Set(headers)].join(', ')}`,
+  )
+
+  // ─ «Отвязать», не нашлось, 429
+  await go('/content?open=find-1')
+  await press('Когда выходит')
+  await press('Отвязать')
+  const unlinked = await saved()
+  const afterUnlink = await textOf('Проба поиска')
+  await press('Найти дату выхода')
+  const search = async (query) => {
+    await act(`set(${field}, ${JSON.stringify(query)})`)
+    await sleep(200)
+    await act(`byText('.find form button', 'Найти').click()`)
+    await sleep(800)
+    return textOf('Проба поиска')
+  }
+  const nothing = await search('Nothing')
+  datesReply = () => ({ status: 429, body: {} })
+  const limited = await search('Find')
+  const askedAt429 = datesAsked.length
+  const after429 = await search('Find Probe')
+  const { updatedAt: __, ...left } = unlinked
+  check(
+    '«Отвязать» — связи и даты нет, остальное цело; «Не нашлось»; после 429 — ни запроса — Р-111',
+    JSON.stringify(left) === JSON.stringify(plain) &&
+      !has(afterUnlink, 'серия —') &&
+      has(nothing, 'Не нашлось. Попробуй оригинальное название или впиши день сам') &&
+      has(limited, 'База не ответила, попробуй позже') &&
+      has(after429, 'База не ответила, попробуй позже') &&
+      datesAsked.length === askedAt429,
+    `${JSON.stringify(unlinked)}; ${line(nothing, 'Не нашлось')}; после 429 запросов ${datesAsked.length - askedAt429}`,
+  )
+  await press('Досмотрел')
+}
+
+/**
  * «Отметить», быстрая кнопка, «Выздоровел»: второй тап вдогонку не задевает
  * ни соседа, ни только что поставленное; после полуночи — новый день, и на
  * нетронутом экране, и в записи.
@@ -2795,6 +2973,7 @@ async function demoScenario() {
   await unfold('Демо-данные')
   // Счёт — с нажатия: перезагрузка в демо тоже не должна звать GitHub.
   const hitsBefore = githubHits
+  const datesBefore = datesAsked.length
   await act(`window.confirm = (text) => { localStorage.setItem('smokeEnterAsked', text); return true }; byText('button', 'Открыть демо')?.click()`)
   await sleep(2500)
   check('«Открыть демо» в настройках спрашивает — Я-46 «FamilyCore»', String(await run(`localStorage.getItem('smokeEnterAsked')`)).includes('сотрётся при выходе'))
@@ -2857,6 +3036,7 @@ async function demoScenario() {
     line(settings, 'демо'),
   )
   check('в демо ни одного запроса к GitHub — Я-44 «FamilyCore»', githubHits === hitsBefore, `запросов ${githubHits - hitsBefore}`)
+  check('в демо ни одного запроса к TVmaze — Р-111', datesAsked.length === datesBefore, `запросов ${datesAsked.length - datesBefore}`)
 
   await act(`window.confirm = () => false; document.querySelector('.demo-bar__leave')?.click()`)
   await sleep(700)

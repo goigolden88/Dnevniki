@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { today } from '../../shared/core/dates.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
-import { isFinished, scoreOf, staleDays } from './content.ts'
+import { isFinished, scoreOf, staleAfter, staleDays } from './content.ts'
 import { entryText, releaseText, staleText, statusLabel } from './labels.ts'
 import { EntryForm } from './EntryForm.tsx'
-import { awaitsRelease, releaseState } from './release.ts'
+import { FindDate } from './FindDate.tsx'
+import { canFind, linkOf } from './found.ts'
+import { awaitsRelease, isFound, releaseState } from './release.ts'
 import { ReleaseForm } from './ReleaseForm.tsx'
 import { ScoreRow } from './ScoreRow.tsx'
+import { showPage } from './tvmaze.ts'
 import type { ClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
@@ -83,8 +86,10 @@ export function EntryCard({
     void content.rateEntry(entry.id, score)
   }
   const day = today()
-  const stale = staleDays(entry, day)
-  const release = releaseState(entry, day)
+  const stale = staleDays(entry, day, staleAfter(entry.type), content.dates)
+  const release = releaseState(entry, day, content.dates)
+  const link = linkOf(entry)
+  const hasRelease = awaitsRelease(entry) || canFind(entry)
   const card = useRef<HTMLLIElement>(null)
   const openEntry = useOpenEntry()
 
@@ -100,8 +105,9 @@ export function EntryCard({
   // блок — форма закрылась бы вместе с набранным.
   // То же у «к просмотру» с раскрытым «Когда выходит»: дата меняет место
   // в списке (Р-110), и карточка уехала бы из-под пальца посреди ввода.
+  // И у законченного: «Без оценки» стоит по времени правки, а связь — правка.
   const { pin } = content
-  const still = editing || (open && releasing && entry.status === 'planned')
+  const still = editing || (open && releasing && entry.status !== 'active')
   useEffect(() => {
     if (still) return pin(placed)
     // Место — на момент открытия формы, а не каждой новой версии записи.
@@ -190,6 +196,12 @@ export function EntryCard({
               ) : (
                 release !== null && <span className="release-line">{releaseText(release, day)}</span>
               )}
+              {/* Источник называть обязывает лицензия базы, CC BY-SA (Р-111). */}
+              {link !== null && isFound(release) && (
+                <a className="release-source" href={showPage(link)} target="_blank" rel="noreferrer">
+                  Даты: TVmaze
+                </a>
+              )}
               <span className="cycle__status">{entryText(entry)}</span>
               {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
             </div>
@@ -243,7 +255,7 @@ export function EntryCard({
           )}
 
           <div className="row row--wrap row--end entry__links">
-            {awaitsRelease(entry) && (
+            {hasRelease && (
               <button
                 type="button"
                 className="link-btn"
@@ -268,6 +280,7 @@ export function EntryCard({
             </button>
           </div>
 
+          {releasing && canFind(entry) && <FindDate entry={entry} content={content} state={release} />}
           {releasing && awaitsRelease(entry) && (
             <ReleaseForm
               entry={entry}

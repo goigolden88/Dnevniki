@@ -3,7 +3,7 @@ import { today } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
-import { isFinished, staleDays, watching, watchingWith } from './content.ts'
+import { isFinished, staleAfter, staleDays,watching, watchingWith } from './content.ts'
 import { entryText, reasonText, releaseText, staleText } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
 import { releaseState } from './release.ts'
@@ -102,8 +102,8 @@ export function Watching({ content }: { content: Content }) {
             )
           }
 
-          const stale = staleDays(entry, day)
-          const release = releaseState(entry, day)
+          const stale = staleDays(entry, day, staleAfter(entry.type), content.dates)
+          const release = releaseState(entry, day, content.dates)
           return (
             <li className="watch__row" key={entry.id}>
               <div className="watch__line">

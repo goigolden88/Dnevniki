@@ -23,7 +23,9 @@ import {
   startPatch,
   type BeforeTap,
 } from './content.ts'
-import { withRelease, type Release } from './release.ts'
+import { datesFor, linkOf, withLink, type Known } from './found.ts'
+import { withRelease, type Dates, type Release } from './release.ts'
+import { foundDates, useFound } from './useFound.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -56,6 +58,12 @@ export type Content = {
   updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
   /** Когда выходит (Р-109): пишется только это поле, null — убрать. Сбой — исключением. */
   setRelease: (id: string, release: Release | null) => Promise<void>
+  /** Найденные даты привязанных записей — для `releaseState` и остального расчёта (Р-111). */
+  dates: Dates
+  /** Что база сказала о привязанном сериале. Undefined — не привязан или ещё не ответила. */
+  knownOf: (entry: ContentEntry) => Known | undefined
+  /** Привязать к сериалу базы (Р-111), null — отвязать: пишется только связь. Сбой — исключением. */
+  setLink: (id: string, show: string | null) => Promise<void>
   removeEntry: (id: string) => Promise<void>
   /** Начать смотреть: статус `active` и начало — сегодня, если его ещё нет (Р-107). */
   startEntry: (id: string) => Promise<void>
@@ -172,6 +180,10 @@ export function useContent(): Content {
 
   const live = useMemo(() => entries.filter((entry) => !entry.deleted), [entries])
 
+  const found = useFound()
+  const dates = useMemo(() => datesFor(live, found), [live, found])
+  const knownOf = useCallback((entry: ContentEntry) => found[linkOf(entry) ?? ''], [found])
+
   const [pinned, setPinned] = useState<ReadonlyMap<string, ContentEntry>>(new Map())
   const placed = useMemo(() => placedEntries(live, pinned), [live, pinned])
 
@@ -229,6 +241,14 @@ export function useContent(): Content {
     [saveEntry],
   )
 
+  const setLink = useCallback(
+    async (id: string, show: string | null) => {
+      await saveEntry(id, (current) => withLink(current, show))
+      if (show !== null) void foundDates.refresh()
+    },
+    [saveEntry],
+  )
+
   /** `updateEntry` с кнопки, а не из формы: сбой — строкой сверху экрана. */
   const patchEntry = useCallback(
     async (id: string, patch: Partial<EntryDraft>) => {
@@ -267,9 +287,9 @@ export function useContent(): Content {
   const closeEntry = useCallback(
     async (id: string, status: 'done' | 'dropped') => {
       const current = entries.find((each) => each.id === id)
-      if (current) await patchEntry(id, finishPatch(current, status, today()))
+      if (current) await patchEntry(id, finishPatch(current, status, today(), dates))
     },
-    [entries, patchEntry],
+    [entries, dates, patchEntry],
   )
 
   const finishEntry = useCallback(async (id: string) => closeEntry(id, 'done'), [closeEntry])
@@ -301,6 +321,9 @@ export function useContent(): Content {
     addEntry,
     updateEntry,
     setRelease,
+    dates,
+    knownOf,
+    setLink,
     removeEntry,
     startEntry,
     finishEntry,

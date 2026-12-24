@@ -192,6 +192,9 @@ const SCREENS = [
 /** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
 const BELL = 'settings-bell'
 
+/** «Найти дату выхода» на подставной базе: свой шаг, `visitFind`. */
+const FIND = 'content-find'
+
 /**
  * Сервер «Звонка» — настоящий, и снимкам к нему нельзя. Адрес закрыт у всего
  * браузера, а не у страницы: план досылает и работник, мимо её запретов.
@@ -306,6 +309,19 @@ function connect(url) {
     }
     if (method === 'Network.requestWillBeSent' && params.request.url.includes('api.github.com')) {
       problems.push(`${where}: запрос к GitHub — ${params.request.url}`)
+    }
+    if (method === 'Fetch.requestPaused') {
+      const { url } = params.request
+      if (!where.startsWith(FIND)) problems.push(`${where}: запрос к TVmaze — ${url}`)
+      void send('Fetch.fulfillRequest', {
+        requestId: params.requestId,
+        responseCode: 200,
+        responseHeaders: [
+          { name: 'Access-Control-Allow-Origin', value: '*' },
+          { name: 'Content-Type', value: 'application/json' },
+        ],
+        body: Buffer.from(JSON.stringify(datesReply(url))).toString('base64'),
+      })
     }
   }
 
@@ -436,7 +452,7 @@ function measure(width) {
   // карточки и всё, что в «Когда выходит» (Р-109).
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
-    '.entry__links button, .release button, .release input'
+    '.entry__links button, .release button, .release input, .find button, .find input, .release-source'
   for (const el of document.querySelectorAll(fingers)) {
     const short = 44 - el.getBoundingClientRect().height
     if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
@@ -561,7 +577,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)
@@ -599,6 +615,28 @@ async function walk(steps, expected) {
   if (!(await run(`Boolean(document.querySelector('${expected}'))`))) throw new Error(`после шагов нет ${expected}`)
 }
 
+/** Открытый экран: замер на всех ширинах, снимок — на своих. */
+async function frames(screen, view) {
+  for (const width of WIDTHS) {
+    await resize(width, 800)
+    for (const each of await onPage(measure, width)) violations.push({ screen, view, width, ...each })
+    for (const each of await measureLong(width)) {
+      violations.push({ screen, view: `${view}, длинные названия`, width, ...each })
+    }
+    if (!SHOT_WIDTHS[view].includes(width)) continue
+    const file = `${screen}-${view}-${width}.png`
+    files.push(`${file} — ${width}×${await shoot(file, width)}`)
+  }
+}
+
+async function darkFrame(screen) {
+  await theme('dark')
+  await resize(360, 800)
+  const file = `${screen}-dark-360.png`
+  files.push(`${file} — 360×${await shoot(file, 360)}`)
+  await theme('light')
+}
+
 async function visit(screen) {
   where = screen.name
   await resize(360, 800)
@@ -619,26 +657,10 @@ async function visit(screen) {
   for (const view of folds && !staged ? ['open', 'unfolded'] : ['open']) {
     where = `${screen.name}-${view}`
     if (view === 'unfolded') await unfoldAll()
-    for (const width of WIDTHS) {
-      await resize(width, 800)
-      for (const each of await onPage(measure, width)) violations.push({ screen: screen.name, view, width, ...each })
-      for (const each of await measureLong(width)) {
-        violations.push({ screen: screen.name, view: `${view}, длинные названия`, width, ...each })
-      }
-      if (!SHOT_WIDTHS[view].includes(width)) continue
-      const file = `${where}-${width}.png`
-      const height = await shoot(file, width)
-      files.push(`${file} — ${width}×${height}`)
-    }
+    await frames(screen.name, view)
   }
 
-  if (staged) {
-    await theme('dark')
-    await resize(360, 800)
-    const file = `${screen.name}-dark-360.png`
-    files.push(`${file} — 360×${await shoot(file, 360)}`)
-    await theme('light')
-  }
+  if (staged) await darkFrame(screen.name)
 
   if (screen.tap) {
     // Записи демо-базы общие на все экраны: остальные снимаются как были.
@@ -681,11 +703,102 @@ async function visitBell() {
   await send('Browser.resetPermissions')
 }
 
+/**
+ * Ответ подставной базы дат: настоящую снимки не зовут, как и прогон. Имена
+ * нарочно длинные — им переноситься по слову.
+ */
+function datesReply(url) {
+  const show = (id, name, over) => ({ id, name, premiered: '2023-09-29', status: 'Running', ...over })
+  const japan = { network: { name: 'NTV', country: { name: 'Japan', code: 'JP' } } }
+  const web = { webChannel: { name: 'YouTube', country: null } }
+  if (url.includes('/shows/901?')) {
+    const nextepisode = { season: 1, number: 5, airstamp: '2026-12-25T14:00:00+00:00' }
+    return { ...show(901, "Frieren: Beyond Journey's End"), _embedded: { nextepisode } }
+  }
+  if (url.includes('/shows/902?')) {
+    const nextepisode = { season: 2, number: 1, airstamp: '2027-01-12T14:00:00+00:00' }
+    return { ...show(902, 'Sousou no Frieren'), _embedded: { nextepisode } }
+  }
+  const first = url.includes('Frieren') ? 901 : 902
+  return [
+    show(first, "Frieren: Beyond Journey's End", japan),
+    show(904, 'Sousou no Frieren: The Magic That Makes You Say What You Are Thinking', web),
+    show(905, 'Frieden', { status: 'Ended', premiered: '2020-11-08', network: { country: { code: 'CH' } } }),
+  ].map((each) => ({ show: each }))
+}
+
+/**
+ * «Найти дату выхода» (Р-111). В демо поиска нет, поэтому — после него, на
+ * настоящей базе того же временного профиля: записи заводятся здесь же.
+ */
+async function visitFind() {
+  where = FIND
+  await send('Page.navigate', { url: 'about:blank' })
+  await send('Page.navigate', { url: `${app}#/content` })
+  await sleep(1000)
+  // Без признака демо открывается настоящая база.
+  await run(`localStorage.removeItem('dnevniki:demo')`)
+  await send('Page.reload')
+  await sleep(1000)
+  await resize(360, 800)
+
+  const fill = (title, orig, more) => `const form = document.querySelector('form')
+    const field = (name) => [...form.querySelectorAll('.field')]
+      .find((el) => el.querySelector('span')?.textContent.startsWith(name)).querySelector('input')
+    set(form.querySelector('input'), '${title}')
+    set(field('Оригинальное'), '${orig}')
+    ${more}`
+  const card = (title) => [`press('${title}')`, `press('Когда выходит')`, `press('Найти дату выхода')`]
+  const submit = `document.querySelector('.find form button').click()`
+
+  await walk(
+    [
+      `press('Добавить запись')`,
+      fill('Фрирен', 'Frieren', ''),
+      `press('Добавить')`,
+      ...card('Фрирен'),
+    ],
+    '.find form',
+  )
+  await frames(`${FIND}-ask`, 'open')
+  await darkFrame(`${FIND}-ask`)
+
+  await walk([submit], '.find__item')
+  await frames(`${FIND}-list`, 'open')
+  await darkFrame(`${FIND}-list`)
+
+  await walk([`document.querySelector('.find__item').click()`], '.release-source')
+  await frames(`${FIND}-linked`, 'open')
+  await darkFrame(`${FIND}-linked`)
+
+  // Новый сезон просмотренного — на «Сейчас», в «Выходит». Уход с экрана
+  // закрывает прежнюю карточку: кнопки ищутся по надписи, и нужна одна.
+  await walk(
+    [
+      `location.hash = '/'`,
+      `location.hash = '/content'`,
+      `press('Добавить запись')`,
+      `press('просмотрено', document.querySelector('form'))`,
+      fill('Магическая битва', 'Jujutsu', `set(form.querySelector('.score-input'), '9')`),
+      `press('Добавить')`,
+      ...card('Магическая битва'),
+      submit,
+      `document.querySelector('.find__item').click()`,
+      `location.hash = '/'`,
+    ],
+    '#root .watch__row .release-line',
+  )
+  await frames(`${FIND}-today`, 'open')
+  await darkFrame(`${FIND}-today`)
+}
+
 async function prepare() {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Network.enable')
   await send('Network.setBlockedURLs', { urls: ['*api.github.com*'] })
+  // База дат (Р-111) — подставная, отвечает `datesReply`.
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*api.tvmaze.com*' }] })
   await send('Emulation.setTimezoneOverride', { timezoneId: ZONE })
   await send('Emulation.setLocaleOverride', { locale: 'ru-RU' })
   await theme('light')
@@ -715,8 +828,9 @@ async function enterDemo() {
 const only = process.argv[2] ?? ''
 const chosen = SCREENS.filter((screen) => screen.name.startsWith(only))
 const withBell = BELL.startsWith(only)
-if (chosen.length === 0 && !withBell) {
-  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL].join(', ')}`)
+const withFind = FIND.startsWith(only)
+if (chosen.length === 0 && !withBell && !withFind) {
+  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL, FIND].join(', ')}`)
   process.exit(1)
 }
 
@@ -770,6 +884,13 @@ try {
       if (socket.readyState !== WebSocket.OPEN) break
     }
   }
+  if (withFind) {
+    try {
+      await visitFind()
+    } catch (failure) {
+      problems.push(`${where}: ${failure.message}`)
+    }
+  }
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -810,7 +931,7 @@ if (problems.length > 0) console.log(`\nОшибки: ${problems.length}\n${prob
 
 const bad = fresh.length > 0 || problems.length > 0
 console.log(
-  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + (withBell ? 1 : 0)}, снимков ${files.length}, ` +
+  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + Number(withBell) + Number(withFind)}, снимков ${files.length}, ` +
     `новых нарушений ${fresh.length}, известных ${old.length}, ошибок ${problems.length}`,
 )
 process.exit(bad ? 1 : 0)
