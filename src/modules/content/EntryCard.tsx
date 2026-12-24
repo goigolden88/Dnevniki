@@ -4,7 +4,7 @@ import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, scoreOf, staleAfter, staleDays } from './content.ts'
 import { entryText, releaseText, staleText, statusLabel } from './labels.ts'
-import { EntryForm } from './EntryForm.tsx'
+import { EntryEdit } from './EntryEdit.tsx'
 import { FindDate } from './FindDate.tsx'
 import { canFind, linkOf } from './found.ts'
 import { awaitsRelease, isFound, releaseState } from './release.ts'
@@ -13,7 +13,6 @@ import { ScoreRow } from './ScoreRow.tsx'
 import { showPage } from './tvmaze.ts'
 import type { ClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
-import { useOpenEntry } from './useOpenEntry.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
 /** Что предлагается сделать с записью в один тап. Зависит от статуса. */
@@ -91,7 +90,6 @@ export function EntryCard({
   const link = linkOf(entry)
   const hasRelease = awaitsRelease(entry) || canFind(entry)
   const card = useRef<HTMLLIElement>(null)
-  const openEntry = useOpenEntry()
 
   // Цель перехода могла смениться без нового экрана — тапом по «Похожим»
   // (Р-101): карточка уже стоит, и развернуть её надо здесь, а не при создании.
@@ -116,30 +114,7 @@ export function EntryCard({
   if (editing) {
     return (
       <li className="cycle">
-        <EntryForm
-          entries={content.entries}
-          selfId={entry.id}
-          draft={{
-            type: entry.type,
-            title: entry.title,
-            ...(entry.titleOrig === undefined ? {} : { titleOrig: entry.titleOrig }),
-            start: entry.start,
-            end: entry.end,
-            status: entry.status,
-            score: entry.score,
-            ...(entry.comment === undefined ? {} : { comment: entry.comment }),
-          }}
-          submitLabel="Сохранить"
-          onCancel={() => setEditing(false)}
-          onSubmit={async (_, changed) => {
-            await content.updateEntry(entry.id, changed)
-            setEditing(false)
-          }}
-          onOpen={(id) => {
-            setEditing(false)
-            openEntry(id)
-          }}
-        />
+        <EntryEdit entry={entry} content={content} onClose={() => setEditing(false)} />
       </li>
     )
   }

@@ -1056,6 +1056,13 @@ describe('contentStats', () => {
     expect(stats.byType.some((each) => each.type === 'book')).toBe(false)
   })
 
+  it('«к просмотру» с датой начала — из прежнего импорта — тоже не начато, и года под него нет — Р-112', () => {
+    const dated = entry({ id: 'п', start: '2024-05', status: 'planned', score: 9 })
+    expect(contentStats([...year2026, dated], null)).toEqual(contentStats(year2026, null))
+    expect(contentStats([dated], '2024').started).toBe(0)
+    expect(yearsOf([...year2026, dated])).toEqual(['2026', '2025'])
+  })
+
   it('среднее идёт с числом оценённых — Р-38', () => {
     const stats = contentStats(year2026, '2026')
     // (7 + 6.5 + 4) / 3 = 5.833…
@@ -1177,12 +1184,16 @@ describe('contentInPeriod — Р-89', () => {
     const result = contentInPeriod(
       [
         entry({ id: 'a', start: null, status: 'planned' }),
+        // С датой — из прежнего импорта: день, месяц и месяц, задевающий промежуток (Р-112).
+        entry({ id: 'a1', start: '2026-09-10', status: 'planned' }),
+        entry({ id: 'a2', start: '2026-09', status: 'planned' }),
         entry({ id: 'b', start: '31.09.2026' }),
         entry({ id: 'c', start: '2026-09-10', deleted: true }),
       ],
       september,
     )
     expect(result).toEqual({ started: 0, done: 0, dropped: 0, monthOnly: 0 })
+    expect(contentInPeriod([entry({ start: '2026-09', status: 'planned' })], week).monthOnly).toBe(0)
   })
 })
 

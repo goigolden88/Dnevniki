@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { unrated, unratedWith, watching, watchingWith } from './content.ts'
@@ -7,6 +7,7 @@ import { ContentStats } from './ContentStats.tsx'
 import { EntryCard } from './EntryCard.tsx'
 import { EntryForm } from './EntryForm.tsx'
 import { Suggest } from './Suggest.tsx'
+import { Triage } from './Triage.tsx'
 import { useClosedHere } from './useClosedHere.ts'
 import { currentMonth, useContent, type Content, type EntryDraft } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
@@ -45,6 +46,22 @@ export function ContentScreen() {
   const [met, setMet] = useState<string | null>(null)
   useEffect(() => setMet(null), [focusId])
 
+  // Разбор «к просмотру» (Р-112) — вместо остального экрана. `at` — цель
+  // перехода, при которой его открыли: пришли к другой записи — разбора нет.
+  // Возвращается экран туда, где стоял: `from` — прокрутка до разбора.
+  const [triage, setTriage] = useState<{ at: string | null } | null>(null)
+  const [triaged, setTriaged] = useState(false)
+  const triaging = triage !== null && triage.at === focusId
+  const from = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (triaging) {
+      window.scrollTo(0, 0)
+    } else if (from.current !== null) {
+      window.scrollTo(0, from.current)
+      from.current = null
+    }
+  }, [triaging])
+
   if (content.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (content.status === 'failed') {
     return <p className="error">База не открылась: {content.error}</p>
@@ -62,82 +79,96 @@ export function ContentScreen() {
 
       {content.error && <p className="error">Не сохранилось: {content.error}</p>}
 
-      {/* Пустой экран говорит, что сюда писать (Р-70). */}
-      {content.entries.length === 0 && (
-        <p className="stub">
-          Здесь то, что смотришь, читаешь, во что играешь и чему учишься. «Добавить запись» — по
-          умолчанию «смотрю» с этим месяцем; досмотрел — поставь оценку, и запись уйдёт в итоги года.
-          Что посмотреть потом — статус «к просмотру».
-        </p>
-      )}
+      {triaging && <Triage content={content} onClose={() => setTriage(null)} />}
 
-      {/* Закрытая здесь стоит на месте с «Отменить», пока не ушли с экрана
-          (Р-104); в числе у заголовка её уже нет, но блок она держит. */}
-      {shown.length > 0 && (
-        <Fold
-          id="content:watching"
-          title="Смотрю сейчас"
-          summary={watching(content.entries).length}
-          reveal={focus?.status === 'active'}
-        >
-          <ul className="cycles">
-            {shown.map((entry) => (
-              <EntryCard
-                key={entry.id}
-                entry={entry}
-                content={content}
-                focused={entry.id === focus?.id}
-                closed={closed.get(entry.id)}
-                onClose={(each, place) => {
-                  hold(each, place)
-                  if (each.id === focusId) setMet(focusId)
-                }}
-                onRate={(each, score) => holdScore(each.id, score)}
-              />
-            ))}
-          </ul>
-        </Fold>
-      )}
+      {/* На время разбора остальное спрятано, а не убрано: набранное в форме,
+          фильтры и раскрытые карточки на месте. */}
+      <div hidden={triaging}>
+        {/* Пустой экран говорит, что сюда писать (Р-70). */}
+        {content.entries.length === 0 && (
+          <p className="stub">
+            Здесь то, что смотришь, читаешь, во что играешь и чему учишься. «Добавить запись» — по
+            умолчанию «смотрю» с этим месяцем; досмотрел — поставь оценку, и запись уйдёт в итоги года.
+            Что посмотреть потом — статус «к просмотру».
+          </p>
+        )}
 
-      {/* Досмотрел, а оценку не поставил: разобрать всё разом, рядом кнопок
-          в карточке. Оценённая здесь стоит на месте, пока не ушли с экрана
-          (Р-107); в числе у заголовка её уже нет, но блок она держит. Цель
-          перехода раскрывает «Записи» — здесь вторая копия той же карточки
-          не нужна. */}
-      {rate.length > 0 && (
-        <Fold
-          id="content:unrated"
-          title="Без оценки"
-          summary={unrated(content.entries).length}
-          folded
-        >
-          <ul className="cycles">
-            {rate.map((entry) => (
-              <EntryCard key={entry.id} entry={entry} content={content} rating onRate={keep} />
-            ))}
-          </ul>
-        </Fold>
-      )}
+        {/* Закрытая здесь стоит на месте с «Отменить», пока не ушли с экрана
+            (Р-104); в числе у заголовка её уже нет, но блок она держит. */}
+        {shown.length > 0 && (
+          <Fold
+            id="content:watching"
+            title="Смотрю сейчас"
+            summary={watching(content.entries).length}
+            reveal={focus?.status === 'active'}
+          >
+            <ul className="cycles">
+              {shown.map((entry) => (
+                <EntryCard
+                  key={entry.id}
+                  entry={entry}
+                  content={content}
+                  focused={entry.id === focus?.id}
+                  closed={closed.get(entry.id)}
+                  onClose={(each, place) => {
+                    hold(each, place)
+                    if (each.id === focusId) setMet(focusId)
+                  }}
+                  onRate={(each, score) => holdScore(each.id, score)}
+                />
+              ))}
+            </ul>
+          </Fold>
+        )}
 
-      <Suggest content={content} />
+        {/* Досмотрел, а оценку не поставил: разобрать всё разом, рядом кнопок
+            в карточке. Оценённая здесь стоит на месте, пока не ушли с экрана
+            (Р-107); в числе у заголовка её уже нет, но блок она держит. Цель
+            перехода раскрывает «Записи» — здесь вторая копия той же карточки
+            не нужна. */}
+        {rate.length > 0 && (
+          <Fold
+            id="content:unrated"
+            title="Без оценки"
+            summary={unrated(content.entries).length}
+            folded
+          >
+            <ul className="cycles">
+              {rate.map((entry) => (
+                <EntryCard key={entry.id} entry={entry} content={content} rating onRate={keep} />
+              ))}
+            </ul>
+          </Fold>
+        )}
 
-      <NewEntry content={content} />
+        <Suggest content={content} />
 
-      <ContentStats
-        entries={content.entries}
-        onMonth={(year, month) => setJump({ year, month })}
-      />
+        <NewEntry content={content} />
 
-      {/* Ключ по записи: переход к другой записи заново выставляет фильтры.
-          Закрытая наверху целью перехода здесь не становится (`met`). */}
-      <Archive
-        key={focus?.id ?? ''}
-        entries={content.placed}
-        content={content}
-        focus={focus?.id === met ? null : focus}
-        jump={jump}
-        onJumped={() => setJump(null)}
-      />
+        <ContentStats
+          entries={content.entries}
+          onMonth={(year, month) => setJump({ year, month })}
+        />
+
+        {/* Ключ по записи: переход к другой записи заново выставляет фильтры.
+            Закрытая наверху целью перехода здесь не становится (`met`). */}
+        <Archive
+          key={focus?.id ?? ''}
+          entries={content.placed}
+          content={content}
+          focus={focus?.id === met ? null : focus}
+          jump={jump}
+          onJumped={() => setJump(null)}
+          // Убрал в разборе ту запись, к которой пришли, — «Записи» заводятся
+          // заново, и вернуться надо всё равно к «к просмотру».
+          initial={triaged ? 'planned' : 'done'}
+          onTriage={() => {
+            from.current = window.scrollY
+            setTriaged(true)
+            setTriage({ at: focusId })
+          }}
+        />
+      </div>
     </>
   )
 }

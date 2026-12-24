@@ -20,6 +20,7 @@ import {
   finishPatch,
   placedEntries,
   reopenPatch,
+  returnedEntry,
   startPatch,
   type BeforeTap,
 } from './content.ts'
@@ -79,11 +80,13 @@ export type Content = {
   /** Оценка из ряда кнопок (Р-107): пишется только она. Null — убрать. */
   rateEntry: (id: string, score: ContentEntry['score']) => Promise<void>
   /**
-   * «Ещё смотрю» (Р-58): правка без изменений. Сдвигает `updatedAt`,
-   * и отсчёт до вопроса «Ещё смотришь?» начинается заново — на всех
+   * «Ещё смотрю» (Р-58) и «Жду» в разборе (Р-112): правка без изменений.
+   * Сдвигает `updatedAt`, и отсчёт до вопроса начинается заново — на всех
    * устройствах, потому что правка уезжает синхронизацией.
    */
   touchEntry: (id: string) => Promise<void>
+  /** «Вернуть» в разборе (Р-112): `before` — запись до ответа, удалённая возвращается целиком. */
+  returnEntry: (before: ContentEntry) => Promise<void>
 }
 
 function describe(error: unknown): string {
@@ -311,6 +314,23 @@ export function useContent(): Content {
 
   const touchEntry = useCallback(async (id: string) => patchEntry(id, {}), [patchEntry])
 
+  // Обычная запись поверх надгробия: время у неё позже, и на всех
+  // устройствах побеждает она (Р-07).
+  const returnEntry = useCallback(
+    async (before: ContentEntry) => {
+      const previous = entries
+      const now = previous.find((each) => each.id === before.id && !each.deleted) ?? null
+      const back: ContentEntry = { ...returnedEntry(before, now), updatedAt: nowIso() }
+      const saved = await apply(
+        () => setEntries([...previous.filter((each) => each.id !== back.id), back]),
+        () => setEntries(previous),
+        () => db.put('content', back),
+      )
+      if (saved) setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+    },
+    [entries, apply],
+  )
+
   return {
     status,
     error,
@@ -331,5 +351,6 @@ export function useContent(): Content {
     reopenEntry,
     rateEntry,
     touchEntry,
+    returnEntry,
   }
 }

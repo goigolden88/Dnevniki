@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MONTHS_SHORT, today } from '../../shared/core/dates.ts'
 import {
   filterEntries,
@@ -16,9 +16,11 @@ import {
 import { entriesText, monthHeading, periodText, statusLabel, TYPES } from './labels.ts'
 import { EntryCard } from './EntryCard.tsx'
 import { sortPlanned } from './release.ts'
+import { triageQueue } from './triage.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { guardTap } from '../../ui/tapGuard.ts'
 
 /** Все годы разом. */
 const ALL_YEARS = 'всё время'
@@ -100,6 +102,8 @@ export function Archive({
   focus = null,
   jump = null,
   onJumped,
+  onTriage,
+  initial = 'done',
 }: {
   entries: ContentEntry[]
   content: Content
@@ -109,13 +113,17 @@ export function Archive({
   jump?: MonthJump | null
   /** Месяц выставлен — тот, кто его прислал, может о нём забыть. */
   onJumped?: () => void
+  /** «Разобрать список» (Р-112): разбор встаёт вместо экрана, держит его экран. */
+  onTriage: () => void
+  /** С каким статусом открыть, если цели перехода нет. */
+  initial?: EntryStatus
 }) {
   const years = yearsOf(entries)
   const thisYear = today().slice(0, 4)
   const thisMonth = Number(today().slice(5, 7))
   const target = focus !== null && focus.status !== 'active' ? focus : null
 
-  const [status, setStatus] = useState<EntryStatus>(target ? target.status : 'done')
+  const [status, setStatus] = useState<EntryStatus>(target ? target.status : initial)
   const [type, setType] = useState<EntryType | null>(null)
   // Свежий год по умолчанию — то же, что в «Итогах». Иначе при появлении
   // второго года экран открывался бы сразу обоими, и чем дальше, тем длиннее.
@@ -185,6 +193,13 @@ export function Archive({
   const groups =
     status === 'planned' && shown.length > 0 ? [{ month: null, entries: shown }] : groupByMonth(shown)
   const inStatus = inStatusEntries.length
+
+  // Весь список, а не то, что оставили тип и поиск: разбирают его целиком.
+  const day = today()
+  const toTriage = useMemo(
+    () => (status === 'planned' ? triageQueue(content.entries, day, content.dates).length : 0),
+    [status, content.entries, day, content.dates],
+  )
 
   /** Смена года: выбранные месяцы не сбрасываются, а сужаются до доступных. */
   function pickYear(year: string) {
@@ -343,6 +358,12 @@ export function Archive({
             </>
           )}
         </>
+      )}
+
+      {toTriage > 0 && (
+        <button type="button" className="btn btn--wide triage-open" onClick={() => guardTap(onTriage)}>
+          Разобрать список · {toTriage}
+        </button>
       )}
 
       {/* Прилипает к верху, как закреплённая строка таблицы (Р-101): список

@@ -4,6 +4,7 @@ import { SYNCED_STORES } from '../app/model.ts'
 import { checkDemo } from '../shared/core/demo.ts'
 import { suggestByReason } from '../modules/content/reasons.ts'
 import { releaseState, upcoming } from '../modules/content/release.ts'
+import { triageQueue } from '../modules/content/triage.ts'
 import { cycleStates, templateMarks } from '../modules/cycles/cycles.ts'
 import { demo } from './demo.ts'
 
@@ -62,6 +63,10 @@ describe('демо «Дневников»', () => {
 
   it('«Что посмотреть» есть что показать: та же серия и давно ждущее — Р-108', () => {
     expect(suggestByReason(demo(DAY).content, DAY).map((offer) => offer.reason.kind)).toEqual(['series', 'waits'])
+  })
+
+  it('разбору «к просмотру» есть кого спросить — Р-112', () => {
+    expect(triageQueue(demo(DAY).content, DAY).map((entry) => entry.title)).toEqual(['Основы фотографии'])
   })
 
   it('у одной записи «смотрю» — недельное расписание, у одной «к просмотру» — премьера завтра — Р-109, Р-110', () => {

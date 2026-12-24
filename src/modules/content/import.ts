@@ -18,9 +18,11 @@ import {
   type ImportContext,
   type ImportPlan,
   type ImportSpec,
+  type Note,
 } from '../../shared/core/importing.ts'
 import type { ContentEntry, StoreRecord } from '../../app/model.ts'
 import { SCORE_MAX, SCORE_MIN } from './content.ts'
+import { statusLabel } from './labels.ts'
 
 const SECTION = 'content'
 
@@ -57,9 +59,18 @@ export const contentImportSpec: ImportSpec = {
   ],
 }
 
+/**
+ * Начала, под которыми запись узнаётся. У «к просмотру» их два: пустое —
+ * даты у намерения нет — и записанное: прежний импорт клал его с датой (Р-112).
+ */
+function startsOf({ status, start }: Pick<ContentEntry, 'status' | 'start'>): string[] {
+  return status === 'planned' ? ['', start ?? ''] : [start ?? '']
+}
+
 /** Одна ли это запись: тип, название без учёта регистра и начало (Р-60). */
 function sameEntry(a: ContentEntry, b: ContentEntry): boolean {
-  return a.type === b.type && sameText(a.title, b.title) && (a.start ?? '') === (b.start ?? '')
+  const starts = startsOf(b)
+  return a.type === b.type && sameText(a.title, b.title) && startsOf(a).some((start) => starts.includes(start))
 }
 
 export function importContent(
@@ -71,6 +82,7 @@ export function importContent(
   const issue = (title: string, reason: string) => issues.push({ section: SECTION, title, reason })
   const known = data.content.filter((entry) => !entry.deleted)
   const added: ContentEntry[] = []
+  const notes: Note[] = []
   let skipped = 0
 
   for (const { raw: record, index } of records) {
@@ -127,9 +139,19 @@ export function importContent(
       ...(comment ? { comment } : {}),
     }
 
+    // Совпадение ищется ещё с датой из файла: по ней узнаётся запись, которая
+    // пришла из такого же файла раньше и с тех пор начата.
     if ([...known, ...added].some((each) => sameEntry(each, entry))) {
       skipped += 1
       continue
+    }
+    if (status === 'planned' && start !== null) {
+      entry.start = null
+      notes.push({
+        section: SECTION,
+        title,
+        text: `дата начала не взята, у «${statusLabel('planned')}» её не бывает`,
+      })
     }
     added.push(entry)
   }
@@ -142,5 +164,6 @@ export function importContent(
         : [],
     skipped,
     issues,
+    notes,
   }
 }
