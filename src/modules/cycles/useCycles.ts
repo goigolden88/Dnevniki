@@ -56,7 +56,7 @@ export type ItemDraft = {
 }
 
 /** Правка позиции: только то, что меняется. */
-export type ItemPatch = Partial<ItemDraft & { archived: boolean }>
+export type ItemPatch = Partial<ItemDraft & { archived: boolean; pausedUntil: DateStr | null }>
 
 /** Чем кончился перенос отметки. 'kept' — переносить было нечего или запись не прошла. */
 export type MoveResult = 'moved' | 'taken' | 'kept'

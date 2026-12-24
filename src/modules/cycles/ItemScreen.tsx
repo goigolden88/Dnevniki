@@ -20,6 +20,7 @@ import { useEdits } from '../../ui/useEdits.ts'
 import type { CycleState, MarkAction } from './cycles.ts'
 import { knownGroups, lastPrice, MIN_INTERVALS, spent } from './cycles.ts'
 import { CategoryField, GroupField } from './CategoryField.tsx'
+import { Pause } from './Pause.tsx'
 import { QuickSection } from './Quick.tsx'
 import {
   barPercent,
@@ -118,6 +119,12 @@ export function ItemScreen() {
             {markedToday ? 'Отмечено' : 'Отметить'}
           </button>
         </div>
+        <Pause
+          key={id}
+          state={state}
+          onPause={(until) => cycles.updateItem(id, { pausedUntil: until })}
+          onReturn={() => cycles.patchItem(id, { pausedUntil: null })}
+        />
       </section>
 
       {state.spread && (

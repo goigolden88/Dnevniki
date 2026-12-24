@@ -248,6 +248,17 @@ describe('срез итогов — Р-91', () => {
     ])
   })
 
+  it('отложенная просроченной не считается, а настал её день — считается — Р-118', () => {
+    const overdue = (pausedUntil: string) => {
+      const data = filled()
+      data.items = data.items.map((each) => ({ ...each, pausedUntil }))
+      return summary(data, DAY).attention.find((each) => each.key === KEYS.cyclesOverdue)
+    }
+    expect(overdue('2026-09-26')).toBeUndefined()
+    expect(overdue(DAY)?.count).toBe(1)
+    expect(overdue(DAY)?.basis).toContain('отложенные не считаются')
+  })
+
   it('зависло — то же правило, что на экране: 30 и 90 дней по типу, серия впереди — не в счёте — Р-110', () => {
     const active = (id: string, type: ContentEntry['type'], start: string, over: Partial<ContentEntry> = {}): ContentEntry => ({
       id, updatedAt: '2026-01-10T10:00:00.000Z', type, title: id, start, end: null, status: 'active', score: null, ...over,

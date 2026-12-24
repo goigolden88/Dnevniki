@@ -40,6 +40,11 @@ export type CycleItem = Base & {
   /** null → считаем медиану по истории */
   intervalDays: number | null
   archived?: boolean
+  /**
+   * YYYY-MM-DD: отложено до этого дня (Р-118). null — «Вернуть сейчас».
+   * Действует, только пока дата позже срока по отметке.
+   */
+  pausedUntil?: string | null
   note?: string
 }
 
