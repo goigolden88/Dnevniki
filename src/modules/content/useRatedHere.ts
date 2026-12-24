@@ -8,7 +8,7 @@
 
 import { useCallback, useState } from 'react'
 import type { ContentEntry } from '../../app/model.ts'
-import { useForgetOnHide } from './useClosedHere.ts'
+import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
 
 const NOTHING: ReadonlyMap<string, ContentEntry> = new Map()
 

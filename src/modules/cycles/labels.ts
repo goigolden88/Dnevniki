@@ -106,6 +106,30 @@ export function detailText(state: CycleState): string {
   return `${ago} · ${when} ${shortDate(state.next)}`
 }
 
+/** Сколько названий в строке «Скоро» (Р-114): это повод купить заранее, а не список. */
+export const SOON_NAMES = 3
+
+/**
+ * Строка «Скоро» по частям: название — ссылка, остальное — текст за ней.
+ * `priceOf` — последняя записанная цена; нет её — нет и скобок.
+ */
+export function soonLine(
+  soon: readonly CycleState[],
+  priceOf: (itemId: string) => number | null,
+): { id: string; name: string; tail: string }[] {
+  const named = soon.slice(0, SOON_NAMES)
+  const rest = soon.length - named.length
+
+  return named.map((state, index) => {
+    const price = priceOf(state.item.id)
+    const when = state.next === null ? '' : ` — ${shortDate(state.next)}`
+    const paid = price === null ? '' : ` (в прошлый раз ${formatMoney(price)})`
+    const last = index === named.length - 1
+    const end = !last ? ', ' : rest > 0 ? ` и ещё ${rest}` : ''
+    return { id: state.item.id, name: state.item.name, tail: `${when}${paid}${end}` }
+  })
+}
+
 /** Откуда взялся интервал. Пусто, если интервала нет. */
 export function intervalText(state: CycleState): string {
   if (state.interval === null) return ''

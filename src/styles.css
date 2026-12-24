@@ -188,6 +188,24 @@
   margin-top: 0;
 }
 
+/* «Скоро» (Р-114): сплошной строкой, с переносом. Высоту строк задают сами
+   ссылки: каждая — под палец, и соседние по вертикали не налезают. */
+.soon {
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.soon a {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 12px 0;
+  line-height: 20px;
+  text-decoration: none;
+  overflow-wrap: break-word;
+}
+
 /* Кнопка отметки. 44px — минимальная цель для пальца, меньше промахивается. */
 .mark {
   flex: none;

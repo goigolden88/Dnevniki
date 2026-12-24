@@ -605,6 +605,61 @@ async function scenario() {
   const attention = await screen()
   check('просроченная позиция в «требует внимания»', has(attention, 'Требует внимания') && has(attention, 'перебор'), line(attention, 'перебор'))
 
+  // ─ Отмеченная карточка стоит на месте, пока не ушли (Р-114).
+  /** Карточка «Фильтра»: в каком блоке стоит, что на кнопке, какое число у блока. */
+  const filterCard = () =>
+    act(`const card = [...document.querySelectorAll('li.cycle')]
+        .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === 'Фильтр')
+      let block = card?.closest('section')
+      while (block?.classList.contains('fold--sub')) block = block.parentElement.closest('section')
+      return card
+        ? block.querySelector('.fold__head').textContent + ' | ' + card.querySelector('.mark').textContent.trim() + ' | ' + card.querySelector('.cycle__status').textContent
+        : 'карточки нет'`)
+  const tapFilter = async () => {
+    await act(`const card = [...document.querySelectorAll('li.cycle')]
+        .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === 'Фильтр')
+      card.querySelector('.mark').click()`)
+    await sleep(700)
+  }
+  await tapFilter()
+  const stands = await filterCard()
+  const soonWhile = await run(`document.querySelector('.soon')?.textContent ?? ''`)
+  await tapFilter()
+  const takenBack = await filterCard()
+  check(
+    '«Отметить» — карточка на месте с «Отмечено», в числе её нет; ещё тап — снова просрочена — Р-114',
+    stands === 'Требует внимания· 0 | Отмечено | в норме' &&
+      soonWhile === '' &&
+      /^Требует внимания· 1 \| Отметить \| перебор/.test(takenBack),
+    `${stands}; «Скоро»: «${soonWhile}»; ${takenBack}`,
+  )
+  await tapFilter()
+  await go('/feed')
+  await go('/')
+  const moved = await filterCard()
+  const soonText = await run(`document.querySelector('.soon')?.textContent ?? ''`)
+  check(
+    '«Отметить», уход и возврат — карточка в «В норме», а в «Требует внимания» её нет — Р-114',
+    moved === 'В норме· 1 | Отмечено | в норме' && !has(await screen(), 'Требует внимания') && /^Скоро: Фильтр — \d\d\.\d\d$/.test(soonText),
+    `${moved}; ${soonText}`,
+  )
+
+  // Позиций мало — блок раскрыт сам; свернул — помнит и после перезапуска.
+  await act(`byText('button', 'В норме')?.click()`)
+  await sleep(400)
+  await send('Page.reload')
+  await sleep(2000)
+  const okFolded = await filterCard()
+  await unfold('В норме')
+  const okOpen = await filterCard()
+  check(
+    '«В норме» свёрнут и после перезапуска, раскрывается заголовком — Р-114',
+    okFolded === 'карточки нет' && okOpen.startsWith('В норме'),
+    `свёрнут: ${okFolded}; раскрыт: ${okOpen}`,
+  )
+  // Дальше по прогону «Фильтр» нужен просроченным.
+  await tapFilter()
+
   // ─ Здоровье
   await go('/health')
   check('экран здоровья открылся', has(await screen(), 'Здоровье'))
@@ -1452,6 +1507,15 @@ async function scenario() {
 
   // ─ Удаление позиции вместе с отметками (Р-74): пробная уходит и из ленты.
   await go('/')
+  // Блок и категория свёрнуты руками: заведённая позиция раскрывает оба (Р-114).
+  const undated = `[...document.querySelectorAll('section')]
+    .find((el) => el.querySelector('.fold__btn')?.textContent === 'Без срока')`
+  await unfold('Без срока')
+  await run(`${undated}.querySelector('.fold--sub .fold__btn[aria-expanded="true"]').click()`)
+  await sleep(300)
+  await run(`${undated}.querySelector('.fold__btn').click()`)
+  await sleep(300)
+  const hidden = await run(`${undated}.querySelectorAll('.cycle').length`)
   await act(`byText('button', 'Добавить позицию')?.click()`)
   await sleep(300)
   await act(`
@@ -1459,6 +1523,22 @@ async function scenario() {
     byText('button', 'Добавить')?.click()
   `)
   await sleep(600)
+  const newCard = `[...(${undated})?.querySelectorAll('.cycle') ?? []]
+    .find((el) => el.querySelector('.cycle__name').textContent.trim() === 'Пробная позиция')`
+  const seen = await run(`(() => {
+    const box = ${newCard}?.getBoundingClientRect()
+    return Boolean(box) && box.top >= 0 && box.bottom <= innerHeight
+  })()`)
+  // Раскрытое ради новой позиции снова сворачивается тапом.
+  await run(`${undated}.querySelector('.fold__btn').click()`)
+  await sleep(300)
+  const closedAgain = await run(`${undated}.querySelectorAll('.cycle').length`)
+  await unfold('Без срока')
+  check(
+    'добавил позицию — «Без срока» и категория раскрылись, её видно; блок снова сворачивается — Р-114',
+    hidden === 0 && seen === true && closedAgain === 0,
+    `в свёрнутом карточек ${hidden}; новую видно: ${seen}; после тапа по заголовку ${closedAgain}`,
+  )
   // Строки начинаются с объявления, а не с «[»: иначе они склеиваются
   // с концом помощников в одно выражение (Журнал, Этап 5).
   await act(`const card = [...document.querySelectorAll('.cycle')]
@@ -1937,8 +2017,10 @@ async function scenario() {
   )
 
   // ─ Сворачивание (Р-55): тап по заголовку прячет блок, устройство помнит.
+  // Категория — внутри «В норме» (Р-114): там «Фильтр», у «Стрижки» срока нет.
+  await unfold('В норме')
   const cutCards = () =>
-    run(`[...document.querySelectorAll('.cycle__name')].filter((el) => el.textContent.trim() === 'Стрижка').length`)
+    run(`[...document.querySelectorAll('.cycle__name')].filter((el) => el.textContent.trim() === 'Фильтр').length`)
   await act(`byText('button', 'Гигиена')?.click()`)
   await sleep(400)
   const folded = await cutCards()

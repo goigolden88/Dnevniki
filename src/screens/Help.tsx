@@ -20,7 +20,8 @@ import { ASK_LIKED_EVERY_DAYS } from '../modules/content/found.ts'
 import { RECENT_DAYS, SEASON_AHEAD_DAYS, SEASON_WEEKS, UPCOMING_DAYS } from '../modules/content/release.ts'
 import { TRIAGE_NEW_DAYS, TRIAGE_WAIT_DAYS } from '../modules/content/triage.ts'
 import { SHOWS_LIMIT, TVMAZE_HOST } from '../modules/content/tvmaze.ts'
-import { DUE_PERCENT, MARKS_FOR_INTERVAL } from '../modules/cycles/labels.ts'
+import { FEW_ITEMS, SOON_DAYS } from '../modules/cycles/cycles.ts'
+import { DUE_PERCENT, MARKS_FOR_INTERVAL, SOON_NAMES } from '../modules/cycles/labels.ts'
 import { RECENT_LIMIT } from '../modules/health/health.ts'
 import {
   BELL_TIME,
@@ -104,6 +105,17 @@ export function Help() {
           {plural(MARKS_FOR_INTERVAL, ['отметка', 'отметки', 'отметок'])}. Если срок известен заранее —
           задай интервал руками на экране позиции. Жёлтое — прошло {DUE_PERCENT}% срока, красное —
           просрочено; всё срочное собрано наверху, в «Требует внимания».
+        </p>
+        <p>
+          Под ним строка «Скоро» — у кого срок в ближайшие {days(SOON_DAYS)}: ближайшие первыми, по
+          названию — не больше {SOON_NAMES}, с последней ценой, если она записана. Остальное — в «В
+          норме» и «Без срока», число — в заголовке. Пока позиций {FEW_ITEMS} и меньше, оба блока
+          раскрыты, дальше — свёрнуты; тронул заголовок — устройство запомнит, как оставил.
+        </p>
+        <p>
+          Отмеченная карточка стоит на месте с «Отмечено», пока не уйдёшь с экрана, не свернёшь
+          приложение или не сменится день: ошибся — тап ещё раз. Отмеченное быстрой кнопкой уходит
+          сразу, отмена — на самой кнопке.
         </p>
         <p>
           Быстрая кнопка отмечает одну или несколько позиций разом, вместе с ценой. Заводится с экрана

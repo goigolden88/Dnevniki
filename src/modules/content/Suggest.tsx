@@ -6,7 +6,7 @@ import { suggestPlanned, type EntryType } from './content.ts'
 import { EntryCard } from './EntryCard.tsx'
 import { RANDOM_TEXT, reasonText, statusLabel, TYPES } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
-import { useForgetOnHide } from './useClosedHere.ts'
+import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
