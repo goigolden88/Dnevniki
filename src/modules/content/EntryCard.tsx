@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { today } from '../../shared/core/dates.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
-import { isFinished, staleDays } from './content.ts'
+import { isFinished, scoreOf, staleDays } from './content.ts'
 import { entryText, staleText, statusLabel } from './labels.ts'
 import { EntryForm } from './EntryForm.tsx'
+import { ScoreRow } from './ScoreRow.tsx'
 import type { ClosedHere } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
@@ -33,8 +34,9 @@ function actionFor(
  * списке значит сделать список нечитаемым.
  *
  * `closed` и `onClose` даёт только «Смотрю сейчас»: там карточка после
- * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104). В «Записях»,
- * «Без оценки» и «Что посмотреть?» их нет — и карточка обычная.
+ * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104) и рядом оценок.
+ * `rating` — тот же ряд — только «Без оценки» (Р-107). В «Записях» и «Что
+ * посмотреть?» нет ни того ни другого — и карточка обычная.
  */
 export function EntryCard({
   entry: placed,
@@ -42,6 +44,8 @@ export function EntryCard({
   focused = false,
   closed,
   onClose,
+  rating = false,
+  onRate,
 }: {
   entry: ContentEntry
   content: Content
@@ -51,6 +55,10 @@ export function EntryCard({
   closed?: ClosedHere | undefined
   /** Перед «Досмотрел» и «Бросил»: запись и место под её названием. */
   onClose?: (entry: ContentEntry, place: HTMLElement | null) => void
+  /** Ряд оценок прямо в карточке, без «Правки» (Р-107). */
+  rating?: boolean
+  /** Перед оценкой из ряда: запись, какой её дал список, и сама оценка. */
+  onRate?: (entry: ContentEntry, score: ContentEntry['score']) => void
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
@@ -62,6 +70,10 @@ export function EntryCard({
     onClose?.(entry, body.current)
     void content.finishEntry(entry.id)
   })
+  const rate = (score: ContentEntry['score']) => {
+    onRate?.(placed, score)
+    void content.rateEntry(entry.id, score)
+  }
   const stale = staleDays(entry, today())
   const card = useRef<HTMLLIElement>(null)
   const openEntry = useOpenEntry()
@@ -134,10 +146,14 @@ export function EntryCard({
       </div>
 
       {held !== undefined ? (
-        // Место под вопросом «Ещё смотришь?» остаётся пустым: сожмись
-        // карточка — соседняя встала бы под палец.
+        // Ниже прежней карточка не станет: ряд оценок занимает место вопроса
+        // «Ещё смотришь?», а сожмись она — соседняя встала бы под палец.
         <div style={{ minHeight: held.height }}>
-          <AfterTap entry={entry} onUndo={() => void content.reopenEntry(entry.id, held.end)}>
+          <AfterTap
+            entry={entry}
+            onUndo={() => void content.reopenEntry(entry.id, held)}
+            onRate={rate}
+          >
             {entry.titleOrig && <span className="muted">{entry.titleOrig}</span>}
           </AfterTap>
         </div>
@@ -155,6 +171,8 @@ export function EntryCard({
               </button>
             )}
           </div>
+
+          {rating && <ScoreRow score={scoreOf(entry)} onPick={rate} />}
 
           {/* Зависла в «смотрю» (Р-58). У вопроса три ответа: «Досмотрел» —
               кнопка выше, «Ещё смотрю» и «Бросил» — здесь. */}

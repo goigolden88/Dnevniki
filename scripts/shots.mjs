@@ -44,7 +44,8 @@ const ZONE = 'Europe/Moscow'
  * Экраны. `name` — начало имени файла и слово для запуска части; `route` —
  * адрес. Экран одной записи адреса заранее не знает: `link` — начало адреса
  * ссылки, `from` — экран, на котором берётся первая такая. `tap` — кнопка,
- * которую нажать, открыв экран: первая с такой надписью. `form` — кнопка,
+ * которую нажать, открыв экран: первая с такой надписью; `then` — что нажать
+ * следом. `form` — кнопка,
  * которая раскрывает форму: в кадре форма, в базу ничего не пишется. `fill` —
  * шаги ввода, который не поймут: в кадре замечания под полями, в базу тоже
  * ничего. Такие экраны снимаются только как открылись, зато в обеих темах.
@@ -67,6 +68,8 @@ const SCREENS = [
   { name: 'today', route: '/' },
   // После «Досмотрел»: запись на месте с «Отменить» (Р-104).
   { name: 'today-closed', route: '/', tap: 'Досмотрел' },
+  // И с оценкой из ряда (Р-107): число и половинка подсвечены.
+  { name: 'today-rated', route: '/', tap: 'Досмотрел', then: ['8', '8,5'] },
   {
     name: 'cycle-notes',
     from: '/',
@@ -125,6 +128,8 @@ const SCREENS = [
   },
   { name: 'content', route: '/content' },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
+  // Та же запись ниже, в раскрытом «Без оценки»: ряд стоит и на карточке.
+  { name: 'content-unrated', route: '/content', tap: 'Досмотрел', then: ['Без оценки'] },
   { name: 'feed', route: '/feed' },
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
@@ -156,6 +161,7 @@ const KNOWN = [
   { screen: 'today-notes', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today-closed', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
+  { screen: 'today-rated', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   // «Тренировки»: таблица шире телефона.
   { screen: 'health', widths: [320], element: 'страница' },
   { screen: 'health', widths: [320], element: 'td.muted «Новый круг вокруг парка»' },
@@ -372,10 +378,24 @@ function measure(width) {
     }
   }
 
-  // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104).
-  for (const el of document.querySelectorAll('.after-tap button')) {
+  // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
+  // и числа ряда оценок (Р-107).
+  for (const el of document.querySelectorAll('.after-tap button, .score-row button')) {
     const short = 44 - el.getBoundingClientRect().height
     if (short > 0) found.push({ kind: 'кнопка ниже 44 px', element: named(el), over: short })
+  }
+
+  // Числа ряда — одной строкой или двумя по пять, а не семь и три (Р-107).
+  for (const numbers of document.querySelectorAll('.score-row__numbers')) {
+    const lines = new Map()
+    for (const el of numbers.querySelectorAll('button')) {
+      const top = Math.round(el.getBoundingClientRect().top)
+      lines.set(top, (lines.get(top) ?? 0) + 1)
+    }
+    const counts = [...lines.values()].join(' и ')
+    if (!['10', '5 и 5'].includes(counts)) {
+      found.push({ kind: `ряд оценок разбит на ${counts}`, element: named(numbers), over: 0 })
+    }
   }
 
   // Вместе с виновником за край выходят и его обёртки: называем виновника.
@@ -520,6 +540,11 @@ async function visit(screen) {
   await open(await routeOf(screen))
   // «Досмотрел» оставляет на месте записи «Отменить».
   if (screen.tap) await press(screen.tap, '.after-tap')
+  for (const label of screen.then ?? []) {
+    // Тап раньше чем через полсекунды приложение не считает (Р-104).
+    await sleep(600)
+    await press(label, '.score-row')
+  }
   if (screen.form) await press(screen.form, 'form')
   if (screen.fill) await fillIn(screen.fill)
   const staged = Boolean(screen.tap || screen.form || screen.fill)

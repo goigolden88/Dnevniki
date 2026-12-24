@@ -8,26 +8,45 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { ContentEntry } from '../../app/model.ts'
+import type { BeforeTap } from './content.ts'
 
-export type ClosedHere = {
-  /** Окончание до тапа — его возвращает «Отменить». */
-  end: ContentEntry['end']
+export type ClosedHere = BeforeTap & {
   /** Высота строки до тапа, пиксели: ниже она не станет, и соседи не сдвинутся. */
   height: number
 }
 
 const NOTHING: ReadonlyMap<string, ClosedHere> = new Map()
 
+/** Приложение свернули — то же, что уйти с экрана. `forget` не меняется между отрисовками. */
+export function useForgetOnHide(forget: () => void): void {
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') forget()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
+  }, [forget])
+}
+
 export function useClosedHere(entries: readonly ContentEntry[]): {
   closed: ReadonlyMap<string, ClosedHere>
   /** Запомнить запись, какой она была до тапа, и место, которое она занимала. */
   hold: (entry: ContentEntry, place: HTMLElement | null) => void
+  /** Запомнить оценку из ряда этой строки: её вернёт «Отменить» (Р-107). */
+  holdScore: (id: string, score: ContentEntry['score']) => void
 } {
   const [closed, setClosed] = useState(NOTHING)
 
   const hold = useCallback((entry: ContentEntry, place: HTMLElement | null) => {
     const height = place?.getBoundingClientRect().height ?? 0
-    setClosed((all) => new Map(all).set(entry.id, { end: entry.end, height }))
+    setClosed((all) => new Map(all).set(entry.id, { end: entry.end, score: entry.score, height }))
+  }, [])
+
+  const holdScore = useCallback((id: string, score: ContentEntry['score']) => {
+    setClosed((all) => {
+      const held = all.get(id)
+      return held === undefined ? all : new Map(all).set(id, { ...held, rated: score })
+    })
   }, [])
 
   // Запись снова «смотрю» — отменили, вернули правкой или с другого
@@ -42,13 +61,7 @@ export function useClosedHere(entries: readonly ContentEntry[]): {
     )
   }, [entries])
 
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') setClosed(NOTHING)
-    }
-    document.addEventListener('visibilitychange', onHide)
-    return () => document.removeEventListener('visibilitychange', onHide)
-  }, [])
+  useForgetOnHide(useCallback(() => setClosed(NOTHING), []))
 
-  return { closed, hold }
+  return { closed, hold, holdScore }
 }

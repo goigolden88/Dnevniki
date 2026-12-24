@@ -297,13 +297,39 @@ export function finishPatch(
   return { status, end: today }
 }
 
+/** Какой запись была до «Досмотрел» и «Бросил» — это возвращает «Отменить». */
+export type BeforeTap = {
+  end: ContentEntry['end']
+  score: ContentEntry['score']
+  /** Что поставили рядом оценок в строке с «Отменить». Нет — ряд не трогали. */
+  rated?: ContentEntry['score']
+}
+
 /**
  * Что записать по «Отменить» (Р-104): снова «смотрю» и окончание, какое
- * было до тапа. Только эти два поля: оценка и комментарий, появившиеся
- * после тапа — руками или синхронизацией, — остаются.
+ * было до тапа. Комментарий и оценка, появившиеся после тапа — руками или
+ * синхронизацией, — остаются. Кроме оценки, поставленной в этой же строке
+ * (Р-107): её возвращает к прежней, если с тех пор её не поменяли где-то ещё.
  */
-export function reopenPatch(end: ContentEntry['end']): Pick<ContentEntry, 'status' | 'end'> {
-  return { status: 'active', end }
+export function reopenPatch(
+  before: BeforeTap,
+  now: Pick<ContentEntry, 'score'>,
+): Pick<ContentEntry, 'status' | 'end'> & Partial<Pick<ContentEntry, 'score'>> {
+  const back = { status: 'active', end: before.end } as const
+  const own = before.rated !== undefined && before.rated === now.score
+  return own ? { ...back, score: before.score } : back
+}
+
+/**
+ * Что записать по «Начал»: начало — день тапа, он известен (Р-107). Дата
+ * начала уже есть — в правку не входит: запись, которую уже начинали,
+ * началась тогда, а не сегодня.
+ */
+export function startPatch(
+  entry: Pick<ContentEntry, 'start'>,
+  today: DateStr,
+): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'start'>> {
+  return (entry.start ?? null) === null ? { status: 'active', start: today } : { status: 'active' }
 }
 
 // ─── Правка записи ─────────────────────────────────────────────────────────
@@ -398,8 +424,25 @@ function editedDay(entry: ContentEntry): DateStr | null {
  * отсутствующей — в итоги она не идёт так же, как пустая.
  */
 export function unrated(entries: readonly ContentEntry[]): ContentEntry[] {
+  return unratedWith(entries, new Map())
+}
+
+/**
+ * Что показать в «Без оценки»: досмотренное без оценки и то, что оценили
+ * здесь же, на этом экране, — на прежнем месте (Р-107).
+ *
+ * `rated` — какими записи были до оценки. По ним и порядок: он по времени
+ * правки, а оценка — тоже правка, и карточка уехала бы наверх. Отдаётся
+ * прежняя запись, как у `placedEntries`: карточка по ней узнаёт своё место,
+ * а показывает нынешнюю.
+ */
+export function unratedWith(
+  entries: readonly ContentEntry[],
+  rated: ReadonlyMap<string, ContentEntry>,
+): ContentEntry[] {
   return live(entries)
-    .filter((entry) => entry.status === 'done' && scoreOf(entry) === null)
+    .filter((entry) => entry.status === 'done' && (rated.has(entry.id) || scoreOf(entry) === null))
+    .map((entry) => rated.get(entry.id) ?? entry)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title, 'ru'))
 }
 
@@ -669,6 +712,44 @@ export function parseScore(text: string): number | null {
  */
 export function scoreRejected(text: string): boolean {
   return text.trim() !== '' && parseScore(text) === null
+}
+
+/** Целые оценки по порядку — кнопки ряда (Р-107). */
+export const SCORE_NUMBERS: readonly number[] = Array.from(
+  { length: SCORE_MAX - SCORE_MIN + 1 },
+  (_, index) => SCORE_MIN + index,
+)
+
+export type ScoreMarks = {
+  /** Подсвеченное целое. Null — оценки нет. */
+  picked: number | null
+  /** Кнопка с половинкой рядом. Null — её нет: у высшей оценки и у других десятых. */
+  half: number | null
+  halfOn: boolean
+  /** Оценка с другими десятыми: показана числом, сама не округляется. */
+  exact: number | null
+}
+
+/** Что показывает ряд оценок при такой оценке (Р-107). */
+export function scoreMarks(score: number | null): ScoreMarks {
+  if (score === null) return { picked: null, half: null, halfOn: false, exact: null }
+
+  const picked = Math.floor(score)
+  const half = picked + 0.5
+  if (score !== picked && score !== half) return { picked, half: null, halfOn: false, exact: score }
+  return { picked, half: half > SCORE_MAX ? null : half, halfOn: score === half, exact: null }
+}
+
+/** Оценка после тапа по целому числу: по подсвеченному — убирает, по другому — ставит его. */
+export function scoreAfterNumber(score: number | null, number: number): number | null {
+  return scoreMarks(score).picked === number ? null : number
+}
+
+/** Оценка после тапа по половинке: 8 → 8,5 и обратно. Половинки нет — прежняя. */
+export function scoreAfterHalf(score: number | null): number | null {
+  const { picked, half, halfOn } = scoreMarks(score)
+  if (half === null) return score
+  return halfOn ? picked : half
 }
 
 /**
