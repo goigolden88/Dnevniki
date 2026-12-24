@@ -169,6 +169,18 @@ describe('группы', () => {
   })
 })
 
+describe('«отложено» при переименованиях цело — Р-118', () => {
+  const list = [cat('Дом', 0), cat('Дача', 1)]
+  const items = [item('a', 'Дача', { group: 'Насос', pausedUntil: '2027-04-15' })]
+  const kept = (changed: CycleItem[] | undefined) => changed?.map((each) => each.pausedUntil)
+
+  it('категории, группы и при переносе в другую категорию', () => {
+    expect(kept(renamePlan(list, items, 'cat:дача', 'Участок')?.items)).toEqual(['2027-04-15'])
+    expect(kept(renameGroupPlan(items, 'Дача', 'Насос', 'Вода'))).toEqual(['2027-04-15'])
+    expect(kept(removePlan(list, items, 'cat:дача', 'cat:дом')?.items)).toEqual(['2027-04-15'])
+  })
+})
+
 describe('перестановка', () => {
   const list = [cat('Гигиена', 0), cat('Дом', 1), cat('Техника', 2)]
 

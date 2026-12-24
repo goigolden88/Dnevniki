@@ -26,6 +26,7 @@ import {
   spentText,
   statusText,
 } from './labels.ts'
+import { ReturnNow } from './Pause.tsx'
 import { QuickRow } from './Quick.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { FieldNote } from '../../ui/FieldNote.tsx'
@@ -57,6 +58,7 @@ export function CycleList() {
       hold(state)
       return cycles.mark(state.item)
     },
+    onReturn: (state) => cycles.patchItem(state.item.id, { pausedUntil: null }),
     added,
     onShown: forgetAdded,
   }
@@ -141,6 +143,13 @@ export function CycleList() {
         </Fold>
       )}
 
+      {/* Отложенное (Р-118) свёрнуто и когда позиций мало: его просили не показывать. */}
+      {blocks.paused.length > 0 && (
+        <Fold id="today:paused" title="Отложено" summary={blockCount(blocks.paused, cards.now)} folded>
+          <CardList states={blocks.paused} cards={cards} />
+        </Fold>
+      )}
+
       <Spending items={cycles.items} events={cycles.events} order={cycles.catNames} />
 
       {archived.length > 0 && <Archived items={archived} />}
@@ -153,6 +162,8 @@ type Cards = {
   /** Нынешние состояния: у отмеченной здесь место прежнее, а показать надо то, что есть. */
   now: ReadonlyMap<string, CycleState>
   onMark: (state: CycleState) => Promise<void>
+  /** «Вернуть сейчас» у отложенной. */
+  onReturn: (state: CycleState) => Promise<void>
   /** Только что заведённая позиция: её карточка сама встаёт перед глазами. */
   added: string | null
   onShown: () => void
@@ -214,6 +225,7 @@ function CardList({ states, cards }: { states: CycleState[]; cards: Cards }) {
           key={state.item.id}
           state={cards.now.get(state.item.id) ?? state}
           onMark={cards.onMark}
+          onReturn={cards.onReturn}
           fresh={state.item.id === cards.added}
           onShown={cards.onShown}
         />
@@ -240,11 +252,13 @@ function Unit({ unit, cards }: { unit: CycleUnit; cards: Cards }) {
 function CycleCard({
   state,
   onMark,
+  onReturn,
   fresh,
   onShown,
 }: {
   state: CycleState
   onMark: (state: CycleState) => Promise<void>
+  onReturn: (state: CycleState) => Promise<void>
   fresh: boolean
   onShown: () => void
 }) {
@@ -294,6 +308,12 @@ function CycleCard({
           {markedToday ? 'Отмечено' : 'Отметить'}
         </button>
       </div>
+
+      {state.status === 'paused' && (
+        <div className="pause__links">
+          <ReturnNow onReturn={() => onReturn(state)} />
+        </div>
+      )}
     </li>
   )
 }

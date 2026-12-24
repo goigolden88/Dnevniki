@@ -2131,6 +2131,7 @@ async function scenario() {
   await releaseScenario()
   await triageScenario()
   await findScenario()
+  await pauseScenario()
   await tapScenario()
 
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
@@ -3329,6 +3330,128 @@ async function findScenario() {
     `${JSON.stringify(unlinked)}; ${line(nothing, 'Не нашлось')}; после 429 запросов ${datesAsked.length - askedAt429}`,
   )
   await press('Досмотрел')
+}
+
+/**
+ * «Отложить» (Р-118): просроченная уходит с «Требует внимания» в «Отложено»
+ * и переживает перезагрузку, дата руками проверяется, правка названия паузу
+ * не трогает, «Вернуть сейчас» возвращает просроченной. Свою позицию
+ * сценарий за собой убирает.
+ */
+async function pauseScenario() {
+  const now = new Date().toISOString()
+  /** Дни по часам страницы: приложение считает от местного дня. */
+  const dayOf = (shift) =>
+    run(`(() => {
+      const d = new Date()
+      d.setDate(d.getDate() + ${shift})
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+    })()`)
+  const short = (day) => `${day.slice(8)}.${day.slice(5, 7)}`
+  const [day, tomorrow, week] = [await dayOf(0), await dayOf(1), await dayOf(7)]
+  await restore('pause.json', {
+    items: [{ id: 'pause-1', updatedAt: now, name: 'Насос на даче', cat: 'Дача', intervalDays: 5 }],
+    cycleEvents: [{ id: 'pause-mark-1', updatedAt: now, itemId: 'pause-1', date: await dayOf(-20) }],
+  })
+
+  const tap = async (label) => {
+    await act(`
+      const button = [...document.querySelectorAll('button')].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))
+      if (!button) throw new Error('нет кнопки ' + ${JSON.stringify(label)})
+      button.click()`)
+    await sleep(700)
+  }
+  const until = async () => (await stored('items', 'id', 'pause-1'))?.pausedUntil
+  const status = () => run(`document.querySelector('.block.cycle .cycle__status')?.textContent ?? ''`)
+  /** В каком блоке «Сейчас» стоит карточка и что на ней написано. */
+  const place = () =>
+    act(`const card = [...document.querySelectorAll('li.cycle')]
+      .find((li) => li.querySelector('.cycle__name')?.textContent.trim().startsWith('Насос'))
+      if (!card) return 'карточки нет'
+      return card.closest('.block').querySelector('.fold__btn').textContent + ': ' + card.querySelector('.cycle__status').textContent`)
+
+  await go('/')
+  const before = await place()
+  await go('/cycle/pause-1')
+  await tap('Отложить')
+
+  // Дата руками: сегодняшняя — отказ, введённое на месте.
+  const field = `document.querySelector('.pause input[type=date]')`
+  const submit = `document.querySelector('.pause form button').click()`
+  await act(`set(${field}, '${day}')`)
+  await sleep(200)
+  await act(submit)
+  await sleep(600)
+  const refused = await act(`return { note: document.querySelector('.pause .field__error')?.textContent ?? '', typed: ${field}.value }`)
+  check(
+    '«Отложить» до сегодня — под полем сказано, почему нет, и ничего не записано — Р-118',
+    has(refused?.note ?? '', 'позже сегодняшнего') && refused?.typed === day && (await until()) === undefined,
+    `${JSON.stringify(refused)}; в базе ${await until()}`,
+  )
+
+  const chip = await act(`return startsWith('button', 'На неделю')?.textContent ?? ''`)
+  await tap('На неделю')
+  const paused = await status()
+  check(
+    '«На неделю»: один тап, дата — та, что на кнопке — Р-118',
+    chip === `На неделю · ${short(week)}` && (await until()) === week && paused === `отложено до ${short(week)}`,
+    `кнопка «${chip}», в базе ${await until()}, на экране «${paused}»`,
+  )
+
+  // Пауза сокращается, а правка названия её не трогает.
+  await tap('Отложить')
+  await act(`set(${field}, '${tomorrow}')`)
+  await sleep(200)
+  await act(submit)
+  await sleep(700)
+  const shorter = await until()
+  await act(`set(${fieldOf('Название')}, 'Насос и фильтр')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(700)
+  const renamed = await stored('items', 'id', 'pause-1')
+  check(
+    'отложенную можно сдвинуть назад; правка названия паузу не трогает — Р-118',
+    shorter === tomorrow && renamed?.name === 'Насос и фильтр' && renamed?.pausedUntil === tomorrow,
+    `${shorter}; ${JSON.stringify(renamed)}`,
+  )
+
+  await go('/')
+  const folded = await act(`return startsWith('.fold__head', 'Отложено')?.textContent`)
+  const hidden = await place()
+  await unfold('Отложено')
+  const inside = await place()
+  await send('Page.reload')
+  await sleep(2000)
+  await unfold('Отложено')
+  const reloaded = await place()
+  check(
+    'на «Сейчас» отложенная — только в свёрнутом «Отложено», и после перезапуска тоже — Р-118',
+    before === 'Требует внимания: перебор 15 дней' &&
+      folded === 'Отложено· 1' &&
+      hidden === 'карточки нет' &&
+      inside === `Отложено: отложено до ${short(tomorrow)}` &&
+      reloaded === inside &&
+      (await until()) === tomorrow,
+    `было «${before}»; «${folded}», свёрнут: ${hidden}; внутри «${inside}»; после перезапуска «${reloaded}», ${await until()}`,
+  )
+
+  await tap('Вернуть сейчас')
+  const back = await place()
+  await send('Page.reload')
+  await sleep(2000)
+  const kept = await place()
+  check(
+    '«Вернуть сейчас» — снова просрочена, блока «Отложено» нет, после перезапуска так же — Р-118',
+    back === before && kept === before && (await until()) === null && !has(await screen(), 'Отложено'),
+    `«${back}», после перезапуска «${kept}», в базе ${await until()}`,
+  )
+
+  await go('/cycle/pause-1')
+  await act(`byText('button', 'Удалить')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Удалить и отметки')?.click()`)
+  await sleep(800)
 }
 
 /**

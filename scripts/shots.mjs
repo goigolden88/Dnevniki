@@ -85,6 +85,13 @@ const SCREENS = [
        press('Сохранить', section('Позиция'))`,
     ],
   },
+  // Раскрытый ряд «Отложить» с замечанием под датой (Р-118).
+  {
+    name: 'cycle-pause',
+    from: '/',
+    link: '#/cycle/',
+    fill: [`press('Отложить')`, `press('Отложить', document.querySelector('.pause form'))`],
+  },
   { name: 'cycle', from: '/', link: '#/cycle/' },
   {
     name: 'health-notes',
@@ -265,12 +272,33 @@ const SCREENS = [
   },
   // «Отметить» — карточка на месте с «Отмечено» (Р-114), «В норме» раскрыт.
   // Быстрая кнопка перед этим — чтобы в «Скоро» было не одно название.
-  // Совсем последним: отметки остаются в демо-базе.
+  // В конце: отметки остаются в демо-базе.
   {
     name: 'today-marked',
     route: '/',
     steps: [`press('Бельё и фильтр')`, `press('Отметить')`],
     expected: '.soon a + a',
+  },
+  // Отложенная (Р-118): экран позиции и раскрытый блок «Отложено» на «Сейчас».
+  // Совсем последними: отложенное тоже остаётся в демо-базе.
+  {
+    name: 'cycle-paused',
+    from: '/',
+    link: '#/cycle/',
+    steps: [`press('Отложить')`, `document.querySelector('.pause .chip').click()`],
+    expected: '.cycle--paused .pause__links button + button',
+  },
+  {
+    name: 'today-paused',
+    route: '/',
+    steps: [
+      `document.querySelector('a[href^="#/cycle/"]').click()`,
+      `press('Отложить')`,
+      `document.querySelector('.pause .chip').click()`,
+      `location.hash = '/'`,
+      `press('Отложено')`,
+    ],
+    expected: '.cycle--paused .pause__links button',
   },
 ]
 
@@ -541,12 +569,14 @@ function measure(width) {
   // «Отменить» — под палец, как и кнопка, на место которой она встала (Р-104),
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
-  // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117).
+  // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117),
+  // всё, что в «Отложить» (Р-118).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
-    '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row'
+    '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
+    '.pause button, .pause input, .pause__links button'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height

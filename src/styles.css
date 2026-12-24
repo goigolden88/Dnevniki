@@ -164,9 +164,36 @@
   color: var(--error);
 }
 
+.cycle--paused .cycle__status,
 .cycle--never .cycle__status,
 .cycle--unset .cycle__status {
   color: var(--muted);
+}
+
+/* «Отложить» под «Отметить» (Р-118), «Вернуть сейчас» — слева, под состоянием.
+   Высоту ряда задают сами ссылки, под палец. */
+.pause__links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pause__links .link-btn,
+.pause .chip {
+  min-height: 44px;
+}
+
+.pause__open {
+  margin-left: auto;
+}
+
+.pause .chips {
+  margin: 4px 0 12px;
+}
+
+/* Предел — чтобы на компьютере поле даты не тянулось на всю карточку. */
+.pause .field {
+  max-width: 28rem;
 }
 
 /* Предупреждение под полем формы: не ошибка, добавить всё равно можно. */

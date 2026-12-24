@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { cyclePreset, cycleState, templateState } from './cycles.ts'
 import type { CycleEvent, CycleItem, Template } from '../../app/model.ts'
 import {
+  barPercent,
+  detailText,
   divergence,
   dueNotice,
   formatMoney,
@@ -9,6 +11,8 @@ import {
   overdueNotice,
   parseInterval,
   parsePrice,
+  pauseNote,
+  pauseText,
   soonLine,
   spentText,
   statusText,
@@ -94,6 +98,43 @@ describe('statusText', () => {
     const three = cycleState(item(), monthly.slice(0, 3), '2026-09-07')
     expect(statusText(one)).toBe('срок не задан')
     expect(statusText(three)).toBe('мало отметок')
+  })
+})
+
+describe('«Отложить» словами — Р-118', () => {
+  // Срок по отметке — 11 сентября.
+  const at = (pausedUntil: string | null, now: string) =>
+    cycleState(item({ intervalDays: 10, pausedUntil }), [event('2026-09-01')], now)
+
+  it('до даты, в сам день и на следующий', () => {
+    expect(statusText(at('2027-04-15', '2026-09-20'))).toBe('отложено до 15.04')
+    expect(detailText(at('2027-04-15', '2026-09-20'))).toBe('19 дней назад')
+    expect(statusText(at('2027-04-15', '2027-04-15'))).toBe('срок сегодня')
+    expect(statusText(at('2027-04-15', '2027-04-16'))).toBe('перебор 1 день')
+    expect(detailText(at('2027-04-15', '2027-04-16'))).toContain('срок был 15.04')
+  })
+
+  it('через год и дальше — с годом', () => {
+    expect(statusText(at('2027-09-19', '2026-09-20'))).toBe('отложено до 19.09')
+    expect(statusText(at('2027-09-20', '2026-09-20'))).toBe('отложено до 20.09.2027')
+  })
+
+  it('полоса до даты пустая, в день даты полная', () => {
+    expect(barPercent(at('2027-04-15', '2026-09-20'))).toBe(0)
+    expect(barPercent(at('2027-04-15', '2027-04-15'))).toBe(100)
+  })
+
+  it('на кнопке — дата, под полем — почему нельзя', () => {
+    const early = at(null, '2026-09-05')
+    expect(pauseText('На неделю', '2026-12-31', early)).toBe('На неделю · 31.12')
+    expect(pauseNote(early, '2026-09-10', '2026-09-05')).toBe('Срок и так 11.09')
+    expect(pauseNote(at(null, '2026-09-20'), '2026-09-20', '2026-09-20')).toContain('позже сегодняшнего')
+    expect(pauseNote(early, '', '2026-09-05')).toBe('Дата пустая — выбери день')
+    expect(pauseNote(early, '2026-09-12', '2026-09-05')).toBe('')
+  })
+
+  it('«Просрочено» отложенную не называет', () => {
+    expect(overdueNotice([at('2027-04-15', '2026-09-20')])).toBeNull()
   })
 })
 

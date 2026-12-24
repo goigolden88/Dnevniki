@@ -20,7 +20,10 @@ import {
   median,
   medianInterval,
   MEDIAN_WINDOW,
+  monthLater,
   nextOrder,
+  pauseChoices,
+  pauseRefusal,
   SOON_DAYS,
   soonStates,
   sortByUrgency,
@@ -388,6 +391,131 @@ describe('cycleState — интервал', () => {
     const state = cycleState(item({ intervalDays: 10 }), [event('2026-09-20')], '2026-09-07')
     expect(state.daysSince).toBe(-13)
     expect(state.status).toBe('ok')
+  })
+})
+
+describe('«Отложить» — Р-118', () => {
+  // Срок по отметке — 11 сентября.
+  const marks = [event('2026-09-01')]
+  const at = (until: unknown, now: string, events = marks, over: Partial<CycleItem> = {}) =>
+    cycleState(item({ intervalDays: 10, pausedUntil: until as string, ...over }), events, now)
+
+  it('просроченная: день до даты — отложена, сам день — срок сегодня, день после — перебор 1', () => {
+    const before = at('2026-09-20', '2026-09-19')
+    expect([before.status, before.overdueDays, before.next, before.nextByMark]).toEqual([
+      'paused',
+      0,
+      '2026-09-20',
+      '2026-09-11',
+    ])
+    const day = at('2026-09-20', '2026-09-20')
+    expect([day.status, day.overdueDays, day.ratio]).toEqual(['overdue', 0, 1])
+    const after = at('2026-09-20', '2026-09-21')
+    expect([after.status, after.overdueDays]).toEqual(['overdue', 1])
+    expect(after.ratio).toBeCloseTo(1.1)
+  })
+
+  it('ещё не просроченная — тоже отложена, и жёлтой до даты не бывает', () => {
+    expect(at('2026-09-20', '2026-09-03').status).toBe('paused')
+    expect(at('2026-09-20', '2026-09-10').status).toBe('paused')
+  })
+
+  it('отметка во время паузы: новый срок позже даты — пауза пропала, раньше — действует', () => {
+    const early = at('2026-09-20', '2026-09-12', [...marks, event('2026-09-12')])
+    expect([early.status, early.next]).toEqual(['ok', '2026-09-22'])
+    const season = at('2027-04-15', '2026-09-12', [...marks, event('2026-09-12')])
+    expect([season.status, season.next, season.nextByMark]).toEqual(['paused', '2027-04-15', '2026-09-22'])
+    // Срок ровно в день паузы — обычный срок.
+    expect(at('2026-09-22', '2026-09-12', [...marks, event('2026-09-12')]).status).toBe('ok')
+  })
+
+  it('null — «Вернуть сейчас» — и кривая дата — как будто поля нет', () => {
+    const plain = cycleState(item({ intervalDays: 10 }), marks, '2026-09-15')
+    for (const until of [null, '', 'весной', '2026-02-30', '2027-04', 20270415]) {
+      expect({ ...at(until, '2026-09-15'), item: plain.item }).toEqual(plain)
+    }
+  })
+
+  it('без интервала и без отметок поле не действует', () => {
+    expect(at('2026-12-31', '2026-09-15', marks, { intervalDays: null }).status).toBe('unset')
+    expect(at('2026-12-31', '2026-09-15', []).status).toBe('never')
+  })
+
+  it('медиана и разброс прежние', () => {
+    const events = [event('2026-06-01'), event('2026-07-01'), event('2026-07-31'), event('2026-08-30')]
+    const plain = cycleState(item(), events, '2026-09-07')
+    const paused = at('2026-12-31', '2026-09-07', events, { intervalDays: null })
+    expect(paused.status).toBe('paused')
+    expect([paused.interval, paused.byHistory, paused.spread]).toEqual([plain.interval, plain.byHistory, plain.spread])
+  })
+
+  it('после паузы — ниже давно просроченной: порядок по перебору от даты', () => {
+    const long = cycleState(item({ id: 'b', intervalDays: 10 }), [event('2026-08-20', { itemId: 'b' })], '2026-09-21')
+    expect(sortByUrgency([at('2026-09-20', '2026-09-21'), long]).map((state) => state.item.id)).toEqual(['b', 'i1'])
+  })
+
+  describe('monthLater — «На месяц»', () => {
+    it('то же число, а нет такого — последний день месяца', () => {
+      expect(monthLater('2026-12-24')).toBe('2027-01-24')
+      expect(monthLater('2027-01-31')).toBe('2027-02-28')
+      expect(monthLater('2028-01-31')).toBe('2028-02-29')
+      expect(monthLater('2026-03-31')).toBe('2026-04-30')
+    })
+  })
+
+  describe('pauseChoices — даты на кнопках', () => {
+    it('просроченная — от сегодня, срок впереди — от срока, отложенная — от своей даты', () => {
+      expect(pauseChoices(at(null, '2026-12-24'))).toEqual({ week: '2026-12-31', month: '2027-01-24' })
+      expect(pauseChoices(at(null, '2026-09-05'))).toEqual({ week: '2026-09-18', month: '2026-10-11' })
+      expect(pauseChoices(at('2026-10-31', '2026-09-15'))).toEqual({ week: '2026-11-07', month: '2026-11-30' })
+    })
+
+    it('срока нет — откладывать нечего', () => {
+      expect(pauseChoices(at(null, '2026-09-15', []))).toBeNull()
+      expect(pauseChoices(at(null, '2026-09-15', marks, { intervalDays: null }))).toBeNull()
+    })
+  })
+
+  describe('pauseRefusal — дата руками', () => {
+    it('просроченная: сегодня и раньше — нельзя, завтра — можно', () => {
+      const state = at(null, '2026-09-15')
+      expect(pauseRefusal(state, '2026-09-14', '2026-09-15')).toBe('past')
+      expect(pauseRefusal(state, '2026-09-15', '2026-09-15')).toBe('past')
+      expect(pauseRefusal(state, '2026-09-16', '2026-09-15')).toBeNull()
+    })
+
+    it('срок впереди: не позже него — нельзя', () => {
+      const state = at(null, '2026-09-05')
+      expect(pauseRefusal(state, '2026-09-11', '2026-09-05')).toBe('due')
+      expect(pauseRefusal(state, '2026-09-12', '2026-09-05')).toBeNull()
+    })
+
+    it('у отложенной дата раньше прежней паузы принимается', () => {
+      expect(pauseRefusal(at('2027-04-15', '2026-09-15'), '2026-10-01', '2026-09-15')).toBeNull()
+    })
+
+    it('пустая и недобранная — не дата', () => {
+      expect(pauseRefusal(at(null, '2026-09-15'), '', '2026-09-15')).toBe('bad-date')
+      expect(pauseRefusal(at(null, '2026-09-15'), '2026-02-30', '2026-09-15')).toBe('bad-date')
+    })
+  })
+
+  describe('на «Сейчас»', () => {
+    const ids = (states: readonly CycleState[]) => states.map((state) => state.item.id)
+
+    it('только в «Отложено», ближайшая первой; в «Скоро» — со своей датой', () => {
+      const far = at('2027-04-15', '2026-09-15', [event('2026-09-01', { itemId: 'far' })], { id: 'far', name: 'А' })
+      const near = at('2026-10-15', '2026-09-15')
+      const blocks = todayBlocks([far, near], '2026-09-15')
+      expect(ids(blocks.paused)).toEqual(['i1', 'far'])
+      expect([blocks.attention, blocks.ok, blocks.undated]).toEqual([[], [], []])
+      expect(blocks.soon.map((state) => [state.item.id, state.next])).toEqual([['i1', '2026-10-15']])
+    })
+
+    it('настал день — в «Требует внимания»', () => {
+      const blocks = todayBlocks([at('2026-10-15', '2026-10-15')], '2026-10-15')
+      expect([ids(blocks.attention), ids(blocks.paused)]).toEqual([['i1'], []])
+    })
   })
 })
 

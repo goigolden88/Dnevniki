@@ -122,6 +122,37 @@ describe('по каким дням зовём — Р-106', () => {
   })
 })
 
+describe('отложенная позиция — Р-118', () => {
+  const UNTIL = '2027-01-15'
+  /** Срок по отметке — 1 января, отложена до 15-го; состояние — на день `shift` от этой даты. */
+  function state(shift: number) {
+    const item: CycleItem = {
+      id: 'i1',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      name: 'Фильтр насоса',
+      cat: 'Дача',
+      intervalDays: 10,
+      pausedUntil: UNTIL,
+    }
+    const event: CycleEvent = { id: 'm1', updatedAt: item.updatedAt, itemId: 'i1', date: '2026-12-22' }
+    return cycleStates([item], [event], addDays(UNTIL, shift))
+  }
+
+  it('«Пора» — один звонок, в день даты, откуда ни посмотри; в прежний срок молчит', () => {
+    for (const shift of [-20, -14, -13, -1, 0]) {
+      expect(dueMoments(state(shift), '20:00')).toEqual([{ topic: 't1', at: new Date(2027, 0, 15, 20) }])
+    }
+    const shifts = [-15, -14, -13, -1, 0, 1, 2]
+    expect(shifts.filter((shift) => dueNow(state(shift), addDays(UNTIL, shift), false).length > 0)).toEqual([0, 1])
+  })
+
+  it('«Просрочено» по звонку — на 7-й день от даты, без звонка — с самого дня', () => {
+    const shifts = Array.from({ length: 31 }, (_, i) => i - 20)
+    expect(shifts.filter((shift) => overdueTopic(state(shift), true) !== null)).toEqual([7])
+    expect(shifts.filter((shift) => overdueTopic(state(shift), false) !== null)[0]).toBe(0)
+  })
+})
+
 describe('«Ещё смотришь?» не чаще раза в неделю — Р-58', () => {
   it('ни разу не спрашивали — пора', () => {
     expect(contentDue(null, '2026-09-11')).toBe(true)

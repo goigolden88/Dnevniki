@@ -10,7 +10,16 @@
  */
 
 import type { CycleCategory, CycleEvent, CycleItem, Template } from '../../app/model.ts'
-import { addDays, daysBetween, isDateStr, today, type DateStr } from '../../shared/core/dates.ts'
+import {
+  addDays,
+  addMonths,
+  daysBetween,
+  isDateStr,
+  lastDayOf,
+  monthOf,
+  today,
+  type DateStr,
+} from '../../shared/core/dates.ts'
 
 /** Доля интервала, после которой позиция «подходит к сроку». Р-22. */
 export const DUE_RATIO = 0.8
@@ -36,13 +45,14 @@ export const MEDIAN_WINDOW = 5
 export const MIN_INTERVALS = 3
 
 /**
- * Пять статусов из 01-Проект.
+ * Пять статусов из 01-Проект и «отложено» (Р-118).
  *
+ * `paused` — отложена, и день ещё не настал.
  * `never` — записей нет вообще, считать не из чего.
  * `unset` — записи есть, но интервал неизвестен: вручную не задан,
  * а на медиану не хватает истории (нужно хотя бы две отметки).
  */
-export type CycleStatus = 'overdue' | 'due' | 'ok' | 'never' | 'unset'
+export type CycleStatus = 'overdue' | 'due' | 'ok' | 'paused' | 'never' | 'unset'
 
 /** Разброс интервалов позиции. Показывается на экране истории. */
 export type Spread = {
@@ -60,6 +70,8 @@ export type Spread = {
 
 export type CycleState = {
   item: CycleItem
+  /** День, на который посчитано состояние. */
+  day: DateStr
   status: CycleStatus
   /** Сколько отметок у позиции. Ниже порога срок не считается. */
   marks: number
@@ -76,9 +88,14 @@ export type CycleState = {
    * Null, пока отметок меньше порога. Р-29.
    */
   byHistory: number | null
-  /** Когда ожидается следующий раз. */
+  /** Срок по последней отметке — каким он был бы, если бы не откладывали. */
+  nextByMark: DateStr | null
+  /** Когда ожидается следующий раз: позднее из `nextByMark` и дня, до которого отложено (Р-118). */
   next: DateStr | null
-  /** Доля пройденного интервала: 1 — ровно срок, больше — перебор. Для полосы. */
+  /**
+   * Доля пройденного интервала: 1 — ровно срок, больше — перебор. Для полосы.
+   * Срок сдвинут откладыванием — перебор считается от него, до него — null.
+   */
   ratio: number | null
   /** Дней сверх срока. Ноль, если не просрочено. */
   overdueDays: number
@@ -227,6 +244,19 @@ export function spread(dates: DateStr[], window = MEDIAN_WINDOW): Spread | null 
 }
 
 /**
+ * До какого дня отложена позиция, если это сдвигает её срок (Р-118).
+ *
+ * Дата не позже срока по отметке не значит ничего: отметили, и новый срок
+ * её обогнал. Кривая — из файла, поправленного руками, — тоже: поле тогда
+ * читается, как будто его нет.
+ */
+function pauseOf(item: CycleItem, nextByMark: DateStr | null): DateStr | null {
+  const until: unknown = item.pausedUntil
+  if (nextByMark === null || typeof until !== 'string' || !isDateStr(until)) return null
+  return until > nextByMark ? until : null
+}
+
+/**
  * Полное состояние позиции на дату `now`.
  *
  * События фильтруются по `item.id` внутри: так функцию нельзя случайно
@@ -254,21 +284,31 @@ export function cycleState(
   const interval = manual ?? computed
   const intervalSource = manual !== null ? 'manual' : computed !== null ? 'median' : null
 
-  const next = last !== null && interval !== null ? addDays(last, interval) : null
-  const ratio = daysSince !== null && interval !== null ? daysSince / interval : null
+  const nextByMark = last !== null && interval !== null ? addDays(last, interval) : null
+  const pause = pauseOf(item, nextByMark)
+  const next = pause ?? nextByMark
+  const paused = pause !== null && now < pause
+
+  // Доля от старого срока после паузы соврала бы: фильтр, отложенный на
+  // зиму, встал бы по срочности выше давно просроченного.
+  let ratio: number | null = null
+  if (daysSince !== null && interval !== null && !paused) {
+    ratio = pause === null ? daysSince / interval : 1 + daysBetween(pause, now) / interval
+  }
 
   let status: CycleStatus
   if (dates.length === 0) status = 'never'
+  else if (paused) status = 'paused'
   else if (ratio === null) status = 'unset'
   else if (ratio >= 1) status = 'overdue'
   else if (ratio >= DUE_RATIO) status = 'due'
   else status = 'ok'
 
-  const overdueDays =
-    status === 'overdue' && daysSince !== null && interval !== null ? daysSince - interval : 0
+  const overdueDays = status === 'overdue' && next !== null ? daysBetween(next, now) : 0
 
   return {
     item,
+    day: now,
     status,
     marks: dates.length,
     last,
@@ -276,11 +316,50 @@ export function cycleState(
     interval,
     intervalSource,
     byHistory: computed,
+    nextByMark,
     next,
     ratio,
     overdueDays,
     spread: spread(dates),
   }
+}
+
+// ─── «Отложить» (Р-118) ────────────────────────────────────────────────────
+
+/** На сколько дней откладывает «На неделю». */
+const WEEK_DAYS = 7
+
+/** То же число следующего месяца, а нет такого — его последний день: 31.01 → 28.02. */
+export function monthLater(day: DateStr): DateStr {
+  const month = addMonths(monthOf(day), 1)
+  const same = `${month}-${day.slice(8)}`
+  return isDateStr(same) ? same : lastDayOf(month)
+}
+
+/**
+ * До какого дня отложат «На неделю» и «На месяц»: от сегодня, а если срок
+ * ещё впереди — от срока. Null — срока нет, откладывать нечего.
+ */
+export function pauseChoices(state: CycleState): { week: DateStr; month: DateStr } | null {
+  if (state.next === null) return null
+  const from = state.next > state.day ? state.next : state.day
+  return { week: addDays(from, WEEK_DAYS), month: monthLater(from) }
+}
+
+/**
+ * Почему до этой даты отложить нельзя; null — можно. `past` — не позже
+ * сегодняшнего дня, `due` — не позже срока по отметке, который ещё впереди.
+ *
+ * С прежней паузой дата не сравнивается: иначе её было бы не сократить.
+ */
+export function pauseRefusal(
+  state: CycleState,
+  date: string,
+  now: DateStr = today(),
+): 'bad-date' | 'past' | 'due' | null {
+  if (!isDateStr(date)) return 'bad-date'
+  if (state.nextByMark !== null && state.nextByMark > now && date <= state.nextByMark) return 'due'
+  return date > now ? null : 'past'
 }
 
 /**
@@ -294,14 +373,19 @@ const STATUS_ORDER: Record<CycleStatus, number> = {
   overdue: 0,
   due: 1,
   ok: 2,
-  never: 3,
-  unset: 4,
+  paused: 3,
+  never: 4,
+  unset: 5,
 }
 
-/** Сначала просроченное, внутри статуса — по перебору, потом по названию. */
+/**
+ * Сначала просроченное, внутри статуса — по перебору, потом по названию.
+ * Отложенные — по дате: какая вернётся раньше, та и выше.
+ */
 export function compareUrgency(a: CycleState, b: CycleState): number {
   const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
   if (byStatus !== 0) return byStatus
+  if (a.status === 'paused' && a.next !== b.next) return (a.next ?? '') < (b.next ?? '') ? -1 : 1
   const byRatio = (b.ratio ?? -Infinity) - (a.ratio ?? -Infinity)
   if (byRatio !== 0 && Number.isFinite(byRatio)) return byRatio
   return a.item.name.localeCompare(b.item.name, 'ru')
@@ -410,12 +494,12 @@ export const SOON_DAYS = 30
 /** Сколько позиций — ещё мало: при стольких и меньше все блоки раскрыты. */
 export const FEW_ITEMS = 5
 
-/** Требует внимания, в норме, без срока. */
-export type BlockName = 'attention' | 'ok' | 'undated'
+/** Требует внимания, в норме, без срока, отложено (Р-118). */
+export type BlockName = 'attention' | 'ok' | 'undated' | 'paused'
 
 function blockOf(state: CycleState): BlockName {
   if (state.status === 'overdue' || state.status === 'due') return 'attention'
-  return state.status === 'ok' ? 'ok' : 'undated'
+  return state.status === 'ok' || state.status === 'paused' ? state.status : 'undated'
 }
 
 /** Отмечена ли позиция в день, на который посчитано состояние. */
@@ -424,13 +508,14 @@ export function isMarkedToday(state: CycleState): boolean {
 }
 
 /**
- * Кому срок в ближайшие `SOON_DAYS` дней из тех, кто «в норме»: ближайший
- * первым, при равных — по названию. Просроченное и подходящее к сроку сюда
- * не входят — они и так наверху.
+ * Кому срок в ближайшие `SOON_DAYS` дней из тех, кто «в норме» или отложен:
+ * ближайший первым, при равных — по названию. Просроченное и подходящее
+ * к сроку сюда не входят — они и так наверху.
  */
 export function soonStates(states: readonly CycleState[], day: DateStr): CycleState[] {
   return states
-    .filter((state) => state.status === 'ok' && state.next !== null && daysBetween(day, state.next) <= SOON_DAYS)
+    .filter((state) => state.status === 'ok' || state.status === 'paused')
+    .filter((state) => state.next !== null && daysBetween(day, state.next) <= SOON_DAYS)
     .sort(
       (a, b) => (a.next ?? '').localeCompare(b.next ?? '') || a.item.name.localeCompare(b.item.name, 'ru'),
     )
@@ -468,6 +553,7 @@ export function todayBlocks(
     attention: [],
     ok: [],
     undated: [],
+    paused: [],
     soon: soonStates(free, day),
     few: states.length <= FEW_ITEMS,
   }

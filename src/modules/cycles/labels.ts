@@ -8,13 +8,14 @@
 import {
   DUE_RATIO,
   MIN_INTERVALS,
+  pauseRefusal,
   type CycleState,
   type CycleStatus,
   type MarkAction,
   type Spent,
   type TemplateState,
 } from './cycles.ts'
-import { days, formatDate, formatDateLoose, plural } from '../../shared/core/dates.ts'
+import { days, daysBetween, formatDate, formatDateLoose, plural } from '../../shared/core/dates.ts'
 import { DATE_NOTE } from '../../ui/notes.ts'
 
 /**
@@ -28,6 +29,7 @@ const STATUS_TEXT: Record<CycleStatus, string> = {
   overdue: 'просрочено',
   due: 'подходит к сроку',
   ok: 'в норме',
+  paused: 'отложено',
   never: 'нет записей',
   unset: 'срок не задан',
 }
@@ -45,6 +47,9 @@ export function statusText(state: CycleState): string {
   // срок появится сам после следующих отметок.
   if (state.status === 'unset') {
     return state.marks >= 2 ? 'мало отметок' : 'срок не задан'
+  }
+  if (state.status === 'paused' && state.next !== null) {
+    return `${STATUS_TEXT.paused} до ${nearDate(state.next, state.day)}`
   }
   if (state.status !== 'overdue') return STATUS_TEXT[state.status]
   if (state.overdueDays === 0) return 'срок сегодня'
@@ -83,6 +88,17 @@ function shortDate(date: string): string {
   return formatDate(date).slice(0, 5)
 }
 
+/** С какого расстояния у даты пишется год. */
+const FAR_DAYS = 365
+
+/**
+ * Дата, до которой отложено: `15.04`, а через год и дальше — с годом.
+ * Без него опечатка в годе выглядела бы ближайшим апрелем.
+ */
+function nearDate(date: string, day: string): string {
+  return daysBetween(day, date) < FAR_DAYS ? shortDate(date) : formatDate(date)
+}
+
 /** Когда отмечали в прошлый раз и когда ждать следующий. */
 export function detailText(state: CycleState): string {
   if (state.last === null || state.daysSince === null) return 'ещё ни разу'
@@ -94,6 +110,9 @@ export function detailText(state: CycleState): string {
         ? `отмечено вперёд, ${shortDate(state.last)}`
         : `${days(state.daysSince)} назад`
 
+  // День уже назван в состоянии: «отложено до 15.04».
+  if (state.status === 'paused') return ago
+
   if (state.next === null) {
     // Молчать здесь нельзя: без объяснения непонятно, приложение сломалось
     // или срок правда ещё не из чего считать.
@@ -104,6 +123,28 @@ export function detailText(state: CycleState): string {
   }
   const when = state.status === 'overdue' ? 'срок был' : 'следующий'
   return `${ago} · ${when} ${shortDate(state.next)}`
+}
+
+/** Надпись на кнопке «Отложить» (Р-118): «На неделю · 31.12» — куда уедет срок, видно до тапа. */
+export function pauseText(name: string, date: string, state: CycleState): string {
+  return `${name} · ${nearDate(date, state.day)}`
+}
+
+/**
+ * Замечание под датой, до которой отложить не получится. Пусто — получится.
+ * Срок называется тот, что по отметке: с прежней паузой дату не сравнивают.
+ */
+export function pauseNote(state: CycleState, date: string, now?: string): string {
+  switch (pauseRefusal(state, date, now)) {
+    case null:
+      return ''
+    case 'bad-date':
+      return DATE_NOTE
+    case 'past':
+      return 'Отложить можно только на будущее — выбери день позже сегодняшнего'
+    case 'due':
+      return `Срок и так ${nearDate(state.nextByMark ?? date, state.day)}`
+  }
 }
 
 /** Сколько названий в строке «Скоро» (Р-114): это повод купить заранее, а не список. */

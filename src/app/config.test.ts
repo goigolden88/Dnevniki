@@ -13,6 +13,7 @@ import {
   SYNCED_STORES,
   type CycleCategory,
   type CycleEvent,
+  type CycleItem,
   type ContentEntry,
   type StoreRecord,
   type SyncedStore,
@@ -162,6 +163,36 @@ describe('необязательное поле записи — без мигр
     const files = layout.buildFiles(data({ content: [{ ...entry('with', '2026-12'), release }] }))
     const file = files.find((each) => each.path === 'content/2026.json')
     expect(parseFile('content/2026.json', file?.content ?? '')).toMatchObject([{ id: 'with', release }])
+  })
+
+  // «Отложить» — Р-118: дата, «Вернуть сейчас» и позиция, которую не откладывали.
+  const pump = (id: string, over: Partial<CycleItem> = {}): CycleItem => ({
+    id,
+    updatedAt: AT,
+    name: 'Фильтр насоса',
+    cat: 'Дача',
+    intervalDays: 90,
+    ...over,
+  })
+  const pumps = [pump('a', { pausedUntil: '2027-04-15' }), pump('b', { pausedUntil: null }), pump('c')]
+
+  it('«отложено до» — копия файлом и обратно', async () => {
+    await db.ready()
+    await db.putMany('items', pumps)
+    const text = JSON.stringify(await db.exportAll())
+
+    await db.close()
+    globalThis.indexedDB = new IDBFactory()
+    await db.importAll(db.parseSnapshot(text))
+
+    expect((await db.get('items', 'a'))?.pausedUntil).toBe('2027-04-15')
+    expect((await db.get('items', 'b'))?.pausedUntil).toBeNull()
+    expect(await db.get('items', 'c')).not.toHaveProperty('pausedUntil')
+  })
+
+  it('«отложено до» — файл репозитория и обратно', () => {
+    const file = layout.buildFiles({ ...data({}), items: pumps }).find((each) => each.path === 'items.json')
+    expect(parseFile('items.json', file?.content ?? '')).toEqual(pumps)
   })
 })
 
