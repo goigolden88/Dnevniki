@@ -16,6 +16,7 @@ import {
   addDays,
   daysBetween,
   isDateOrMonth,
+  isDateStr,
   isMonthStr,
   lastDayOf,
   weekStart,
@@ -314,6 +315,38 @@ export function weeklyFrom(current: Release | null, weekday: number, day: DateSt
   const count = countLeft(current, day)
   return {
     date: nearestWeekday(notBefore(current, day), weekday),
+    weekly: true,
+    ...(count === null ? {} : { count }),
+  }
+}
+
+/** Недобранный год: поле даты отдаёт «0202», пока набирают «2027». */
+const FIRST_YEAR = '1000'
+
+/**
+ * Что записать по тапу дня недели, когда в поле даты что-то есть (Р-113).
+ *
+ * `typed` — набранное и не записанное: undefined — поле не трогали, null —
+ * стёрли. Выбран день — отсчёт с него, даже прошедшего: человек назвал первую
+ * серию сам. Выбран месяц или дата не читается — 'unwritten', писать нечего:
+ * иначе набранное пропало бы молча. Стёрли записанную дату — с неё не
+ * считается: на экране её нет.
+ */
+export function tappedWeekday(
+  current: Release | null,
+  typed: string | null | undefined,
+  weekday: number,
+  day: DateStr,
+): Release | 'unwritten' {
+  const once = current !== null && current.weekly !== true
+  if (typed === undefined || (once && typed === current.date)) return weeklyFrom(current, weekday, day)
+  if (typed === null) return weeklyFrom(once ? null : current, weekday, day)
+  if (!isDateStr(typed) || typed < FIRST_YEAR) return 'unwritten'
+
+  // Названа прошедшая — серии после неё ещё не посчитаны вышедшими.
+  const count = countLeft(current, typed < day ? typed : day)
+  return {
+    date: nearestWeekday(typed, weekday),
     weekly: true,
     ...(count === null ? {} : { count }),
   }

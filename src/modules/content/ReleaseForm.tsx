@@ -1,11 +1,18 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type Ref } from 'react'
 import { isDateOrMonth, today } from '../../shared/core/dates.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { PrecisionDate } from './EntryForm.tsx'
-import { COUNT_NOTE, dayText, RELEASE_DATE_NOTE, WEEKDAYS } from './labels.ts'
-import { parseCount, releaseOf, weekdayOf, weeklyFrom, withCount, type Release } from './release.ts'
+import {
+  COUNT_NOTE,
+  dayText,
+  RELEASE_DATE_NOTE,
+  RELEASE_UNWRITTEN_NOTE,
+  replacesText,
+  WEEKDAYS,
+} from './labels.ts'
+import { parseCount, releaseOf, tappedWeekday, weekdayOf, withCount, type Release } from './release.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
 /**
@@ -14,6 +21,9 @@ import type { ContentEntry } from '../../app/model.ts'
  * День недели записывается сразу, тапом; число серий и дата — кнопкой: пока
  * дату набирают с клавиатуры, поле отдаёт недобранные годы. Записанное
  * последним заменяет прежнее — расписание у записи одно.
+ *
+ * Набранная дата живёт здесь, а не в своём поле: о ней должен знать и тап по
+ * дню недели — отсчёт идёт с неё, а не читается она — тап не пишет (Р-113).
  *
  * У «смотрю» первыми стоят дни недели, у «к просмотру» — дата: ждут там
  * премьеру. Помнит только введённое и не записанное, остальное показывает
@@ -30,6 +40,32 @@ export function ReleaseForm({
   const weekly = release?.weekly === true ? release : null
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Дата в поле, ещё не записанная. Undefined — не трогали: поле показывает запись. */
+  const [typed, setTyped] = useState<string | null | undefined>(undefined)
+  /** Тап по дню недели ничего не записал: в поле даты — не день. */
+  const [unwritten, setUnwritten] = useState(false)
+  /** Сколько раз день недели записан: после каждого поле даты начинается заново. */
+  const [taken, setTaken] = useState(0)
+  const dateForm = useRef<HTMLFormElement>(null)
+
+  function typeDate(next: string | null | undefined) {
+    setTyped(next)
+    setUnwritten(false)
+  }
+
+  function tapDay(weekday: number) {
+    // Недобранную дату поле отдаёт пустой, и отличить её от стёртой можно
+    // только у него самого.
+    const partial = dateForm.current?.querySelector('input')?.validity.badInput === true
+    // День — на момент тапа: карточка могла простоять через полночь.
+    const next = tappedWeekday(releaseOf(entry), partial ? '' : typed, weekday, today())
+    setUnwritten(next === 'unwritten')
+    if (next === 'unwritten') return
+    save(next, () => {
+      typeDate(undefined)
+      setTaken((count) => count + 1)
+    })
+  }
 
   function save(next: Release | null, done?: () => void) {
     void once(async () => {
@@ -56,8 +92,7 @@ export function ReleaseForm({
               className={on ? 'chip chip--on' : 'chip'}
               aria-pressed={on}
               aria-label={each.name}
-              // День — на момент тапа: карточка могла простоять через полночь.
-              onClick={() => guardTap(() => save(weeklyFrom(releaseOf(entry), weekday, today())))}
+              onClick={() => guardTap(() => tapDay(weekday))}
             >
               {each.short}
             </button>
@@ -69,11 +104,18 @@ export function ReleaseForm({
 
   const count = weekly && <CountField key="count" release={weekly} busy={busy} onSave={save} />
 
-  // Ключ — по виду расписания: стало недельным — поле пустое и снова ждёт день.
+  // Ключ — по виду расписания и записанным дням недели: стало недельным — поле
+  // пустое и снова ждёт день. Одного вида мало: расписание меняется раньше, чем
+  // забывается набранное, и поле успело бы принять его за месяц.
   const date = (
     <DateField
-      key={weekly ? 'date weekly' : 'date'}
+      key={`${weekly ? 'weekly' : 'once'} ${taken}`}
+      ref={dateForm}
       value={release !== null && weekly === null ? release.date : null}
+      typed={typed}
+      onType={typeDate}
+      unwritten={unwritten}
+      replaces={replacesText(release)}
       busy={busy}
       onSave={save}
     />
@@ -136,10 +178,28 @@ function CountField({ release, busy, onSave }: { release: Release; busy: boolean
   )
 }
 
-/** Одна дата: день или только месяц (Р-25). */
-function DateField({ value, busy, onSave }: { value: string | null; busy: boolean; onSave: Save }) {
-  /** Undefined — не трогали: поле показывает запись. */
-  const [typed, setTyped] = useState<string | null | undefined>(undefined)
+/** Одна дата: день или только месяц (Р-25). Набранное держит форма целиком. */
+function DateField({
+  ref,
+  value,
+  typed,
+  onType,
+  unwritten,
+  replaces,
+  busy,
+  onSave,
+}: {
+  ref: Ref<HTMLFormElement>
+  /** Записанная дата. */
+  value: string | null
+  typed: string | null | undefined
+  onType: (next: string | null | undefined) => void
+  unwritten: boolean
+  /** Что заменит дата: сказано до записи, а не после (Р-113). */
+  replaces: string | null
+  busy: boolean
+  onSave: Save
+}) {
   const [checked, setChecked] = useState(false)
   const date = typed === undefined ? value : typed
   const bad = date === null || !isDateOrMonth(date)
@@ -148,16 +208,17 @@ function DateField({ value, busy, onSave }: { value: string | null; busy: boolea
     event.preventDefault()
     setChecked(bad)
     if (bad) return
-    onSave({ date }, () => setTyped(undefined))
+    onSave({ date }, () => onType(undefined))
   }
 
   return (
-    <form className="release__date" onSubmit={submit}>
-      <PrecisionDate label="Один раз — день или месяц" value={date} onChange={setTyped} dayFirst />
-      <FieldNote text={checked && bad && RELEASE_DATE_NOTE} />
+    <form ref={ref} className="release__date" onSubmit={submit}>
+      <PrecisionDate label="Один раз — день или месяц" value={date} onChange={onType} dayFirst />
+      <FieldNote text={unwritten ? RELEASE_UNWRITTEN_NOTE : checked && bad && RELEASE_DATE_NOTE} />
       <button type="submit" className="btn" disabled={busy}>
         Записать дату
       </button>
+      {replaces !== null && <small className="muted">{replaces}</small>}
     </form>
   )
 }

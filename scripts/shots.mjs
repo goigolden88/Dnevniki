@@ -148,6 +148,18 @@ const SCREENS = [
        press('Записать дату')`,
     ],
   },
+  // В поле — только месяц, а тапнули день недели: не записано ничего (Р-113).
+  {
+    name: 'content-release-unwritten',
+    route: '/content',
+    fill: [
+      `press('Звёздный почтальон')`,
+      `press('Когда выходит')`,
+      `press('Только месяц')`,
+      `set(document.querySelector('.release input[type=month]'), '2027-04')`,
+      `press('Ср')`,
+    ],
+  },
   {
     name: 'content-release',
     route: '/content',
@@ -168,8 +180,6 @@ const SCREENS = [
     expected: '.month-group .release-line',
   },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
-  // Та же запись ниже, в раскрытом «Без оценки»: ряд стоит и на карточке.
-  { name: 'content-unrated', route: '/content', tap: 'Досмотрел', then: ['Без оценки'] },
   { name: 'feed', route: '/feed' },
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
@@ -204,6 +214,22 @@ const SCREENS = [
     steps: [`press('к просмотру')`, `document.querySelector('.triage-open').click()`, `press('Жду')`],
     expected: '.triage [role="status"]',
   },
+  // «Без оценки»: ряд стоит и на карточке. Закрытой на экране записи там нет
+  // (Р-113), а в демо всё оценено, — поэтому запись заводится здесь же, ближе к концу.
+  {
+    name: 'content-unrated',
+    route: '/content',
+    steps: [
+      `press('Добавить запись')`,
+      `const form = document.querySelector('form')
+       press('Фильм', form)
+       press('просмотрено', form)
+       set(form.querySelector('input'), 'Дом у переправы')`,
+      `press('Добавить', document.querySelector('form'))`,
+      `press('Без оценки')`,
+    ],
+    expected: '.score-row',
+  },
   // «Сейчас» с пустым «смотрю»: строка «Что посмотреть» (Р-108). Последним:
   // оба «смотрю» демо здесь досматриваются, и остальные экраны их лишились бы.
   {
@@ -221,6 +247,9 @@ const SCREENS = [
 
 /** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
 const BELL = 'settings-bell'
+
+/** Приветствие первого запуска (Р-70): до входа в демо, свой шаг, `visitWelcome`. */
+const WELCOME = 'welcome'
 
 /** «Найти дату выхода» на подставной базе: свой шаг, `visitFind`. */
 const FIND = 'content-find'
@@ -736,6 +765,20 @@ async function visitBell() {
   await send('Browser.resetPermissions')
 }
 
+/** Приветствие видно только на пустой базе — до демо; в базу ничего не пишется. */
+async function visitWelcome() {
+  where = WELCOME
+  await send('Page.navigate', { url: 'about:blank' })
+  await send('Page.navigate', { url: app })
+  await sleep(1000)
+  await resize(360, 800)
+  if (!(await run(`document.querySelector('#root').innerText.includes('Найти дату выхода')`))) {
+    throw new Error('на пустой базе нет приветствия')
+  }
+  await frames(WELCOME, 'open')
+  await darkFrame(WELCOME)
+}
+
 /**
  * Ответ подставной базы дат: настоящую снимки не зовут, как и прогон. Имена
  * нарочно длинные — им переноситься по слову.
@@ -862,8 +905,9 @@ const only = process.argv[2] ?? ''
 const chosen = SCREENS.filter((screen) => screen.name.startsWith(only))
 const withBell = BELL.startsWith(only)
 const withFind = FIND.startsWith(only)
-if (chosen.length === 0 && !withBell && !withFind) {
-  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL, FIND].join(', ')}`)
+const withWelcome = WELCOME.startsWith(only)
+if (chosen.length === 0 && !withBell && !withFind && !withWelcome) {
+  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL, WELCOME, FIND].join(', ')}`)
   process.exit(1)
 }
 
@@ -902,6 +946,13 @@ try {
   if (withBell) {
     try {
       await visitBell()
+    } catch (failure) {
+      problems.push(`${where}: ${failure.message}`)
+    }
+  }
+  if (withWelcome) {
+    try {
+      await visitWelcome()
     } catch (failure) {
       problems.push(`${where}: ${failure.message}`)
     }
@@ -964,7 +1015,7 @@ if (problems.length > 0) console.log(`\nОшибки: ${problems.length}\n${prob
 
 const bad = fresh.length > 0 || problems.length > 0
 console.log(
-  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + Number(withBell) + Number(withFind)}, снимков ${files.length}, ` +
+  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + Number(withBell) + Number(withFind) + Number(withWelcome)}, снимков ${files.length}, ` +
     `новых нарушений ${fresh.length}, известных ${old.length}, ошибок ${problems.length}`,
 )
 process.exit(bad ? 1 : 0)

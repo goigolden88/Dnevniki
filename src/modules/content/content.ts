@@ -196,7 +196,7 @@ export function isFinished(entry: Pick<ContentEntry, 'status'>): boolean {
  */
 export function watchingWith(
   entries: readonly ContentEntry[],
-  closed: { has: (id: string) => boolean },
+  closed: Held,
 ): ContentEntry[] {
   return sortEntries(
     live(entries).filter(
@@ -484,9 +484,14 @@ function editedDay(entry: ContentEntry): DateStr | null {
  * не входит: оценка ему не обязательна. Кривая оценка считается
  * отсутствующей — в итоги она не идёт так же, как пустая.
  */
-export function unrated(entries: readonly ContentEntry[]): ContentEntry[] {
-  return unratedWith(entries, new Map())
+export function unrated(entries: readonly ContentEntry[], closed: Held = NOTHING_HELD): ContentEntry[] {
+  return unratedWith(entries, new Map(), closed)
 }
+
+/** Номера закрытого на этом экране (Р-104). */
+type Held = { has: (id: string) => boolean }
+
+const NOTHING_HELD: Held = new Set<string>()
 
 /**
  * Что показать в «Без оценки»: досмотренное без оценки и то, что оценили
@@ -496,13 +501,18 @@ export function unrated(entries: readonly ContentEntry[]): ContentEntry[] {
  * правки, а оценка — тоже правка, и карточка уехала бы наверх. Отдаётся
  * прежняя запись, как у `placedEntries`: карточка по ней узнаёт своё место,
  * а показывает нынешнюю.
+ *
+ * `closed` — закрытое здесь же: пока оно стоит в «Смотрю сейчас» с «Отменить»
+ * и своим рядом оценок, второй карточки той же записи нет (Р-113).
  */
 export function unratedWith(
   entries: readonly ContentEntry[],
   rated: ReadonlyMap<string, ContentEntry>,
+  closed: Held = NOTHING_HELD,
 ): ContentEntry[] {
   return live(entries)
-    .filter((entry) => entry.status === 'done' && (rated.has(entry.id) || scoreOf(entry) === null))
+    .filter((entry) => entry.status === 'done' && !closed.has(entry.id))
+    .filter((entry) => rated.has(entry.id) || scoreOf(entry) === null)
     .map((entry) => rated.get(entry.id) ?? entry)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title, 'ru'))
 }

@@ -68,7 +68,7 @@ export function ContentScreen() {
   }
 
   const shown = watchingWith(content.placed, closed)
-  const rate = unratedWith(content.placed, rated)
+  const rate = unratedWith(content.placed, rated, closed)
   const focus = focusId === null ? null : content.entryOf(focusId)
 
   return (
@@ -123,14 +123,15 @@ export function ContentScreen() {
 
         {/* Досмотрел, а оценку не поставил: разобрать всё разом, рядом кнопок
             в карточке. Оценённая здесь стоит на месте, пока не ушли с экрана
-            (Р-107); в числе у заголовка её уже нет, но блок она держит. Цель
+            (Р-107); в числе у заголовка её уже нет, но блок она держит.
+            Закрытая наверху сюда не входит, пока стоит там (Р-113). Цель
             перехода раскрывает «Записи» — здесь вторая копия той же карточки
             не нужна. */}
         {rate.length > 0 && (
           <Fold
             id="content:unrated"
             title="Без оценки"
-            summary={unrated(content.entries).length}
+            summary={unrated(content.entries, closed).length}
             folded
           >
             <ul className="cycles">

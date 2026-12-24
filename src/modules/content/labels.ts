@@ -36,7 +36,7 @@ import {
 } from './content.ts'
 import { isLiked, type Known } from './found.ts'
 import { LIKED_FROM, type Reason } from './reasons.ts'
-import { isFound, weekdayOf, type FoundEpisode, type ReleaseState } from './release.ts'
+import { isFound, weekdayOf, type FoundEpisode, type Release, type ReleaseState } from './release.ts'
 import { TVMAZE_HOST, type Show } from './tvmaze.ts'
 
 /**
@@ -428,6 +428,15 @@ export const COUNT_NOTE = 'Сколько серий — целое число �
 
 /** Замечание под датой выхода: её нет или она не читается. */
 export const RELEASE_DATE_NOTE = 'Даты нет — выбери день или месяц'
+
+/** Там же: тапнули день недели, а в поле — не записанный месяц или недобранная дата (Р-113). */
+export const RELEASE_UNWRITTEN_NOTE = 'День недели не записан: сначала запиши дату или убери её'
+
+/** Под «Записать дату»: что она заменит. Null — заменять нечего (Р-113). */
+export function replacesText(release: Release | null): string | null {
+  if (release?.weekly !== true) return null
+  return `Дата заменит расписание по дням недели${release.count === undefined ? '' : ' и число серий'}`
+}
 
 // ─── «Ещё смотришь?» (Р-58) ────────────────────────────────────────────────
 
