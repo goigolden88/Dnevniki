@@ -22,7 +22,7 @@ export function Upcoming({ content }: { content: Content }) {
   if (shown.length === 0) return null
 
   return (
-    <Fold id="today:upcoming" title="Выходит" summary={shown.length}>
+    <Fold id="today:upcoming" title="Выходит" summary={shown.length} folded>
       <ul className="watch">
         {shown.map(({ entry, state }) => (
           <li className="watch__row" key={entry.id}>

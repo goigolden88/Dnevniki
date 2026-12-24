@@ -26,7 +26,7 @@ import {
 } from './content.ts'
 import { datesFor, linkOf, withLink, type Known } from './found.ts'
 import { withRelease, type Dates, type Release } from './release.ts'
-import { foundDates, useFound } from './useFound.ts'
+import { foundDates, useFound, useFoundRead } from './useFound.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
 
@@ -61,6 +61,8 @@ export type Content = {
   setRelease: (id: string, release: Release | null) => Promise<void>
   /** Найденные даты привязанных записей — для `releaseState` и остального расчёта (Р-111). */
   dates: Dates
+  /** Прочитаны ли они с устройства: до того `dates` — только введённое руками. */
+  datesRead: boolean
   /** Что база сказала о привязанном сериале. Undefined — не привязан или ещё не ответила. */
   knownOf: (entry: ContentEntry) => Known | undefined
   /** Привязать к сериалу базы (Р-111), null — отвязать: пишется только связь. Сбой — исключением. */
@@ -184,6 +186,7 @@ export function useContent(): Content {
   const live = useMemo(() => entries.filter((entry) => !entry.deleted), [entries])
 
   const found = useFound()
+  const datesRead = useFoundRead()
   const dates = useMemo(() => datesFor(live, found), [live, found])
   const knownOf = useCallback((entry: ContentEntry) => found[linkOf(entry) ?? ''], [found])
 
@@ -342,6 +345,7 @@ export function useContent(): Content {
     updateEntry,
     setRelease,
     dates,
+    datesRead,
     knownOf,
     setLink,
     removeEntry,

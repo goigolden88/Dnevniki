@@ -1,65 +1,114 @@
-import { Link } from 'react-router-dom'
 import { OWN_STORES } from '../app/model.ts'
 import { CHANGES } from '../changes.ts'
-import { formatDateLong } from '../shared/core/dates.ts'
 import { CycleList } from '../modules/cycles/CycleList.tsx'
+import { useCycles } from '../modules/cycles/useCycles.ts'
 import { OpenEpisodes } from '../modules/health/OpenEpisodes.tsx'
+import { useHealth } from '../modules/health/useHealth.ts'
 import { ContentNow } from '../modules/content/ContentNow.tsx'
+import { useContent } from '../modules/content/useContent.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { Nearby } from '../shared/ui/Nearby.tsx'
-import { useSyncStatus } from '../shared/ui/useSync.ts'
+import { TopBar, type TopBarItem } from '../shared/ui/TopBar.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
-import { AskAiLink } from '../shared/screens/AskAi.tsx'
+import { Headline } from '../shared/screens/Headline.tsx'
 import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
 import { kindLabel, memories, MEMORY_ORDER } from '../registry.ts'
+import { lastEntryDay, todayFacts, type FactButton, type TodayFact } from './facts.ts'
+
+/** Меню «⋯» (Р-122). Точка о синхронизации — на кнопке и у «Настроек», рисует её ядро. */
+const MENU: readonly TopBarItem[] = [
+  { to: '/ai', name: 'Спросить ИИ' },
+  { to: '/help', name: 'Справка' },
+  { to: '/settings', name: 'Настройки', sync: true },
+]
 
 export function Today() {
-  // Число в шапке сменяется в полночь само, вместе с ним перерисовывается
-  // «Смотрю сейчас»: свой день оно берёт при отрисовке.
+  // День — один на шапку, факты и «Заголовок»; сменяется в полночь сам.
   const day = useToday()
-  const status = useSyncStatus()
   const first = useFirstRun(OWN_STORES)
   const news = useWhatsNew(first, CHANGES)
 
-  // Синхронизация живёт в фоне, и единственное место, где о ней можно
-  // узнать, — «Настройки». Точка на шестерёнке говорит, что туда стоит
-  // заглянуть: красная — что-то сломалось, тусклая — очередь не ушла.
-  // Раньше она стояла на вкладке настроек; вкладки не стало (Р-43),
-  // и здесь её видно даже лучше — это первый экран при запуске.
-  const mark = status.state === 'error' ? 'dot dot--error' : status.pending > 0 ? 'dot' : ''
+  // Записи — здесь, а не в блоках: у «Заголовка» и блоков они общие, свой
+  // экземпляр хука о правке из соседнего не узнал бы.
+  const health = useHealth()
+  const content = useContent()
+  const cycles = useCycles()
+
+  const ready =
+    health.status === 'ready' && content.status === 'ready' && content.datesRead && cycles.status === 'ready'
+  const episodes = health.episodes.map((state) => state.episode)
+  // Половины фактов не бывает: заголовок выбрался бы из неё и простоял до
+  // завтра. День циклов в полночь расходится с `day` на отрисовку — тоже ждём.
+  const facts =
+    ready && cycles.day === day
+      ? todayFacts(
+          {
+            episodes,
+            sessions: health.sessions,
+            cycles: cycles.states,
+            entries: content.entries,
+            dates: content.dates,
+          },
+          day,
+        )
+      : null
+
+  /** Кнопки пишут то же, что в карточках. Не записалось — факт остаётся, причина — под фразой. */
+  async function act({ episode, item, entry }: TodayFact, action: string) {
+    const button = action as FactButton
+    if (button === 'recover' && episode) await health.closeEpisode(episode.id)
+    if (button === 'mark' && item) await cycles.mark(item)
+    if (button === 'start' && entry) await content.startEntry(entry.id)
+  }
+
+  async function undo({ episode, item, entry }: TodayFact, action: string) {
+    const button = action as FactButton
+    if (button === 'recover' && episode) await health.reopenEpisode(episode.id)
+    // Повторная отметка снимает сегодняшнюю (Р-114).
+    if (button === 'mark' && item) await cycles.mark(item)
+    if (button === 'start' && entry) await content.returnEntry(entry)
+  }
+
+  // Сбой чтения базы скажет список циклов: читают они одну и ту же.
+  const errors = ready ? [health.error, content.error, cycles.error].filter(Boolean) : []
 
   return (
     <>
-      <header className="screen-head">
-        <div className="screen-head__row">
-          <h1>Сейчас</h1>
-          {/* Справка рядом с настройками (Р-63): непонятное случается здесь,
-              на главном экране, а не в настройках. «Спросить ИИ» — тоже здесь
-              (Я-50 «FamilyCore»): спрятанной в «Настройках» выгрузкой не пользуются. */}
-          <div className="screen-head__tools">
-            <AskAiLink />
-            <Link className="gear" to="/help" aria-label="Справка">
-              <span aria-hidden="true">?</span>
-            </Link>
-            <Link className="gear" to="/settings" aria-label="Настройки">
-              <span aria-hidden="true">⚙</span>
-              {mark && <span className={mark} aria-hidden="true" />}
-            </Link>
-          </div>
-        </div>
-        <p className="muted">{formatDateLong(day)}</p>
-      </header>
+      <TopBar title="Сейчас" day={day} items={MENU} />
 
       {/* Первый запуск (Р-70): демо — один раз и только устройству без токена
           «семья» (Я-45 «FamilyCore»), затем приветствие, пока база пуста
           и его не закрыли. */}
       <DemoOffer own={OWN_STORES} />
       {first.welcome && <Welcome onDone={first.dismissWelcome} />}
+
+      {/* «Заголовок» (Р-122): главное на сегодня одной фразой, под ней строки. */}
+      <Headline
+        facts={facts}
+        day={day}
+        lastEntry={lastEntryDay(
+          episodes,
+          health.measures,
+          health.sessions,
+          content.entries,
+          cycles.items,
+          cycles.events,
+        )}
+        onAct={act}
+        onUndo={undo}
+      />
+
+      {/* Сбой записи — здесь для всех блоков: сами они обычно свёрнуты. */}
+      {errors.length > 0 && (
+        <p className="error" role="alert">
+          Не сохранилось: {errors.join('; ')}
+        </p>
+      )}
 
       {/* После обновления (Р-71): что поменялось. */}
       {news.show.length > 0 && <WhatsNew changes={news.show} onDone={news.dismiss} />}
@@ -77,13 +126,14 @@ export function Today() {
       {/* Экран — единственное место, где модули встречаются: сами они
           друг про друга не знают (02-Архитектура, «Правила»).
           Порядок по срочности: болезнь идёт раньше сериала, сериал —
-          раньше сроков, потому что он про сегодня, а срок про календарь. */}
-      <OpenEpisodes />
+          раньше сроков, потому что он про сегодня, а срок про календарь.
+          Блоки свёрнуты (Р-122): главное из них уже сказано выше. */}
+      <OpenEpisodes health={health} />
 
       {/* «Смотрю сейчас» и «Выходит» (Р-110). */}
-      <ContentNow />
+      <ContentNow content={content} />
 
-      <CycleList />
+      <CycleList cycles={cycles} />
 
       {/* «Рядом» (Р-117): что ждёт в соседних приложениях. Под циклами —
           сначала свои дела; никто не зовёт — блока нет. */}
