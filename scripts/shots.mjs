@@ -131,6 +131,15 @@ const SCREENS = [
   { name: 'ai', route: '/ai' },
 ]
 
+/** Раздел «Напоминания» с включённым звонком: свой шаг, `visitBell`. */
+const BELL = 'settings-bell'
+
+/**
+ * Сервер «Звонка» — настоящий, и снимкам к нему нельзя. Адрес закрыт у всего
+ * браузера, а не у страницы: план досылает и работник, мимо её запретов.
+ */
+const NO_SERVER = '--host-resolver-rules=MAP zvonok.goigolden88.workers.dev ~NOTFOUND'
+
 /** Ширины замера. До 1000 px окно — телефон или планшет, шире — компьютер. */
 const WIDTHS = [320, 360, 390, 768, 1280, 1920]
 
@@ -548,7 +557,40 @@ async function visit(screen) {
   }
 }
 
-async function enterDemo() {
+/**
+ * «Напоминания» с выбранным часом (Р-106). В демо звонка нет, поэтому раздел
+ * снимается до входа — на пустой базе того же временного профиля. Адрес
+ * сервера браузеру не известен (`NO_SERVER`), и раздел показывает полный вид:
+ * поля, темы и строку «сервер не ответил».
+ */
+async function visitBell() {
+  where = BELL
+  await send('Page.navigate', { url: `${app}#/settings` })
+  await sleep(1000)
+  // Разрешение выдаётся открытой странице; ответить на вопрос браузера некому.
+  await send('Browser.grantPermissions', { origin: new URL(app).origin, permissions: ['notifications'] })
+  await run('navigator.serviceWorker.ready.then(() => true)')
+  await send('Page.reload')
+  await sleep(1000)
+  await resize(360, 800)
+  await run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent === 'Напоминания').click()`)
+  await settle()
+  await press('Напоминать о просроченном', 'input[type="time"]')
+
+  for (const width of WIDTHS) {
+    await resize(width, 800)
+    for (const each of await onPage(measure, width)) violations.push({ screen: BELL, view: 'open', width, ...each })
+    if (!SHOT_WIDTHS.open.includes(width)) continue
+    const file = `${BELL}-${width}.png`
+    files.push(`${file} — ${width}×${await shoot(file, width)}`)
+  }
+
+  // Дальше — демо: остальные экраны снимаются, как если бы этого шага не было.
+  await press('Выключить', '.fold__btn')
+  await send('Browser.resetPermissions')
+}
+
+async function prepare() {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Network.enable')
@@ -557,6 +599,12 @@ async function enterDemo() {
   await send('Emulation.setLocaleOverride', { locale: 'ru-RU' })
   await theme('light')
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${freeze})(${Date.parse(NOW)})` })
+}
+
+async function enterDemo() {
+  where = 'вход в демо'
+  // Адрес с `#` страницу не перезагружает — а начинать надо с чистой.
+  await send('Page.navigate', { url: 'about:blank' })
   await send('Page.navigate', { url: app })
   await sleep(1000)
   await settle()
@@ -575,8 +623,9 @@ async function enterDemo() {
 
 const only = process.argv[2] ?? ''
 const chosen = SCREENS.filter((screen) => screen.name.startsWith(only))
-if (chosen.length === 0) {
-  console.log(`Экрана «${only}» нет. Есть: ${SCREENS.map((screen) => screen.name).join(', ')}`)
+const withBell = BELL.startsWith(only)
+if (chosen.length === 0 && !withBell) {
+  console.log(`Экрана «${only}» нет. Есть: ${[...SCREENS.map((screen) => screen.name), BELL].join(', ')}`)
   process.exit(1)
 }
 
@@ -604,13 +653,22 @@ try {
       '--disable-gpu',
       '--hide-scrollbars',
       '--lang=ru',
+      NO_SERVER,
       'about:blank',
     ],
     // Язык полей даты на Linux берётся отсюда, а не из `--lang`.
     { stdio: 'ignore', env: { ...process.env, LANGUAGE: 'ru' } },
   )
   await connect(await pageSocket())
-  await enterDemo()
+  await prepare()
+  if (withBell) {
+    try {
+      await visitBell()
+    } catch (failure) {
+      problems.push(`${where}: ${failure.message}`)
+    }
+  }
+  if (chosen.length > 0) await enterDemo()
 
   for (const screen of chosen) {
     try {
@@ -661,7 +719,7 @@ if (problems.length > 0) console.log(`\nОшибки: ${problems.length}\n${prob
 
 const bad = fresh.length > 0 || problems.length > 0
 console.log(
-  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length}, снимков ${files.length}, ` +
+  `\n${bad ? 'Не прошло' : 'Прошло'}: экранов ${chosen.length + (withBell ? 1 : 0)}, снимков ${files.length}, ` +
     `новых нарушений ${fresh.length}, известных ${old.length}, ошибок ${problems.length}`,
 )
 process.exit(bad ? 1 : 0)
