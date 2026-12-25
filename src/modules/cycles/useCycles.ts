@@ -145,6 +145,26 @@ async function seedCategories(items: readonly CycleItem[]): Promise<CycleCategor
   return db.getAll('categories', { includeDeleted: true })
 }
 
+/**
+ * Всё, что читает экран циклов. Пустые категории при этом заводятся, а чтение
+ * идёт и в ответ на запись соседнего окна (Я-66 «FamilyCore»): по кругу окна
+ * друг друга не зовут, потому что повторный набор ничего не пишет, — сторож
+ * `modules/windows.test.ts`.
+ */
+export async function readCycles() {
+  await db.ready()
+  const [items, events, templates, stored] = await Promise.all([
+    db.getAll('items'),
+    db.getAll('cycleEvents'),
+    db.getAll('templates'),
+    db.getAll('categories', { includeDeleted: true }),
+  ])
+  // Надгробия считаются: удалить все категории до одной — не повод
+  // заводить стартовый набор заново.
+  const categories = stored.length > 0 ? stored : await seedCategories(items)
+  return { items, events, templates, categories }
+}
+
 export function useCycles(): Cycles {
   const [items, setItems] = useState<CycleItem[]>([])
   const [events, setEvents] = useState<CycleEvent[]>([])
@@ -168,22 +188,12 @@ export function useCycles(): Cycles {
 
     async function load() {
       try {
-        await db.ready()
-        const [loadedItems, loadedEvents, loadedTemplates, storedCategories] = await Promise.all([
-          db.getAll('items'),
-          db.getAll('cycleEvents'),
-          db.getAll('templates'),
-          db.getAll('categories', { includeDeleted: true }),
-        ])
-        // Надгробия считаются: удалить все категории до одной — не повод
-        // заводить стартовый набор заново.
-        const loadedCategories =
-          storedCategories.length > 0 ? storedCategories : await seedCategories(loadedItems)
+        const loaded = await readCycles()
         if (cancelled) return
-        setItems(loadedItems)
-        setEvents(loadedEvents)
-        setTemplates(loadedTemplates)
-        setCategories(loadedCategories)
+        setItems(loaded.items)
+        setEvents(loaded.events)
+        setTemplates(loaded.templates)
+        setCategories(loaded.categories)
         setStatus('ready')
       } catch (failure) {
         if (!cancelled) {
