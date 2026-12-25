@@ -31,11 +31,11 @@ import { QuickRow } from './Quick.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
-import { useCycles, type ItemDraft } from './useCycles.ts'
+import type { Cycles, ItemDraft } from './useCycles.ts'
 import { useMarkedHere } from './useMarkedHere.ts'
 
-export function CycleList() {
-  const cycles = useCycles()
+/** Циклы на «Сейчас». Записи — от экрана: они общие с «Заголовком» (Р-122), сбой записи показывает он. */
+export function CycleList({ cycles }: { cycles: Cycles }) {
   const { held, hold } = useMarkedHere(cycles.states)
   /** Только что заведённая позиция: её показывают и тут же забывают. */
   const [added, setAdded] = useState<string | null>(null)
@@ -74,17 +74,7 @@ export function CycleList() {
 
   return (
     <>
-      {cycles.error && <p className="error">Не сохранилось: {cycles.error}</p>}
-
       <QuickRow quick={cycles.quick} onPress={cycles.pressTemplate} />
-
-      {/* Наверху, а не под всем списком (Р-55): до низа экрана с десятком
-          категорий иначе приходится листать ради каждой новой позиции. */}
-      <AddItem
-        onAdd={addItem}
-        groups={knownGroups(cycles.items)}
-        categories={cycles.catNames}
-      />
 
       {cycles.states.length === 0 && (
         <p className="stub">
@@ -97,6 +87,7 @@ export function CycleList() {
           id="today:attention"
           title="Требует внимания"
           summary={blockCount(blocks.attention, cards.now)}
+          folded
         >
           <CardList states={blocks.attention} cards={cards} />
         </Fold>
@@ -149,6 +140,12 @@ export function CycleList() {
           <CardList states={blocks.paused} cards={cards} />
         </Fold>
       )}
+
+      {/* Под блоками, а не посреди экрана (Р-122): они свёрнуты, и листать
+          до кнопки недалеко. */}
+      <div className="add-item">
+        <AddItem onAdd={addItem} groups={knownGroups(cycles.items)} categories={cycles.catNames} />
+      </div>
 
       <Spending items={cycles.items} events={cycles.events} order={cycles.catNames} />
 

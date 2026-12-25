@@ -23,7 +23,7 @@ import { Ask } from './screens/Ask.tsx'
  * «Настроек» здесь нет намеренно (Р-43). В них заходят раз в месяц,
  * а место в панели они занимали наравне с ежедневным — и с появлением
  * контента панель перестала помещаться на телефоне. Настройки живут
- * шестерёнкой в шапке экрана «Сейчас», там же индикатор синхронизации.
+ * в меню «⋯» шапки «Сейчас» (Р-122), там же индикатор синхронизации.
  */
 const TABS: readonly Tab[] = [
   { to: '/', name: 'Сейчас', end: true },
@@ -65,7 +65,7 @@ export function App() {
             <Route path="feed" element={<Feed />} />
             <Route path="settings" element={<Settings />} />
             <Route path="help" element={<Help />} />
-            {/* Не вкладка: вход значком в шапке «Сейчас» (Я-50 «FamilyCore»). */}
+            {/* Не вкладка: вход — меню «⋯» на «Сейчас» (Р-122). */}
             <Route path="ai" element={<Ask />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

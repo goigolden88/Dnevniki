@@ -50,15 +50,27 @@ const ZONE = 'Europe/Moscow'
  * шаги ввода, который не поймут: в кадре замечания под полями, в базу тоже
  * ничего. `steps` — такие же шаги, но к виду без замечаний: что должно
  * появиться, называет `expected`. Все они снимаются только как открылись,
- * зато в обеих темах.
+ * зато в обеих темах. `unfold` — сперва раскрыть блоки «Сейчас», которые
+ * открываются свёрнутыми (Р-122); `dark` — тёмная тема и у обычного экрана,
+ * на обеих ширинах.
  *
  * Экраны с `form` и `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
- * помнит, и чужие таблицы попали бы в кадр.
+ * помнит, и чужие таблицы попали бы в кадр. «Сейчас» — наоборот, первым:
+ * у него в кадре как раз свёрнутое.
  */
 const SCREENS = [
+  // Меню «⋯» поверх фразы (Р-122): базы не трогает, блоки ещё свёрнуты.
+  {
+    name: 'today-menu',
+    route: '/',
+    steps: [`document.querySelector('.topbar__more').click()`],
+    expected: '.topbar__item',
+  },
+  { name: 'today', route: '/', dark: true },
   {
     name: 'today-notes',
     route: '/',
+    unfold: true,
     fill: [
       `press('Добавить позицию')`,
       `const form = document.querySelector('form')
@@ -67,11 +79,10 @@ const SCREENS = [
       `press('Добавить')`,
     ],
   },
-  { name: 'today', route: '/' },
   // После «Досмотрел»: запись на месте с «Отменить» (Р-104).
-  { name: 'today-closed', route: '/', tap: 'Досмотрел' },
+  { name: 'today-closed', route: '/', unfold: true, tap: 'Досмотрел' },
   // И с оценкой из ряда (Р-107): число и половинка подсвечены.
-  { name: 'today-rated', route: '/', tap: 'Досмотрел', then: ['8', '8,5'] },
+  { name: 'today-rated', route: '/', unfold: true, tap: 'Досмотрел', then: ['8', '8,5'] },
   {
     name: 'cycle-notes',
     from: '/',
@@ -262,21 +273,28 @@ const SCREENS = [
   {
     name: 'today-suggest',
     route: '/',
+    unfold: true,
     steps: [
       `press('Досмотрел')`,
       `press('Досмотрел')`,
       `location.hash = '/feed'`,
       `location.hash = '/'`,
+      `unfoldToday()`,
     ],
     expected: '.watch .reason',
   },
-  // «Отметить» — карточка на месте с «Отмечено» (Р-114), «В норме» раскрыт.
+  // «Отметить» в карточке, а не в «Заголовке», — она на месте с «Отмечено» (Р-114).
   // Быстрая кнопка перед этим — чтобы в «Скоро» было не одно название.
   // В конце: отметки остаются в демо-базе.
   {
     name: 'today-marked',
     route: '/',
-    steps: [`press('Бельё и фильтр')`, `press('Отметить')`],
+    unfold: true,
+    steps: [
+      `press('Бельё и фильтр')`,
+      `const marks = [...document.querySelectorAll('li.cycle .mark')]
+       marks.find((el) => el.textContent.trim() === 'Отметить').click()`,
+    ],
     expected: '.soon a + a',
   },
   // Отложенная (Р-118): экран позиции и раскрытый блок «Отложено» на «Сейчас».
@@ -316,7 +334,7 @@ const SCREENS = [
     ],
     expected: '.month-group .release-line',
   },
-  { name: 'season-today', route: '/', steps: [`location.hash = '/'`], expected: '.watch__title--full' },
+  { name: 'season-today', route: '/', unfold: true, steps: [`location.hash = '/'`], expected: '.watch__title--full' },
 ]
 
 /** Шаги: завести в «к просмотру» сериал с 7 декабря по понедельникам. */
@@ -607,13 +625,14 @@ function measure(width) {
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
   // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117),
-  // всё, что в «Отложить» (Р-118).
+  // всё, что в «Отложить» (Р-118), строки «Заголовка» и меню «⋯» (Р-122).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
     '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
-    '.pause button, .pause input, .pause__links button'
+    '.pause button, .pause input, .pause__links button, ' +
+    '.headline button, .headline__text, .topbar__more, .topbar__item'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height
@@ -751,7 +770,7 @@ async function press(label, expected) {
  * после замера она возвращается, и снимок остаётся с настоящей.
  */
 async function measureLong(width) {
-  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done, .soon a, .nearby__row strong')`
+  const names = `document.querySelectorAll('.cycle__name, .screen-head > h1, .summary b, .reason, .watch__title--full, .find__name, .find__linked > a, .triage__repeat, .triage__done, .soon a, .nearby__row strong, .headline__lead a, .headline__text')`
   await run(`${names}.forEach((el) => {
     el.dataset.was = el.firstChild.data
     el.firstChild.data = 'Щ'.repeat(48)
@@ -762,6 +781,14 @@ async function measureLong(width) {
     delete el.dataset.was
   })`)
   return found
+}
+
+/** Раскрыть блоки «Сейчас», свёрнутые, пока их не трогали (Р-122). Выполняется на странице. */
+function unfoldToday() {
+  const names = ['Болею сейчас', 'Смотрю сейчас', 'Что посмотреть', 'Выходит', 'Требует внимания']
+  for (const el of document.querySelectorAll('.fold__btn[aria-expanded="false"]')) {
+    if (names.includes(el.textContent.trim())) el.click()
+  }
 }
 
 /**
@@ -782,6 +809,7 @@ async function walk(steps, expected) {
         [...inside.querySelectorAll('button')].find((el) => el.textContent.trim() === label).click()
       const section = (title) =>
         [...document.querySelectorAll('h2')].find((el) => el.textContent === title).closest('section')
+      ${unfoldToday}
       ${step}
     })()`)
     await settle()
@@ -803,11 +831,13 @@ async function frames(screen, view) {
   }
 }
 
-async function darkFrame(screen) {
+async function darkFrame(screen, widths = [360]) {
   await theme('dark')
-  await resize(360, 800)
-  const file = `${screen}-dark-360.png`
-  files.push(`${file} — 360×${await shoot(file, 360)}`)
+  for (const width of widths) {
+    await resize(width, 800)
+    const file = `${screen}-dark-${width}.png`
+    files.push(`${file} — ${width}×${await shoot(file, width)}`)
+  }
   await theme('light')
 }
 
@@ -815,6 +845,10 @@ async function visit(screen) {
   where = screen.name
   await resize(360, 800)
   await open(await routeOf(screen))
+  if (screen.unfold) {
+    await onPage(unfoldToday)
+    await settle()
+  }
   // «Досмотрел» оставляет на месте записи «Отменить».
   if (screen.tap) await press(screen.tap, '.after-tap')
   for (const label of screen.then ?? []) {
@@ -832,6 +866,7 @@ async function visit(screen) {
     where = `${screen.name}-${view}`
     if (view === 'unfolded') await unfoldAll()
     await frames(screen.name, view)
+    if (screen.dark && view === 'open') await darkFrame(screen.name, SHOT_WIDTHS.open)
   }
 
   if (staged) await darkFrame(screen.name)
@@ -1018,6 +1053,7 @@ async function visitFind() {
       submit,
       `document.querySelector('.find__item').click()`,
       `location.hash = '/'`,
+      `unfoldToday()`,
     ],
     '#root .watch__row .release-line',
   )

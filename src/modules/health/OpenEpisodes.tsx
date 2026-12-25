@@ -1,23 +1,21 @@
 import { Link } from 'react-router-dom'
 import { episodeText } from './labels.ts'
-import { useHealth } from './useHealth.ts'
+import type { Health } from './useHealth.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 
 /**
  * Открытые эпизоды на главном экране.
  *
- * Стоят над циклами и молчат, когда болезней нет. Пока болеешь, это
- * главное на экране: остальное — про сроки, а это про сейчас. Заодно
- * закрывается вторая беда открытого эпизода — про него забывают
- * закрыть, и он тянется в статистике месяцами.
+ * Стоят над циклами и молчат, когда болезней нет. Свёрнуты: о болезни
+ * говорит «Заголовок» (Р-122), там же и «Выздоровел». Записи — общие с ним,
+ * от экрана.
  */
-export function OpenEpisodes() {
-  const health = useHealth()
+export function OpenEpisodes({ health }: { health: Health }) {
   if (health.status !== 'ready' || health.open.length === 0) return null
 
   return (
-    <Fold id="today:episodes" title="Болею сейчас" summary={health.open.length}>
+    <Fold id="today:episodes" title="Болею сейчас" summary={health.open.length} folded>
       <ul className="cycles">
         {health.open.map((state) => (
           <li className="cycle cycle--overdue" key={state.episode.id}>

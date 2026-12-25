@@ -23,7 +23,7 @@ function SuggestLine({ content }: { content: Content }) {
   const { entry, reason } = first
 
   return (
-    <Fold id="today:suggest" title="Что посмотреть">
+    <Fold id="today:suggest" title="Что посмотреть" summary={1} folded>
       <ul className="watch">
         <li className="watch__row">
           <div className="watch__line">
@@ -74,7 +74,7 @@ export function Watching({ content }: { content: Content }) {
   const day = today()
 
   return (
-    <Fold id="today:watching" title="Смотрю сейчас" summary={watching(content.entries).length}>
+    <Fold id="today:watching" title="Смотрю сейчас" summary={watching(content.entries).length} folded>
       <ul className="watch">
         {shown.map((entry) => {
           // Название ведёт к самой записи, а не просто на вкладку (Р-56).

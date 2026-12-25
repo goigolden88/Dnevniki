@@ -1,0 +1,218 @@
+/**
+ * Что «Сейчас» может сказать сегодня — факты для «Заголовка» ядра (Р-122,
+ * Я-61 «FamilyCore»). Что из них крупно, что строками и когда сменить, решает
+ * ядро (`shared/core/headline.ts`); здесь — только что верно в этот день.
+ *
+ * Чистые функции. Ничего не считается заново: сроки, болезни и выход — те же
+ * расчёты, что у карточек ниже. Живёт в `screens/`, а не в модуле: знает все три.
+ *
+ * Название человека не склоняется: оно после двоеточия или в кавычках.
+ */
+
+import {
+  addDays,
+  addMonths,
+  days,
+  daysBetween,
+  monthName,
+  monthOf,
+  monthPeriod,
+  plural,
+  toDateStr,
+  type DateStr,
+} from '../shared/core/dates.ts'
+import type { Fact } from '../shared/core/headline.ts'
+import type { ContentEntry, CycleItem, Episode, Session } from '../app/model.ts'
+import { finishedInPeriod, watching } from '../modules/content/content.ts'
+import { reasonText } from '../modules/content/labels.ts'
+import { suggestForToday } from '../modules/content/reasons.ts'
+import { releaseState, upcoming, type Dates } from '../modules/content/release.ts'
+import type { CycleState } from '../modules/cycles/cycles.ts'
+import { healthStats, openEpisodes, trainingTotals } from '../modules/health/health.ts'
+
+/** Кнопки фактов: по ним экран решает, что записать. */
+export type FactButton = 'recover' | 'mark' | 'start'
+
+/** Факт и запись, о которой он: по ней пишет кнопка, и её же возвращает «Отменить». */
+export type TodayFact = Fact & { entry?: ContentEntry; item?: CycleItem; episode?: Episode }
+
+export type TodayData = {
+  episodes: Episode[]
+  sessions: Session[]
+  /** Состояния позиций на тот же день: без архивных и удалённых. */
+  cycles: readonly CycleState[]
+  entries: readonly ContentEntry[]
+  /** Найденные даты выхода (Р-111). */
+  dates?: Dates
+}
+
+const button = (id: FactButton, label: string) => [{ id, label }]
+const entryLink = (entry: ContentEntry) => `/content?open=${entry.id}`
+
+export function todayFacts(data: TodayData, day: DateStr): TodayFact[] {
+  return [
+    ...illnesses(data, day),
+    ...overdue(data, day),
+    ...premieres(data, day),
+    ...newEpisodes(data, day),
+    ...suggestion(data, day),
+    ...spares(data, day),
+  ]
+}
+
+/** Болезнь не закрыта — со второго дня: в первый о ней и так помнят. */
+function illnesses({ episodes }: TodayData, day: DateStr): TodayFact[] {
+  return openEpisodes(episodes, day).flatMap(({ episode, durationDays }) => {
+    if (durationDays === null || durationDays < 2) return []
+    return {
+      id: `episode:${episode.id}`,
+      kind: 'due',
+      weight: 2,
+      since: addDays(episode.start, 1),
+      title: `${episode.title}: ${durationDays}-й день`,
+      num: `${durationDays}-й`,
+      unit: 'день',
+      text: episode.title,
+      link: `/episode/${episode.id}`,
+      actions: button('recover', 'Выздоровел'),
+      episode,
+    }
+  })
+}
+
+/** Срок прошёл или сегодня. Подходящее к сроку и отложенное — не факты. */
+function overdue({ cycles }: TodayData, day: DateStr): TodayFact[] {
+  return cycles.flatMap((state) => {
+    const { item, status, next, daysSince, interval } = state
+    if (status !== 'overdue' || next === null || daysSince === null) return []
+    return {
+      id: `cycle:${item.id}`,
+      kind: 'due',
+      weight: 1,
+      since: next,
+      title: next === day ? `Сегодня срок: ${item.name}` : `Пора: ${item.name}`,
+      num: String(daysSince),
+      unit: plural(daysSince, ['день', 'дня', 'дней']),
+      text: `${item.name}, срок — ${interval}`,
+      link: `/cycle/${item.id}`,
+      actions: button('mark', 'Отметить'),
+      item,
+    }
+  })
+}
+
+/**
+ * Имя новости о выходе: «завтра» и «сегодня» — разные новости. День — перед
+ * номером записи: из равных ядро берёт меньший id, и сегодняшнее идёт раньше.
+ */
+function releaseId(what: string, when: 'today' | 'tomorrow', entry: ContentEntry): string {
+  return `${what}:${when}:${entry.id}`
+}
+
+/** Сегодня или завтра; иначе null. */
+function near(date: DateStr, day: DateStr): 'today' | 'tomorrow' | null {
+  const left = daysBetween(day, date)
+  return left === 0 ? 'today' : left === 1 ? 'tomorrow' : null
+}
+
+/** Выходит сегодня или завтра — из того, что стоит в «Выходит» (Р-110, Р-120). */
+function premieres({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
+  return upcoming(entries, day, dates).flatMap(({ entry, state }) => {
+    const when = state.kind === 'ahead' ? near(state.date, day) : null
+    if (when === null) return []
+    // Новый сезон просмотренного «Начал» не предлагает — как и в блоке (Р-111).
+    const canStart = when === 'today' && entry.status === 'planned'
+    return {
+      id: releaseId('release', when, entry),
+      kind: 'event',
+      weight: 1,
+      title: `${when === 'today' ? 'Сегодня' : 'Завтра'} выходит «${entry.title}»`,
+      link: entryLink(entry),
+      ...(canStart ? { actions: button('start', 'Начал') } : {}),
+      entry,
+    }
+  })
+}
+
+/** Новая серия того, что смотришь: каждую неделю одна и та же новость, поэтому мелко. */
+function newEpisodes({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
+  return watching(entries).flatMap((entry) => {
+    const state = releaseState(entry, day, dates)
+    const when = state?.kind === 'ahead' && state.weekly ? near(state.date, day) : null
+    if (when === null) return []
+    return {
+      id: releaseId('series', when, entry),
+      kind: 'event',
+      small: true,
+      title: `${when === 'today' ? 'Сегодня' : 'Завтра'} новая серия: «${entry.title}»`,
+      link: entryLink(entry),
+      entry,
+    }
+  })
+}
+
+/** «Что посмотреть» (Р-108) — как и блок, пока в «смотрю» пусто. */
+function suggestion({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
+  if (watching(entries).length > 0) return []
+  const offer = suggestForToday(entries, day, dates)
+  if (offer === null) return []
+  const { entry } = offer
+  const why = reasonText(offer.reason, day)
+  return [
+    {
+      id: `suggest:${entry.id}`,
+      kind: 'insight',
+      title: `Можно начать «${entry.title}»`,
+      detail: why,
+      text: `«${entry.title}»: ${why}`,
+      link: entryLink(entry),
+      actions: button('start', 'Начал'),
+      entry,
+    },
+  ]
+}
+
+/**
+ * Запасные: когда сказать больше нечего. Месяц — календарный прошлый:
+ * скользящие 30 дней теряли бы записи с датой до месяца, а их большинство.
+ */
+function spares({ episodes, sessions, entries }: TodayData, day: DateStr): TodayFact[] {
+  const facts: TodayFact[] = []
+
+  // Незакрытый эпизод с нечитаемым началом в статистику не входит, но болезнь идёт.
+  const healthy = openEpisodes(episodes, day).length > 0 ? null : healthStats(episodes, {}, day).healthyDays
+  if (healthy !== null && healthy > 0) {
+    facts.push({ id: 'healthy', kind: 'spare', title: `Не болел ${days(healthy)}`, link: '/health' })
+  }
+
+  const month = addMonths(monthOf(day), -1)
+  const period = monthPeriod(month)
+  const name = monthName(Number(month.slice(5)))
+  const { count } = trainingTotals(sessions, period)
+  if (count > 0) {
+    facts.push({
+      id: `sessions:${month}`,
+      kind: 'spare',
+      title: `За ${name} — ${count} ${plural(count, ['тренировка', 'тренировки', 'тренировок'])}`,
+      link: '/health',
+    })
+  }
+  const finished = finishedInPeriod(entries, period)
+  if (finished > 0) {
+    facts.push({
+      id: `finished:${month}`,
+      kind: 'spare',
+      title: `За ${name} досмотрено: ${finished}`,
+      link: '/content',
+    })
+  }
+  return facts
+}
+
+/** День последней правки записей: по нему ядро узнаёт перерыв. Null — записей нет. */
+export function lastEntryDay(...lists: readonly (readonly { updatedAt: string }[])[]): DateStr | null {
+  let last = ''
+  for (const list of lists) for (const { updatedAt } of list) if (updatedAt > last) last = updatedAt
+  const at = new Date(last)
+  return Number.isNaN(at.getTime()) ? null : toDateStr(at)
+}
