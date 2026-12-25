@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { plural } from '../../shared/core/dates.ts'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import type { CycleCategory } from '../../app/model.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
+import { NAME_TAKEN_NOTE } from '../../ui/notes.ts'
 import { RenameField } from '../../ui/RenameField.tsx'
 import { categoryGroups, sameName } from './cycles.ts'
 import { useCycles, type Cycles } from './useCycles.ts'
@@ -67,6 +71,9 @@ function CategoryRow({
   cycles: Cycles
 }) {
   const [name, setName] = useState(category.name)
+  /** Что не записали: слить отказались. Замечание видно, пока в поле стоит именно оно. */
+  const [refused, setRefused] = useState<string | null>(null)
+  useUnsaved(differs(category.name, name))
   const [moving, setMoving] = useState(false)
   const [target, setTarget] = useState(others[0]?.id ?? '')
   const positions = `${count} ${plural(count, ['позиция', 'позиции', 'позиций'])}`
@@ -79,10 +86,11 @@ function CategoryRow({
       return
     }
     // Занятое название — это слияние, и оно не отменяется одним тапом:
-    // спросить до, а не извиняться после.
+    // спросить до, а не извиняться после. Отказались — набранное остаётся
+    // в поле с замечанием, а не пропадает молча (Р-126).
     const other = others.find((each) => sameName(each.name, clean))
     if (other && !window.confirm(`Слить «${category.name}» с «${other.name}»? ${positions} переедут.`)) {
-      setName(category.name)
+      setRefused(name)
       return
     }
     void cycles.renameCategory(category.id, clean)
@@ -110,6 +118,7 @@ function CategoryRow({
           }}
         />
         <span className="muted">{positions}</span>
+        <FieldNote text={refused === name && NAME_TAKEN_NOTE} />
       </div>
 
       <div className="row row--wrap">
@@ -197,6 +206,7 @@ function CategoryRow({
 
 function AddCategory({ onAdd }: { onAdd: (name: string) => Promise<void> }) {
   const [name, setName] = useState('')
+  useUnsaved(differs('', name))
 
   function submit(event: FormEvent) {
     event.preventDefault()

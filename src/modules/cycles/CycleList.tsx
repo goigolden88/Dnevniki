@@ -29,6 +29,8 @@ import {
 import { ReturnNow } from './Pause.tsx'
 import { QuickRow } from './Quick.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import type { Cycles, ItemDraft } from './useCycles.ts'
@@ -421,11 +423,24 @@ function AddItem({
   const [group, setGroup] = useState('')
   const [interval, setInterval] = useState('')
   const [checked, setChecked] = useState(false)
+  /**
+   * Категория и группа, с которыми форму открыли. После «Добавить» она помнит
+   * прошлые: подставленное ею самой — не набранное.
+   */
+  const [start, setStart] = useState({ cat, group })
+  useUnsaved(open && differs({ ...start, name: '', interval: '' }, { cat, group, name, interval }))
   const intervalDays = parseInterval(interval)
 
   if (!open) {
     return (
-      <button type="button" className="btn btn--wide" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn btn--wide"
+        onClick={() => {
+          setStart({ cat, group })
+          setOpen(true)
+        }}
+      >
         Добавить позицию
       </button>
     )
