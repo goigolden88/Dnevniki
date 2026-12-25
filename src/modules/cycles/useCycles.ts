@@ -31,6 +31,7 @@ import {
   removePlan,
   renamePlan,
   sortCategories,
+  templateMarks,
   templateState,
   type CycleState,
   type MarkAction,
@@ -39,9 +40,12 @@ import {
 } from './cycles.ts'
 import { CATEGORIES } from './labels.ts'
 import { db } from '../../app/core.ts'
+import { editFresh, showAndWrite } from '../../app/fresh.ts'
 import { isDateStr, nowIso, today, type DateStr } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
+import { GONE_NOTE } from '../../ui/notes.ts'
 import type { CycleCategory, CycleEvent, CycleItem, Template } from '../../app/model.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
@@ -59,7 +63,10 @@ export type ItemDraft = {
 export type ItemPatch = Partial<ItemDraft & { archived: boolean; pausedUntil: DateStr | null }>
 
 /** Чем кончился перенос отметки. 'kept' — переносить было нечего или запись не прошла. */
-export type MoveResult = 'moved' | 'taken' | 'kept'
+export type MoveResult = 'moved' | 'taken' | 'kept' | 'gone'
+
+/** Правка быстрой кнопки. `marks` получает её отметки, какие они в базе сейчас. */
+export type TemplatePatch = { label?: string; marks?: (now: TemplateMark[]) => TemplateMark[] }
 
 export type Cycles = {
   status: Status
@@ -88,12 +95,18 @@ export type Cycles = {
   removeMark: (id: string) => Promise<void>
   /** Цена отметки. `null` убирает её совсем. */
   setMarkPrice: (id: string, price: number | null) => Promise<void>
-  /** Дата отметки. 'taken' — на неё у позиции уже есть другая отметка. */
+  /** Дата отметки. 'taken' — на неё у позиции уже есть другая отметка, 'gone' — эту удалили. */
   setMarkDate: (id: string, date: DateStr) => Promise<MoveResult>
   addItem: (draft: ItemDraft) => Promise<CycleItem | null>
-  /** Из формы, только изменённое: сбой записи — исключением, форма показывает его под собой. */
-  updateItem: (id: string, patch: ItemPatch) => Promise<void>
-  /** `updateItem` с кнопки, а не из формы: сбой — строкой сверху экрана. */
+  /**
+   * Из формы, только изменённое: сбой записи — исключением, форма показывает его под
+   * собой. Ответ `gone` — позицию удалили, не записано ничего; `revive` — вернуть её
+   * с правкой, только по ответу человека (Р-128).
+   */
+  updateItem: (id: string, patch: ItemPatch, revive?: boolean) => Promise<Edited<CycleItem>>
+  /** «Отложить»: сбой — исключением, «позиции нет» — строкой сверху: ряда кнопок уже нет. */
+  pauseItem: (id: string, until: DateStr) => Promise<void>
+  /** `updateItem` с кнопки, а не из формы: сбой и «записи нет» — строкой сверху экрана. */
   patchItem: (id: string, patch: ItemPatch) => Promise<void>
   /** `withMarks` — и все её отметки надгробиями (Р-74). */
   removeItem: (id: string, withMarks?: boolean) => Promise<void>
@@ -106,7 +119,7 @@ export type Cycles = {
   /** Новая кнопка с одной позицией и её последней ценой. */
   addTemplate: (itemId: string) => Promise<void>
   /** false — не записалось: поле оставляет набранное у себя. */
-  updateTemplate: (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<boolean>
+  updateTemplate: (id: string, patch: TemplatePatch) => Promise<boolean>
   removeTemplate: (id: string) => Promise<void>
   /** Живые категории по порядку (Р-59). */
   categories: CycleCategory[]
@@ -265,6 +278,16 @@ export function useCycles(): Cycles {
     [commit],
   )
 
+  /** Правка без формы: сбой — строкой сверху экрана, ответ — null. */
+  const tapped = useCallback(async <T>(write: () => Promise<T>) => {
+    try {
+      return await write()
+    } catch (failure) {
+      setError(describe(failure))
+      return null
+    }
+  }, [])
+
   const addMark = useCallback(
     async (itemId: string, date: DateStr, price: number | null = null): Promise<MarkAction> => {
       const previous = events
@@ -314,21 +337,16 @@ export function useCycles(): Cycles {
    */
   const setMarkPrice = useCallback(
     async (id: string, price: number | null) => {
-      const previous = events
-      const current = previous.find((event) => event.id === id)
-      if (!current) return
-
-      const { price: _, ...without } = current
-      const updated: CycleEvent = { ...without, ...(price === null ? {} : { price }) }
-
-      const saved = await apply(
-        () => setEvents(previous.map((event) => (event.id === id ? updated : event))),
-        () => setEvents(previous),
-        () => db.put('cycleEvents', updated),
+      const change = ({ price: _, ...without }: CycleEvent): CycleEvent => ({
+        ...without,
+        ...(price === null ? {} : { price }),
+      })
+      const result = await tapped(() =>
+        showAndWrite(commit, setEvents, id, change, () => editFresh('cycleEvents', id, change)),
       )
-      if (saved) setEvents((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      if (result?.kind === 'gone') setError(GONE_NOTE)
     },
-    [events, apply],
+    [tapped, commit],
   )
 
   /**
@@ -339,22 +357,18 @@ export function useCycles(): Cycles {
    */
   const setMarkDate = useCallback(
     async (id: string, date: DateStr): Promise<MoveResult> => {
-      const previous = events
-      const current = previous.find((event) => event.id === id)
-      if (!current || !isDateStr(date) || current.date === date) return 'kept'
-      if (dateTaken(previous, current.itemId, date, id)) return 'taken'
+      const current = events.find((event) => event.id === id)
+      if (!isDateStr(date) || current?.date === date) return 'kept'
+      if (current && dateTaken(events, current.itemId, date, id)) return 'taken'
 
-      const updated: CycleEvent = { ...current, date }
-      const saved = await apply(
-        () => setEvents(previous.map((event) => (event.id === id ? updated : event))),
-        () => setEvents(previous),
-        () => db.put('cycleEvents', updated),
+      const change = (event: CycleEvent): CycleEvent => ({ ...event, date })
+      const result = await tapped(() =>
+        showAndWrite(commit, setEvents, id, change, () => editFresh('cycleEvents', id, change)),
       )
-      if (!saved) return 'kept'
-      setEvents((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-      return 'moved'
+      if (result === null) return 'kept'
+      return result.kind === 'gone' ? 'gone' : 'moved'
     },
-    [events, apply],
+    [events, tapped, commit],
   )
 
   /**
@@ -431,49 +445,46 @@ export function useCycles(): Cycles {
     [items, categories, resolveCat, apply],
   )
 
+  /**
+   * Правка позиции — поверх того, что лежит в базе (Р-128). Новая категория
+   * пишется после позиции: удалена позиция — нечего и заводить. Прервётся
+   * посередине — позиция на «Сейчас» видна и без записи категории, а повтор
+   * «Сохранить» её дозаведёт.
+   */
   const updateItem = useCallback(
-    async (id: string, patch: ItemPatch) => {
-      const previous = items
-      const previousCats = categories
-      const current = previous.find((each) => each.id === id)
-      if (!current) return
-
+    async (id: string, patch: ItemPatch, revive = false) => {
       const resolved = patch.cat === undefined ? null : resolveCat(patch.cat)
       const created = resolved?.created ?? null
-      const updated: CycleItem = {
-        ...current,
+      const change = (item: CycleItem): CycleItem => ({
+        ...item,
         ...patch,
         ...(resolved ? { cat: resolved.name } : {}),
-        updatedAt: nowIso(),
-      }
-      const saved = await commit(
-        () => {
-          setItems(previous.map((each) => (each.id === id ? updated : each)))
-          if (created) setCategories(upsert(previousCats, [created]))
-        },
-        () => {
-          setItems(previous)
-          setCategories(previousCats)
-        },
-        async () => {
-          if (created) await db.put('categories', created)
-          return db.put('items', updated)
-        },
-      )
-      setItems((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      })
+      const result = await showAndWrite(commit, setItems, id, change, async () => {
+        const written = await editFresh('items', id, change, { revive })
+        if (created && written.kind !== 'gone') await db.put('categories', created)
+        return written
+      })
+      if (created && result.kind !== 'gone') setCategories((all) => upsert(all, [created]))
+      return result
     },
-    [items, categories, resolveCat, commit],
+    [resolveCat, commit],
+  )
+
+  const pauseItem = useCallback(
+    async (id: string, until: DateStr) => {
+      const { kind } = await updateItem(id, { pausedUntil: until })
+      if (kind === 'gone') setError(GONE_NOTE)
+    },
+    [updateItem],
   )
 
   const patchItem = useCallback(
     async (id: string, patch: ItemPatch) => {
-      try {
-        await updateItem(id, patch)
-      } catch (failure) {
-        setError(describe(failure))
-      }
+      const result = await tapped(() => updateItem(id, patch))
+      if (result?.kind === 'gone') setError(GONE_NOTE)
     },
-    [updateItem],
+    [tapped, updateItem],
   )
 
   /**
@@ -581,25 +592,6 @@ export function useCycles(): Cycles {
     [events, items, apply],
   )
 
-  const writeTemplate = useCallback(
-    async (template: Template, previous: Template[]) => {
-      const exists = previous.some((each) => each.id === template.id)
-      const saved = await apply(
-        () =>
-          setTemplates(
-            exists
-              ? previous.map((each) => (each.id === template.id ? template : each))
-              : [...previous, template],
-          ),
-        () => setTemplates(previous),
-        () => db.put('templates', template),
-      )
-      if (saved) setTemplates((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-      return saved !== null
-    },
-    [apply],
-  )
-
   /**
    * Кнопка заводится с позиции, а не конструктором (Р-49): цена берётся
    * из последней отметки, название — пустое, то есть из имени позиции.
@@ -615,26 +607,35 @@ export function useCycles(): Cycles {
         preset: cyclePreset([price === null ? { itemId } : { itemId, price }]),
         order: nextOrder(templates),
       }
-      await writeTemplate(template, templates)
+      const previous = templates
+      const saved = await apply(
+        () => setTemplates([...previous, template]),
+        () => setTemplates(previous),
+        () => db.put('templates', template),
+      )
+      if (saved) setTemplates((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [events, templates, writeTemplate],
+    [events, templates, apply],
   )
 
   const updateTemplate = useCallback(
-    async (id: string, patch: { label?: string; marks?: TemplateMark[] }) => {
-      const current = templates.find((each) => each.id === id)
-      if (!current) return false
-      const updated: Template = {
-        ...current,
-        ...(patch.label === undefined ? {} : { label: patch.label }),
+    async (id: string, { label, marks }: TemplatePatch) => {
+      const change = (template: Template): Template => ({
+        ...template,
+        ...(label === undefined ? {} : { label }),
         // Прочие поля заготовки сохраняются: их мог положить более новый
         // код с другого устройства, и затирать чужое молча нельзя.
-        ...(patch.marks === undefined ? {} : { preset: { ...current.preset, ...cyclePreset(patch.marks) } }),
-        updatedAt: nowIso(),
-      }
-      return writeTemplate(updated, templates)
+        ...(marks === undefined
+          ? {}
+          : { preset: { ...template.preset, ...cyclePreset(marks(templateMarks(template.preset))) } }),
+      })
+      const result = await tapped(() =>
+        showAndWrite(commit, setTemplates, id, change, () => editFresh('templates', id, change)),
+      )
+      if (result?.kind === 'gone') setError(GONE_NOTE)
+      return result !== null && result.kind !== 'gone'
     },
-    [templates, writeTemplate],
+    [tapped, commit],
   )
 
   const removeTemplate = useCallback(
@@ -745,6 +746,7 @@ export function useCycles(): Cycles {
     setMarkDate,
     addItem,
     updateItem,
+    pauseItem,
     patchItem,
     removeItem,
     removeMarksOf,

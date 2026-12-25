@@ -703,9 +703,17 @@ describe('место карточки, пока открыта форма', () =
     expect(placedEntries(now, new Map())).toEqual(now)
   })
 
-  it('удалённая уходит и с открытой формой', () => {
+  it('удалённая уходит: раскрытое «Когда выходит» её не держит', () => {
     const opened = entry({ id: 'a', status: 'active' })
     expect(placedEntries([], new Map([['a', opened]]))).toEqual([])
+  })
+
+  it('удалённая с открытой «Правкой» стоит, пока форма не закрыта — Р-128', () => {
+    const opened = entry({ id: 'a', status: 'active' })
+    const other = entry({ id: 'b', status: 'active' })
+    expect(placedEntries([other], new Map([['a', opened]]), new Set(['a']))).toEqual([other, opened])
+    // Жива — второй раз не встаёт.
+    expect(placedEntries([opened], new Map([['a', opened]]), new Set(['a']))).toEqual([opened])
   })
 })
 

@@ -23,9 +23,13 @@ import {
 } from './health.ts'
 import { METRICS } from './labels.ts'
 import { db } from '../../app/core.ts'
+import { editFresh, settled, showAndWrite } from '../../app/fresh.ts'
 import { nowIso, today, type DateStr } from '../../shared/core/dates.ts'
+import { applyEdit, type Edited, type EditOptions } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
+import type { Base } from '../../shared/core/model.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
+import { GONE_NOTE } from '../../ui/notes.ts'
 import type { Episode, Measure, Session, Tag } from '../../app/model.ts'
 
 export type Status = 'loading' | 'ready' | 'failed'
@@ -56,6 +60,30 @@ export type SessionDraft = {
   note?: string
 }
 
+/** Что отдаёт форма правки в строке списка. */
+export type RowEdit<T, Draft> = {
+  /** Запись на минуту, когда форму открыли, а не живая: иначе старое в полях сойдёт за правку. */
+  opened: T
+  draft: Draft
+  /** Та же сборка из полей, которых не трогали: форма приводит их к своему виду сама. */
+  untouched: Draft | undefined
+  /** Человек согласился вернуть удалённую. */
+  revive?: boolean
+}
+
+export type SessionEdit = RowEdit<Session, Omit<SessionDraft, 'activity'>> & {
+  /** Вид словом; null — вида не меняли, и он остаётся каким лежит. */
+  kind: string | null
+}
+
+/** Как правка ляжет на запись, которая сейчас на экране, — показать до ответа базы. */
+function overlay<T extends Base>(opened: T, edited: T, options: EditOptions<T>): (shown: T) => T {
+  return (shown) => {
+    const result = applyEdit(shown, opened, edited, options)
+    return result.kind === 'gone' ? shown : result.record
+  }
+}
+
 export type Health = {
   status: Status
   error: string
@@ -71,21 +99,25 @@ export type Health = {
   episodeOf: (id: string) => EpisodeState | null
   /** Из формы: сбой записи — исключением, форма показывает его под собой. */
   addEpisode: (draft: EpisodeDraft) => Promise<Episode>
-  /** Из формы, как `addEpisode`. В правке — только изменённое; стёртая заметка — пустой строкой. */
-  updateEpisode:(id: string, patch: Partial<EpisodeDraft>) => Promise<void>
+  /**
+   * Из формы, как `addEpisode`. В правке — только изменённое; стёртая заметка — пустой
+   * строкой. Ответ `gone` — запись удалили, не записано ничего; `revive` — вернуть её
+   * с правкой, только по ответу человека (Р-128).
+   */
+  updateEpisode: (id: string, patch: Partial<EpisodeDraft>, revive?: boolean) => Promise<Edited<Episode>>
   /** Закрыть эпизод датой окончания. По умолчанию сегодняшней. */
   closeEpisode: (id: string, end?: DateStr) => Promise<void>
   /** Снова открыть: выздоровление отмечено по ошибке или вернулось. */
   reopenEpisode: (id: string) => Promise<void>
   removeEpisode: (id: string) => Promise<void>
   addMeasure: (draft: MeasureDraft) => Promise<void>
-  /** Поправить измерение: запись та же, поля формы заменяются целиком. */
-  updateMeasure: (id: string, draft: MeasureDraft) => Promise<void>
+  /** Поправить измерение — изменённым поверх свежей записи (Р-128). Из формы, как `addEpisode`. */
+  updateMeasure: (edit: RowEdit<Measure, MeasureDraft>) => Promise<Edited<Measure>>
   removeMeasure: (id: string) => Promise<void>
   /** Из формы, как `addEpisode`. */
   addSession: (draft: SessionDraft) => Promise<void>
-  /** Поправить тренировку: запись та же, поля формы заменяются целиком. Из формы, как `addEpisode`. */
-  updateSession: (id: string, draft: SessionDraft) => Promise<void>
+  /** Поправить тренировку — как `updateMeasure`. */
+  updateSession: (edit: SessionEdit) => Promise<Edited<Session>>
   removeSession: (id: string) => Promise<void>
   /**
    * Id тега по имени. Заводит новый, если такого ещё нет. Из формы, как
@@ -218,28 +250,23 @@ export function useHealth(): Health {
     [episodes, commit],
   )
 
+  /** Поверх того, что лежит в базе, а не на экране (Р-128). */
   const updateEpisode = useCallback(
-    async (id: string, patch: Partial<EpisodeDraft>) => {
-      const previous = episodes
-      const current = previous.find((each) => each.id === id)
-      if (!current) return
-
-      const updated: Episode = { ...editedEpisode(current, patch), updatedAt: nowIso() }
-      const saved = await commit(
-        () => setEpisodes(previous.map((each) => (each.id === id ? updated : each))),
-        () => setEpisodes(previous),
-        () => db.put('episodes', updated),
+    async (id: string, patch: Partial<EpisodeDraft>, revive = false) => {
+      const change = (current: Episode) => editedEpisode(current, patch)
+      return showAndWrite(commit, setEpisodes, id, change, () =>
+        editFresh('episodes', id, change, { revive }),
       )
-      setEpisodes((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [episodes, commit],
+    [commit],
   )
 
-  /** `updateEpisode` с кнопки, а не из формы: сбой — строкой сверху экрана. */
+  /** `updateEpisode` с кнопки, а не из формы: сбой и «записи нет» — строкой сверху экрана. */
   const patchEpisode = useCallback(
     async (id: string, patch: Partial<EpisodeDraft>) => {
       try {
-        await updateEpisode(id, patch)
+        const { kind } = await updateEpisode(id, patch)
+        if (kind === 'gone') setError(GONE_NOTE)
       } catch (failure) {
         setError(describe(failure))
       }
@@ -285,21 +312,20 @@ export function useHealth(): Health {
     [measures, apply],
   )
 
+  /** Форма отдаёт запись целиком — что в ней изменил человек, находит ядро (Р-128). */
   const updateMeasure = useCallback(
-    async (id: string, draft: MeasureDraft) => {
-      const previous = measures
-      const current = previous.find((each) => each.id === id)
-      if (!current) return
-
-      const updated: Measure = { ...editedMeasure(current, draft), updatedAt: nowIso() }
-      const saved = await apply(
-        () => setMeasures(previous.map((each) => (each.id === id ? updated : each))),
-        () => setMeasures(previous),
-        () => db.put('measures', updated),
+    async ({ opened, draft, untouched, revive = false }: RowEdit<Measure, MeasureDraft>) => {
+      const edited = editedMeasure(opened, draft)
+      const options: EditOptions<Measure> = {
+        untouched: untouched && editedMeasure(opened, untouched),
+        together: [['value', 'value2']],
+        revive,
+      }
+      return showAndWrite(commit, setMeasures, opened.id, overlay(opened, edited, options), () =>
+        db.putEdited('measures', opened, edited, options),
       )
-      if (saved) setMeasures((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
-    [measures, apply],
+    [commit],
   )
 
   const removeMeasure = useCallback(
@@ -323,23 +349,6 @@ export function useHealth(): Health {
         () => setSessions([...previous, session]),
         () => setSessions(previous),
         () => db.put('sessions', session),
-      )
-      setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-    },
-    [sessions, commit],
-  )
-
-  const updateSession = useCallback(
-    async (id: string, draft: SessionDraft) => {
-      const previous = sessions
-      const current = previous.find((each) => each.id === id)
-      if (!current) return
-
-      const updated: Session = { ...editedSession(current, draft), updatedAt: nowIso() }
-      const saved = await commit(
-        () => setSessions(previous.map((each) => (each.id === id ? updated : each))),
-        () => setSessions(previous),
-        () => db.put('sessions', updated),
       )
       setSessions((all) => all.map((each) => (each.id === saved.id ? saved : each)))
     },
@@ -388,6 +397,34 @@ export function useHealth(): Health {
       return saved.id
     },
     [tags, commit],
+  )
+
+  /**
+   * Как `updateMeasure`. Новый вид заводится, только если тренировка жива:
+   * удалённая не должна оставить после себя вид, которого никто не записал.
+   */
+  const updateSession = useCallback(
+    async ({ opened, draft, untouched, kind, revive = false }: SessionEdit) => {
+      let activity = opened.activity
+      if (kind !== null) {
+        const was = await db.get('sessions', opened.id)
+        if (!revive && (!was || was.deleted)) {
+          const gone: Edited<Session> = { kind: 'gone', was }
+          setSessions((all) => settled(all, opened.id, gone))
+          return gone
+        }
+        activity = (await ensureTag(kind, 'activity')) ?? activity
+      }
+      const edited = editedSession(opened, { ...draft, activity })
+      const options: EditOptions<Session> = {
+        untouched: untouched && editedSession(opened, { ...untouched, activity: opened.activity }),
+        revive,
+      }
+      return showAndWrite(commit, setSessions, opened.id, overlay(opened, edited, options), () =>
+        db.putEdited('sessions', opened, edited, options),
+      )
+    },
+    [commit, ensureTag],
   )
 
   /** Заменить записи с теми же id. */

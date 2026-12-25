@@ -1,6 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import type { Episode } from '../../app/model.ts'
 import { today } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
@@ -18,6 +21,7 @@ import { Sessions } from './Sessions.tsx'
 import { Stats } from './Stats.tsx'
 import { SymptomPicker } from './Symptoms.tsx'
 import { useHealth, type EpisodeDraft, type Health } from './useHealth.ts'
+import { useTellRow } from './useRowEdit.ts'
 
 /**
  * Экран здоровья: болею сейчас, история эпизодов, заведение нового.
@@ -198,20 +202,34 @@ export function EpisodeForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onDirty,
 }: {
   health: Health
   draft: EpisodeDraft
   submitLabel: string
-  /** Заведению нужна форма целиком, правке — только `changed`. */
-  onSubmit: (draft: EpisodeDraft, changed: Partial<EpisodeDraft>) => Promise<void>
+  /**
+   * Заведению нужна форма целиком, правке — только `changed`; `revive` — человек
+   * ответил «вернуть» об удалённой. Правка отдаёт, чем кончилось (Р-128).
+   */
+  onSubmit: (
+    draft: EpisodeDraft,
+    changed: Partial<EpisodeDraft>,
+    revive: boolean,
+  ) => Promise<Edited<Episode> | void>
   onCancel?: () => void
+  /** Правка: набрано ли в ней — экрану, который её держит. */
+  onDirty?: (dirty: boolean) => void
 }) {
   const record: Required<EpisodeDraft> = { ...draft, note: draft.note ?? '' }
-  const { form, touched, edit, saved } = useEdits(record)
-  useUnsaved(differs(inOrder(record), inOrder(form)))
+  const { form, touched, edit, saved, forget } = useEdits(record)
+  const dirty = differs(inOrder(record), inOrder(form))
+  useUnsaved(dirty)
+  useTellRow(dirty, onDirty)
   const { source, start, end, symptoms } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Ответ на «Сохранить», когда запись тем временем удалили. */
+  const [result, setResult] = useState<Edited<Episode> | null>(null)
   /** Нажимали «Сохранить» с кривыми датами: замечание видно, пока их не поправят. */
   const [checked, setChecked] = useState(false)
   const problem = episodeDatesProblem(form, touched)
@@ -222,6 +240,10 @@ export function EpisodeForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
+    save(false)
+  }
+
+  function save(revive: boolean) {
     setChecked(problem !== null)
     if (problem !== null) return
 
@@ -233,9 +255,11 @@ export function EpisodeForm({
     const changed = changedFields(record, { ...form, title, note }, touched)
     void once(async () => {
       setFailure('')
+      setResult(null)
       try {
-        await onSubmit(next, changed)
-        saved()
+        const answer = await onSubmit(next, changed, revive)
+        if (answer) setResult(answer)
+        if (answer?.kind !== 'gone') saved()
       } catch (error) {
         setFailure(notSaved(error))
       }
@@ -351,6 +375,15 @@ export function EpisodeForm({
           {failure}
         </p>
       )}
+      <EditedNote
+        result={result}
+        names={{}}
+        onRevive={() => save(true)}
+        onClose={() => {
+          if (result?.kind === 'gone') forget()
+          setResult(null)
+        }}
+      />
     </form>
   )
 }

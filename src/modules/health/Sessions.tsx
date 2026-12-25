@@ -2,10 +2,12 @@ import { Fragment, useId, useState, type FormEvent } from 'react'
 import { formatDateLoose, isDateStr, plural, today } from '../../shared/core/dates.ts'
 import type { Session } from '../../app/model.ts'
 import { activityTotals, RECENT_LIMIT, recentWithFocus } from './health.ts'
-import { NOTES, parseAmount, sessionText } from './labels.ts'
+import { NOTES, parseAmount, SESSION_FIELD_NAMES, sessionText } from './labels.ts'
 import { ScrollRow } from './ScrollRow.tsx'
 import type { Health, SessionDraft } from './useHealth.ts'
 import { useRowEdit, useTellRow } from './useRowEdit.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
@@ -31,12 +33,12 @@ import { TodayButton } from '../../ui/TodayButton.tsx'
 export function Sessions({ health, focusId }: { health: Health; focusId: string | null }) {
   const focus = health.sessions.find((each) => each.id === focusId) ?? null
   const [adding, setAdding] = useState(false)
-  /** Какая из последних записей открыта на правку. */
-  const [editing, setEditing] = useState<string | null>(focus?.id ?? null)
+  /** Какая из последних записей открыта на правку — какой её открыли, как в «Измерениях» (Р-128). */
+  const [editing, setEditing] = useState<Session | null>(focus)
   /** Цель перехода, пока её правка не закрыта: к ней прокрутить, ради неё развернуть блок. */
   const [target, setTarget] = useState<string | null>(focus?.id ?? null)
   const totals = activityTotals(health.sessions)
-  const { recent, apart } = recentWithFocus(health.sessions, focus?.id ?? null)
+  const { recent, apart } = recentWithFocus(health.sessions, focusId, editing)
   const names = new Map(health.tags.map((tag) => [tag.id, tag.name]))
   const { onDirty, leaveRow } = useRowEdit()
 
@@ -47,23 +49,16 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
 
   function rows(list: readonly Session[]) {
     return list.map((session) =>
-      session.id === editing ? (
+      session.id === editing?.id ? (
         <ScrollRow key={session.id} scroll={session.id === target}>
           <td colSpan={4}>
-            <SessionForm
-              health={health}
-              session={session}
-              submitLabel="Сохранить"
-              onSubmit={(draft) => health.updateSession(session.id, draft)}
-              onDone={done}
-              onDirty={onDirty}
-            />
+            <SessionForm health={health} session={session} onDone={done} onDirty={onDirty} />
           </td>
         </ScrollRow>
       ) : (
         // Тап по записи — правка, как у эпизода: тем же видом формы, что ввод.
         <Fragment key={session.id}>
-          <tr className="tap" onClick={() => leaveRow(() => setEditing(session.id))}>
+          <tr className="tap" onClick={() => leaveRow(() => setEditing(session))}>
             <td>{formatDateLoose(session.date)}</td>
             <td>{names.get(session.activity) ?? '?'}</td>
             <td className="num muted">
@@ -85,7 +80,7 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
             </td>
           </tr>
           {session.note && (
-            <tr className="tap" onClick={() => leaveRow(() => setEditing(session.id))}>
+            <tr className="tap" onClick={() => leaveRow(() => setEditing(session))}>
               <td colSpan={4} className="muted">
                 {session.note}
               </td>
@@ -104,12 +99,7 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
       reveal={target !== null}
     >
       {adding ? (
-        <SessionForm
-          health={health}
-          submitLabel="Записать"
-          onSubmit={health.addSession}
-          onDone={() => setAdding(false)}
-        />
+        <SessionForm health={health} onDone={() => setAdding(false)} />
       ) : (
         <p>
           <button type="button" className="btn btn--wide" onClick={() => setAdding(true)}>
@@ -168,6 +158,36 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
   )
 }
 
+/** Поля формы, как они набраны. */
+type Typed = { activity: string; date: string; minutes: string; km: string; note: string }
+
+/**
+ * Числа из полей. Нетронутое не проверяется и остаётся, как в записи: кривая
+ * дата или число из старого файла не запирают правку заметки.
+ */
+function readTyped({ date, minutes, km }: Typed, opened: Session | undefined) {
+  return {
+    durationMin: minutes === text(opened?.durationMin) ? (opened?.durationMin ?? null) : parseAmount(minutes),
+    distanceKm: km === text(opened?.distanceKm) ? (opened?.distanceKm ?? null) : parseAmount(km),
+    badDate: !isDateStr(date) && date !== opened?.date,
+  }
+}
+
+/** Тренировка из полей, кроме вида; null — что-то в них не понято. */
+function draftFrom(
+  typed: Typed,
+  { durationMin, distanceKm, badDate }: ReturnType<typeof readTyped>,
+): Omit<SessionDraft, 'activity'> | null {
+  if (durationMin === 'bad' || distanceKm === 'bad' || badDate) return null
+  const note = typed.note.trim()
+  return {
+    date: typed.date,
+    ...(durationMin === null ? {} : { durationMin }),
+    ...(distanceKm === null ? {} : { distanceKm }),
+    ...(note ? { note } : {}),
+  }
+}
+
 /**
  * Форма тренировки — общая для ввода и правки, как у эпизода. При правке
  * заполнена значениями записи; вид в ней словом, как при вводе.
@@ -175,35 +195,32 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
 function SessionForm({
   health,
   session,
-  submitLabel,
-  onSubmit,
   onDone,
   onDirty,
 }: {
   health: Health
   session?: Session
-  submitLabel: string
-  onSubmit: (draft: SessionDraft) => Promise<void>
   onDone: () => void
   /** Правка: набрано ли в ней — списку, который её закроет. */
   onDirty?: (dirty: boolean) => void
 }) {
-  /** Запись, какой её открыли: по ней видно, что человек менял. */
-  const [was] = useState(session)
-  /** Поля, какими форма открылась. */
-  const [start] = useState(() => ({
-    activity: health.tags.find((tag) => tag.id === was?.activity)?.name ?? '',
-    date: was?.date ?? today(),
-    minutes: text(was?.durationMin),
-    km: text(was?.distanceKm),
-    note: was?.note ?? '',
+  /** Запись, какой её открыли: по ней видно, что человек менял (Р-128). */
+  const [opened, setOpened] = useState(session)
+  /** Поля, какими форма открылась; записали, а форма ещё стоит — какими записаны. */
+  const [start, setStart] = useState<Typed>(() => ({
+    activity: health.tags.find((tag) => tag.id === opened?.activity)?.name ?? '',
+    date: opened?.date ?? today(),
+    minutes: text(opened?.durationMin),
+    km: text(opened?.distanceKm),
+    note: opened?.note ?? '',
   }))
   const [activity, setActivity] = useState(start.activity)
   const [date, setDate] = useState<string>(start.date)
   const [minutes, setMinutes] = useState(start.minutes)
   const [km, setKm] = useState(start.km)
   const [note, setNote] = useState(start.note)
-  const dirty = differs(start, { activity, date, minutes, km, note })
+  const typed: Typed = { activity, date, minutes, km, note }
+  const dirty = differs(start, typed)
   useUnsaved(dirty)
   useTellRow(dirty, onDirty)
   // Правка открывается внутри списка, пока форма ввода может быть открыта
@@ -213,47 +230,70 @@ function SessionForm({
   const kinds = health.tags.filter((tag) => tag.scope === 'activity')
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Ответ на «Сохранить», когда запись тем временем изменили или удалили. */
+  const [result, setResult] = useState<Edited<Session> | null>(null)
   /** Нажимали «Записать» с непонятым вводом: замечания видны, пока он не поправлен. */
   const [checked, setChecked] = useState(false)
 
-  // Нетронутое не проверяется и остаётся, как в записи: кривая дата или
-  // число из старого файла не запирают правку заметки.
-  const durationMin = minutes === text(was?.durationMin) ? (was?.durationMin ?? null) : parseAmount(minutes)
-  const distanceKm = km === text(was?.distanceKm) ? (was?.distanceKm ?? null) : parseAmount(km)
-  const badDate = !isDateStr(date) && date !== was?.date
+  const read = readTyped(typed, opened)
+  const { durationMin, distanceKm, badDate } = read
 
   /**
    * Одна запись за раз (Я-49 ядра). Флаг стоит и на заведении вида: вид
    * ищется по тегам экрана, и второй тап до перерисовки завёл бы второй
    * «Бег». Форма закрывается после записи, а не до неё; сбой оставляет
-   * её открытой с введённым и строкой под ней.
+   * её открытой с введённым и строкой под ней. `revive` — человек ответил
+   * «вернуть» об удалённой.
    */
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    const bad = badDate || durationMin === 'bad' || distanceKm === 'bad'
-    setChecked(bad)
-    if (bad) return
+  function save(revive: boolean) {
+    const draft = draftFrom(typed, read)
+    setChecked(draft === null)
+    if (draft === null) return
 
     const name = activity.trim()
     if (!name) return
 
     void once(async () => {
       setFailure('')
+      setResult(null)
       try {
-        const tagId = await health.ensureTag(name, 'activity')
-        if (!tagId) return
-        await onSubmit({
-          activity: tagId,
-          date,
-          ...(durationMin === null ? {} : { durationMin }),
-          ...(distanceKm === null ? {} : { distanceKm }),
-          ...(note.trim() ? { note: note.trim() } : {}),
-        })
+        if (opened) {
+          const answer = await update(opened, name, draft, revive)
+          if (answer.kind === 'over') {
+            setOpened(answer.opened)
+            setStart(typed)
+          }
+          if (answer.kind !== 'saved') return setResult(answer)
+        } else {
+          const tagId = await health.ensureTag(name, 'activity')
+          if (!tagId) return
+          await health.addSession({ activity: tagId, ...draft })
+        }
         onDone()
       } catch (error) {
         setFailure(notSaved(error))
       }
     })
+  }
+
+  function update(from: Session, name: string, draft: Omit<SessionDraft, 'activity'>, revive: boolean) {
+    // Вид не трогали — остаётся лежащий: искать его по слову нельзя, вид могли
+    // переименовать, и нашёлся бы другой. Вернуть надо с живым: свой у удалённой
+    // могли тем временем слить с другим.
+    const lives = health.tags.some((tag) => tag.id === from.activity)
+    const renamed = name !== start.activity.trim() || (revive && !lives)
+    return health.updateSession({
+      opened: from,
+      draft,
+      untouched: draftFrom(start, readTyped(start, from)) ?? undefined,
+      kind: renamed ? name : null,
+      revive,
+    })
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    save(false)
   }
 
   return (
@@ -310,7 +350,7 @@ function SessionForm({
           Отмена
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy}>
-          {submitLabel}
+          {opened ? 'Сохранить' : 'Записать'}
         </button>
       </div>
       {failure && (
@@ -318,6 +358,13 @@ function SessionForm({
           {failure}
         </p>
       )}
+      {/* «Понятно» закрывает, только если после ответа ничего не дописали. */}
+      <EditedNote
+        result={result}
+        names={SESSION_FIELD_NAMES}
+        onRevive={() => save(true)}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone())}
+      />
     </form>
   )
 }

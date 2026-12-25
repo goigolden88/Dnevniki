@@ -113,9 +113,9 @@ export function EntryCard({
   const { pin } = content
   const still = editing || (open && releasing && entry.status !== 'active')
   useEffect(() => {
-    if (still) return pin(placed)
+    if (still) return pin(placed, editing)
     // Место — на момент открытия формы, а не каждой новой версии записи.
-  }, [still, pin])
+  }, [still, editing, pin])
 
   if (editing) {
     return (

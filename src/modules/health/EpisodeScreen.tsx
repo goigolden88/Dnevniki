@@ -4,20 +4,22 @@ import { episodeText, sourceText, symptomNames } from './labels.ts'
 import { useHealth } from './useHealth.ts'
 import { leaveQuietly } from '../../shared/ui/leave.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { useKept } from '../../ui/useKept.ts'
 
 /** Эпизод целиком: что было, сколько длилось, правка и удаление. */
 export function EpisodeScreen() {
   const { id = '' } = useParams()
   const health = useHealth()
   const navigate = useNavigate()
+  const { shown: state, gone, onDirty } = useKept(id, health.episodeOf(id))
 
   if (health.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (health.status === 'failed') return <p className="error">База не открылась: {health.error}</p>
 
-  const state = health.episodeOf(id)
   if (!state) {
     return (
       <>
+        {health.error && <p className="error">Не сохранилось: {health.error}</p>}
         <p className="stub">Эпизод не найден. Возможно, удалён.</p>
         <Link className="btn btn--wide" to="/health">
           К списку
@@ -52,7 +54,10 @@ export function EpisodeScreen() {
 
       {health.error && <p className="error">Не сохранилось: {health.error}</p>}
 
-      <section className="block">
+      {/* Удалили в другом окне, а внизу набрано: кнопкам писать уже не во что (Р-128). */}
+      {gone && <p className="stub">Эпизод удалён. Набранное в «Правке» — на месте.</p>}
+
+      <section className="block" hidden={gone}>
         <div className="row">
           {state.open ? (
             <button
@@ -91,15 +96,18 @@ export function EpisodeScreen() {
             ...(episode.note === undefined ? {} : { note: episode.note }),
           }}
           submitLabel="Сохранить"
-          onSubmit={(_, changed) => health.updateEpisode(id, changed)}
+          onSubmit={(_, changed, revive) => health.updateEpisode(id, changed, revive)}
+          onDirty={onDirty}
         />
       </section>
 
-      <div className="row row--end">
-        <button type="button" className="btn btn--danger" onClick={remove}>
-          Удалить
-        </button>
-      </div>
+      {!gone && (
+        <div className="row row--end">
+          <button type="button" className="btn btn--danger" onClick={remove}>
+            Удалить
+          </button>
+        </div>
+      )}
     </>
   )
 }

@@ -16,6 +16,8 @@ import type { ContentEntry } from '../../app/model.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
@@ -112,8 +114,15 @@ export function EntryForm({
   /** Правимая запись: о самой себе форма не предупреждает. */
   selfId?: string
   submitLabel: string
-  /** Заведению нужна форма целиком, правке — только `changed`. */
-  onSubmit: (draft: EntryDraft, changed: Partial<EntryDraft>) => Promise<void>
+  /**
+   * Заведению нужна форма целиком, правке — только `changed`; `revive` — человек
+   * ответил «вернуть» об удалённой. Правка отдаёт, чем кончилось (Р-128).
+   */
+  onSubmit: (
+    draft: EntryDraft,
+    changed: Partial<EntryDraft>,
+    revive: boolean,
+  ) => Promise<Edited<ContentEntry> | void>
   onCancel?: () => void
   /**
    * Тап по строке «Похожие уже есть» (Р-101): форма закрывается без записи,
@@ -133,6 +142,8 @@ export function EntryForm({
   useUnsaved(dirty)
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Ответ на «Сохранить», когда запись тем временем удалили. */
+  const [result, setResult] = useState<Edited<ContentEntry> | null>(null)
   const [checked, setChecked] = useState(false)
   // Нетронутая оценка не проверяется: кривая из файла не запирает форму.
   const badScore = touched.includes('score') && scoreRejected(form.score)
@@ -174,6 +185,10 @@ export function EntryForm({
    */
   function submit(event: FormEvent) {
     event.preventDefault()
+    save(false)
+  }
+
+  function save(revive: boolean) {
     setChecked(badScore)
     if (badScore) return
 
@@ -198,9 +213,11 @@ export function EntryForm({
     const changed = entryChanges(record, { ...after, titleOrig, comment }, touched)
     void once(async () => {
       setFailure('')
+      setResult(null)
       try {
-        await onSubmit(next, changed)
-        saved()
+        const answer = await onSubmit(next, changed, revive)
+        if (answer) setResult(answer)
+        if (answer?.kind !== 'gone') saved()
       } catch (error) {
         setFailure(notSaved(error))
       }
@@ -339,6 +356,7 @@ export function EntryForm({
           {failure}
         </p>
       )}
+      <EditedNote result={result} names={{}} onRevive={() => save(true)} onClose={() => onCancel?.()} />
     </form>
   )
 }

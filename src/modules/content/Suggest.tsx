@@ -41,8 +41,8 @@ function useOpenHere(content: Content): { open: ReadonlySet<string>; cards: Cont
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const { pin } = content
   const pinHere = useCallback(
-    (entry: ContentEntry) => {
-      const unpin = pin(entry)
+    (entry: ContentEntry, form: boolean) => {
+      const unpin = pin(entry, form)
       setOpen((all) => new Set(all).add(entry.id))
       return () => {
         unpin()
