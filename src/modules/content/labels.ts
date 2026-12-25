@@ -257,11 +257,11 @@ export function peakMonthText(stats: ContentStats): string {
 /** «3 случайных» — кнопка под предложениями и подпись списка в срезе (Р-94). */
 export const RANDOM_TEXT = `${SUGGEST_COUNT} ${plural(SUGGEST_COUNT, ['случайная', 'случайных', 'случайных'])}`
 
-/** «ждёт в списке с марта»; год — когда он не нынешний: «с марта 2025». */
-function waitsText(since: DateStr, day: DateStr): string {
+/** «с марта»; год — когда он не нынешний: «с марта 2025». */
+export function sinceMonthText(since: DateStr, day: DateStr): string {
   // Родительный падеж месяца ядро отдаёт только вместе с днём: «7 марта 2026».
   const [, month, year] = formatDateLong(since).split(' ')
-  return `ждёт в списке с ${month}${year === day.slice(0, 4) ? '' : ` ${year}`}`
+  return `с ${month}${year === day.slice(0, 4) ? '' : ` ${year}`}`
 }
 
 /**
@@ -272,7 +272,7 @@ function waitsText(since: DateStr, day: DateStr): string {
  * за ними оценок (Р-38).
  */
 export function reasonText(reason: Reason, day: DateStr): string {
-  if (reason.kind === 'waits') return waitsText(reason.since, day)
+  if (reason.kind === 'waits') return `ждёт в списке ${sinceMonthText(reason.since, day)}`
   if (reason.kind === 'series') {
     return `та же серия, что «${reason.last.title}», — ты поставил ${formatScore(reason.score)}`
   }

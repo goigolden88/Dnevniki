@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ContentEntry, CycleEvent, CycleItem, Episode, Session } from '../app/model.ts'
 import { cycleStates } from '../modules/cycles/cycles.ts'
+import { WATCH_STALE_DAYS } from '../modules/content/content.ts'
 import type { Dates } from '../modules/content/release.ts'
+import { TRIAGE_NEW_DAYS, triageQueue } from '../modules/content/triage.ts'
 import { addDays, monthPeriod, periodDays, type DateStr } from '../shared/core/dates.ts'
-import { chooseHeadline } from '../shared/core/headline.ts'
+import { ASK_LATER_DAYS, chooseHeadline, putOff } from '../shared/core/headline.ts'
 import { ulid } from '../shared/core/id.ts'
 import { demo } from './demo.ts'
 import { lastEntryDay, todayFacts, type TodayFact } from './facts.ts'
@@ -152,12 +154,15 @@ describe('срок цикла', () => {
 
 describe('выходит', () => {
   const records = { entries: [entry({ release: { date: '2026-12-23' } })] }
+  /** Только о выходе: вышедшую и без даты спросит ещё и «Ещё ждёшь?». */
+  const news = (day: DateStr, entries: ContentEntry[]) =>
+    factsOn(day, { entries }).filter((fact) => fact.kind === 'event').map((fact) => fact.title)
 
   it('накануне и в день выхода; раньше и позже — нет', () => {
     expect(titles('2026-12-21', records)).toEqual([])
     expect(titles(DAY, records)).toEqual(['Завтра выходит «Ночной экспресс»'])
     expect(titles('2026-12-23', records)).toEqual(['Сегодня выходит «Ночной экспресс»'])
-    expect(titles('2026-12-24', records)).toEqual([])
+    expect(news('2026-12-24', records.entries)).toEqual([])
   })
 
   it('«завтра» и «сегодня» — разные новости; «Начал» — только в день выхода', () => {
@@ -176,7 +181,7 @@ describe('выходит', () => {
       entry({ release: { date: '2026-12' } }),
       entry({ release: { date: '23.12.2026' } }),
     ]
-    expect(titles(DAY, { entries })).toEqual([])
+    expect(news(DAY, entries)).toEqual([])
   })
 
   it('середины сезона нет, как и в «Выходит», — Р-120', () => {
@@ -236,6 +241,161 @@ describe('«Что посмотреть»', () => {
     const active = entry({ status: 'active', start: '2026-12-20' })
     expect(titles(DAY, { entries: [waits, active] })).toEqual([])
     expect(titles(DAY, { entries: [{ ...waits, deleted: true }] })).toEqual([])
+  })
+})
+
+/** Запись, которую с этого дня не трогали. */
+const quiet = (since: DateStr, over: Partial<ContentEntry> = {}): ContentEntry => {
+  const noon = `${since}T12:00:00.000Z`
+  return entry({ id: ulid(Date.parse(noon)), updatedAt: noon, ...over })
+}
+const stale = (since: DateStr, over: Partial<ContentEntry> = {}) =>
+  quiet(since, { type: 'series', title: 'Старый сериал', status: 'active', start: since, ...over })
+
+describe('«Ещё смотришь?»', () => {
+  const old = stale('2026-11-12')
+
+  it('зависшая — с числом дней, вопросом и ответами', () => {
+    expect(factsOn(DAY, { entries: [old] })).toEqual([
+      {
+        id: `stale:${old.id}`,
+        kind: 'due',
+        weight: 1.5,
+        title: '«Старый сериал» не трогали 40 дней',
+        num: '40',
+        unit: 'дней',
+        text: 'без новостей: «Старый сериал»',
+        link: `/content?open=${old.id}`,
+        ask: 'Ещё смотришь?',
+        actions: [
+          { id: 'finish', label: 'Досмотрел' },
+          { id: 'drop', label: 'Бросил' },
+          { id: 'touch', label: 'Смотрю', final: true },
+        ],
+        entry: old,
+      },
+    ])
+  })
+
+  it('за день до порога — нет; id назавтра тот же', () => {
+    expect(ids(addDays('2026-11-12', WATCH_STALE_DAYS - 1), { entries: [old] })).toEqual([])
+    const first = ids(addDays('2026-11-12', WATCH_STALE_DAYS), { entries: [old] })
+    expect(first).toEqual([`stale:${old.id}`])
+    expect(ids(DAY, { entries: [old] })).toEqual(first)
+  })
+
+  it('больше двух — две, которые молчат дольше', () => {
+    const [a, b, c] = [stale('2026-11-10'), stale('2026-10-01'), stale('2026-10-20')]
+    expect(ids(DAY, { entries: [a, b, c] })).toEqual([`stale:${b.id}`, `stale:${c.id}`])
+  })
+
+  it('тронутая, удалённая и ждущая даты выхода — введённой или найденной — не факт', () => {
+    const waits = { ...old, release: { date: '2027-01-15' } }
+    const found: Dates = new Map([[old.id, [{ day: '2027-01-15', season: 2, number: 1 }]]])
+    expect(ids(DAY, { entries: [{ ...old, updatedAt: `${DAY}T08:00:00.000Z` }] })).toEqual([])
+    expect(ids(DAY, { entries: [{ ...old, deleted: true }] })).toEqual([])
+    expect(ids(DAY, { entries: [waits] })).toEqual([])
+    expect(ids(DAY, { entries: [old], dates: found })).toEqual([])
+  })
+})
+
+describe('«Ещё ждёшь?»', () => {
+  // Свежая «смотрю»: иначе те же записи предложит и «Что посмотреть».
+  const busy = entry({ title: 'Тихая гавань', status: 'active', start: '2026-12-20' })
+  const planned = quiet('2026-05-10')
+
+  it('первая из очереди — с месяцем, вопросом и ответами, всегда мелко', () => {
+    expect(factsOn(DAY, { entries: [busy, planned] })).toEqual([
+      {
+        id: `triage:${planned.id}`,
+        kind: 'due',
+        weight: 1.5,
+        small: true,
+        title: 'В списке с мая: «Ночной экспресс»',
+        link: `/content?open=${planned.id}`,
+        ask: 'Ещё ждёшь?',
+        actions: [
+          { id: 'touch', label: 'Жду', final: true },
+          { id: 'remove', label: 'Убрать' },
+          { id: 'start', label: 'Начал' },
+        ],
+        entry: planned,
+      },
+    ])
+    expect(titles(DAY, { entries: [busy, quiet('2025-05-10')] })).toEqual(['В списке с мая 2025: «Ночной экспресс»'])
+  })
+
+  it('та же, что первой покажет разбор: повтор раньше давней', () => {
+    const twins = [quiet('2026-10-01', { title: 'Дюна' }), quiet('2026-11-01', { title: 'Дюна' })]
+    const entries = [busy, planned, ...twins]
+    expect(ids(DAY, { entries })).toEqual([`triage:${triageQueue(entries, DAY)[0]?.id}`])
+    expect(ids(DAY, { entries })).toEqual([`triage:${twins[0]?.id}`])
+  })
+
+  it('время добавления не читается — фраза без месяца', () => {
+    expect(titles(DAY, { entries: [busy, { ...planned, id: 'кривой' }] })).toEqual([
+      'В списке «к просмотру»: «Ночной экспресс»',
+    ])
+  })
+
+  it('новая, тронутая, удалённая и ждущая даты выхода — не факт', () => {
+    const none = (each: ContentEntry) => expect(ids(DAY, { entries: [busy, each] })).toEqual([])
+    none(quiet(addDays(DAY, 1 - TRIAGE_NEW_DAYS)))
+    none({ ...planned, updatedAt: `${DAY}T08:00:00.000Z` })
+    none({ ...planned, deleted: true })
+    none({ ...planned, release: { date: '2027-01-15' } })
+  })
+})
+
+describe('один вопрос в день', () => {
+  const old = stale('2026-11-12')
+  const planned = quiet('2026-05-10')
+  const items = ['i1', 'i2', 'i3'].map((id) => item({ id, name: `Позиция ${id}` }))
+  const events = items.map(({ id }) => mark('2026-11-01', { id: `m-${id}`, itemId: id }))
+  const facts = (day: DateStr, entries: ContentEntry[]) => factsOn(day, { items, events, entries })
+  const touched = (each: ContentEntry) => ({ ...each, updatedAt: `${DAY}T09:00:00.000Z` })
+  const tomorrow = addDays(DAY, 1)
+
+  it('три просроченных цикла не прячут вопрос; назавтра без ответа — другой', () => {
+    const today = chooseHeadline(facts(DAY, [old, planned]), DAY, null)
+    expect(today.rest).toEqual([])
+    expect([today.lead, ...today.rows].map((fact) => fact?.id)).toContain(today.ask)
+    expect(today.ask).toBe(`stale:${old.id}`)
+
+    const next = chooseHeadline(facts(tomorrow, [old, planned]), tomorrow, today.state)
+    expect([next.lead, ...next.rows].map((fact) => fact?.id)).toContain(next.ask)
+    expect(next.ask).toBe(`triage:${planned.id}`)
+  })
+
+  it('ответили — второго сегодня нет, назавтра спросит о другой', () => {
+    const { state } = chooseHeadline(facts(DAY, [old, planned]), DAY, null)
+    const after = chooseHeadline(facts(DAY, [touched(old), planned]), DAY, state)
+    expect(after.rows.map((fact) => fact.id)).toContain(`triage:${planned.id}`)
+    expect(after.ask).toBeNull()
+    expect(chooseHeadline(facts(tomorrow, [touched(old), planned]), tomorrow, after.state).ask).toBe(
+      `triage:${planned.id}`,
+    )
+  })
+
+  it('«Не сейчас» — неделя тишины, и следующая из списка на её место не встаёт', () => {
+    const entries = [planned, quiet('2026-06-10', { title: 'Сад камней' })]
+    const { ask, state } = chooseHeadline(facts(DAY, entries), DAY, null)
+    expect(ask).toBe(`triage:${planned.id}`)
+
+    let saved: unknown = putOff(state, DAY, `triage:${planned.id}`, true)
+    for (let ago = 1; ago < ASK_LATER_DAYS; ago += 1) {
+      const day = addDays(DAY, ago)
+      const now = chooseHeadline(facts(day, entries), day, saved)
+      expect(now.ask).toBeNull()
+      saved = now.state
+    }
+    const day = addDays(DAY, ASK_LATER_DAYS)
+    expect(chooseHeadline(facts(day, entries), day, saved).ask).toBe(`triage:${planned.id}`)
+  })
+
+  it('«Ещё ждёшь?» крупно не становится, пока есть что сказать', () => {
+    const { lead } = chooseHeadline(facts(DAY, [planned]), DAY, null)
+    expect(lead?.id).not.toBe(`triage:${planned.id}`)
   })
 })
 
@@ -304,12 +464,12 @@ describe('всё вместе', () => {
     expect(leads.filter((id, index) => id === leads[index - 1])).toEqual([])
   })
 
-  it('демо: в день входа крупно — премьера, строками — болезнь и просроченное', () => {
+  it('демо: в день входа крупно — премьера, строками — болезнь, вопрос и просроченное', () => {
     const data = demo(DAY)
     const facts = factsOn(DAY, { ...data, events: data.cycleEvents, entries: data.content })
     const { lead, rows } = chooseHeadline(facts, DAY, null)
     expect(lead?.title).toBe('Завтра выходит «Ночной экспресс»')
-    expect(rows.map((fact) => fact.id.split(':')[0])).toEqual(['series', 'episode', 'cycle'])
+    expect(rows.map((fact) => fact.id.split(':')[0])).toEqual(['series', 'episode', 'triage', 'cycle'])
   })
 })
 

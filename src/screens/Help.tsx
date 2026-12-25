@@ -1,7 +1,7 @@
 import { days, plural, timeSpan } from '../shared/core/dates.ts'
 import { askSpans } from '../shared/core/ask.ts'
 import { THEN_LIMIT } from '../shared/core/feed.ts'
-import { HEADLINE_ROWS, QUIET_DAYS, REST_DAYS } from '../shared/core/headline.ts'
+import { ASK_LATER_DAYS, HEADLINE_ROWS,QUIET_DAYS, REST_DAYS } from '../shared/core/headline.ts'
 import { NEARBY_DAYS, NEARBY_LIMIT } from '../shared/core/nearby.ts'
 import { QUIET_MS, RETRY_MS } from '../shared/core/sync.ts'
 import {
@@ -266,6 +266,13 @@ export function Help() {
           уже есть, и карточка говорит, какая. Это подсказка: второй сезон с тем же оригинальным
           названием — не ошибка. «Вернуть» отменяет последний ответ, «Хватит» возвращает к списку;
           отвеченное уже записано.
+        </p>
+        <p>
+          Садиться за разбор не обязательно: «Сейчас» само спросит «Ещё ждёшь?» о первой записи из него
+          или «Ещё смотришь?» о зависшей в «смотрю». Вопрос один в день; без ответа завтра будет другой,
+          если есть о чём. Ответы пишут то же, что в разборе и в карточке, рядом встаёт «Отменить» — кроме
+          «Жду» и «Смотрю»: они только начинают отсчёт заново. «Не сейчас» — об этом не спросит{' '}
+          {days(ASK_LATER_DAYS)}, и следующая из списка на её место не встанет.
         </p>
         <p>
           В «Итогах» тап по столбику месяца открывает «Записи»
