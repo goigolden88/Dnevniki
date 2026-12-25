@@ -288,6 +288,28 @@ function has(text, needle) {
 async function go(hash) {
   await run(`location.hash = ${JSON.stringify(hash)}`)
   await sleep(700)
+  if (hash === '/') await openToday()
+}
+
+/** Блоки «Сейчас», свёрнутые, пока их не трогали (Р-122): их содержимое уже сказано в «Заголовке». */
+const TODAY_FOLDED = ['Болею сейчас', 'Смотрю сейчас', 'Что посмотреть', 'Выходит', 'Требует внимания']
+
+/** Раскрывает их: сценарии проверяют то, что внутри. Раскрытое устройство помнит. */
+async function openToday() {
+  const opened = await act(`const names = ${JSON.stringify(TODAY_FOLDED)}
+    const closed = [...document.querySelectorAll('.fold__btn[aria-expanded="false"]')]
+      .filter((el) => names.includes(el.textContent.trim()))
+    closed.forEach((el) => el.click())
+    return closed.length`)
+  if (opened > 0) await sleep(400)
+}
+
+/** Меню «⋯» в шапке «Сейчас» (Р-122): открыть и выбрать строку. */
+async function menu(name) {
+  await act(`document.querySelector('.topbar__more')?.click()`)
+  await sleep(300)
+  await act(`startsWith('.topbar__item', ${JSON.stringify(name)})?.click()`)
+  await sleep(700)
 }
 
 /** Разворачивает блок по заголовку, если он свёрнут (Р-55, Р-61). */
@@ -341,10 +363,10 @@ async function askedRemoval(what, press, count) {
   )
 }
 
-/** Все записи хранилища, какими они лежат в базе, без надгробий. */
-function storedAll(store) {
+/** Все записи хранилища, какими они лежат в базе, без надгробий. У демо база своя. */
+function storedAll(store, base = 'dnevniki') {
   return run(`new Promise((resolve, reject) => {
-    const request = indexedDB.open('dnevniki')
+    const request = indexedDB.open(${JSON.stringify(base)})
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
       const all = request.result.transaction(${JSON.stringify(store)}).objectStore(${JSON.stringify(store)}).getAll()
@@ -1617,7 +1639,7 @@ async function scenario() {
   await act(`byText('button', 'Завести')?.click()`)
   await sleep(800)
 
-  // Настройки открываются шестерёнкой, а не вкладкой (Р-43).
+  // Настройки открываются из меню «⋯» (Р-122), а не вкладкой (Р-43).
   await go('/')
 
   // «Что нового» (Р-71). Свежая установка отметила всё прочитанным ещё на
@@ -1685,9 +1707,8 @@ async function scenario() {
     afterNews.replace(/\s+/g, ' ').slice(0, 160),
   )
 
-  // Справка (Р-63): «?» рядом с шестерёнкой, вопросы свёрнуты.
-  await act(`document.querySelector('[aria-label="Справка"]')?.click()`)
-  await sleep(700)
+  // Справка (Р-63) — в меню «⋯» (Р-122), вопросы свёрнуты.
+  await menu('Справка')
   await unfold('Синхронизация между устройствами')
   const help = await screen()
   check(
@@ -1713,12 +1734,11 @@ async function scenario() {
   )
   await go('/')
 
-  await act(`document.querySelector('[aria-label="Настройки"]')?.click()`)
-  await sleep(700)
+  await menu('Настройки')
   // Разделы свёрнуты оглавлением (Р-61): заголовки видны, содержимого нет.
   const settings = await screen()
   check(
-    'настройки открываются шестерёнкой, разделы свёрнуты — Р-43, Р-61',
+    'настройки открываются из меню «⋯», разделы свёрнуты — Р-61, Р-122',
     has(settings, 'О приложении') && has(settings, 'Экспорт и импорт') && !has(settings, 'Версия схемы'),
     settings.replace(/\s+/g, ' ').slice(0, 160),
   )
@@ -3670,7 +3690,7 @@ async function tapScenario() {
   await clock(`new Real(new Real().setHours(23, 59, 57, 0)).getTime() - Real.now()`)
   await go('/')
   const facts = async () => ({
-    head: await run(`document.querySelector('.screen-head p')?.textContent ?? ''`),
+    head: await run(`document.querySelector('.topbar__title .muted')?.textContent ?? ''`),
     item: await act(`return (${card('Проба В')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
     ill: await act(`return (${card('Болезнь В')})?.closest('li').innerText.replace(/\\s+/g, ' ') ?? ''`),
   })
@@ -3717,6 +3737,9 @@ async function demoScenario() {
   await act(`window.confirm = (text) => { localStorage.setItem('smokeEnterAsked', text); return true }; byText('button', 'Открыть демо')?.click()`)
   await sleep(2500)
   check('«Открыть демо» в настройках спрашивает — Я-46 «FamilyCore»', String(await run(`localStorage.getItem('smokeEnterAsked')`)).includes('сотрётся при выходе'))
+
+  await headlineScenario()
+  await menuScenario()
 
   await go('/')
   await unfoldAll()
@@ -3814,6 +3837,153 @@ async function demoScenario() {
 }
 
 /**
+ * «Заголовок» (Р-122) — в демо: там известно, что сегодня верно, а блоков ещё
+ * никто не трогал. Крупно — завтрашняя премьера, и перезагрузка её не меняет;
+ * «Отметить» в строке пишет отметку, второй тап вдогонку её не отменяет,
+ * «Отменить» снимает. Записи демо после себя оставляет как были.
+ */
+async function headlineScenario() {
+  const lead = () => run(`document.querySelector('.headline__lead')?.textContent ?? ''`)
+  // Не `go('/')`: здесь проверяется и то, что блоки свёрнуты.
+  await run(`location.hash = '/'`)
+  await sleep(700)
+  const phrase = await lead()
+  await send('Page.reload')
+  await sleep(2000)
+  const again = await lead()
+  check(
+    '«Сейчас» начинается одной фразой, перезагрузка её не меняет — Р-122',
+    phrase === 'Завтра выходит «Ночной экспресс»' && again === phrase,
+    `«${phrase}», потом «${again}»`,
+  )
+
+  const order = await act(`return [...document.querySelectorAll('#root .headline, #root .fold__btn, #root button')]
+    .map((el) => el.matches('.headline') ? 'Заголовок' : el.textContent.trim())
+    .filter((text, index, all) => all.indexOf(text) === index)`)
+  const folds = () =>
+    act(`return Object.fromEntries([...document.querySelectorAll('.fold__head')].map((head) => [
+      head.querySelector('.fold__btn').textContent.trim(),
+      (head.querySelector('.fold__btn').getAttribute('aria-expanded') === 'false' ? 'свёрнут ' : 'раскрыт ') +
+        (head.querySelector('.fold__summary')?.textContent ?? ''),
+    ]))`)
+  const before = await folds()
+  const at = (name) => order?.indexOf(name) ?? -1
+  check(
+    'прежние блоки под фразой свёрнуты, с числом; «Добавить позицию» — под ними, перед «Тратами» — Р-122',
+    before?.['Болею сейчас'] === 'свёрнут · 1' &&
+      before['Смотрю сейчас'] === 'свёрнут · 2' &&
+      before['Выходит'] === 'свёрнут · 1' &&
+      before['Требует внимания'] === 'свёрнут · 3' &&
+      at('Заголовок') >= 0 &&
+      at('Заголовок') < at('Болею сейчас') &&
+      at('Без срока') < at('Добавить позицию') &&
+      at('В норме') < at('Добавить позицию') &&
+      at('Добавить позицию') + 1 === at('Траты'),
+    `${JSON.stringify(before)}; ${order?.join(', ')}`,
+  )
+
+  const brush = `[...document.querySelectorAll('.headline__row')].find((el) => el.textContent.includes('Зубная щётка'))`
+  const row = () => act(`return ${brush}?.innerText.replace(/\\s+/g, ' ').trim() ?? 'строки нет'`)
+  /** Тапы в одну точку: второй попадает в то, что встало на место кнопки. */
+  const tap = async (label, times = 1) => {
+    await act(`const button = [...(${brush}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`в заголовке нет кнопки «${label}»`)})
+      button.scrollIntoView({ block: 'center' })
+      const box = button.getBoundingClientRect()
+      const press = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.click()
+      press()
+      if (${times} === 1) return true
+      return new Promise((done) => setTimeout(() => { press(); done(true) }, 120))`)
+    await sleep(700)
+  }
+  const item = (await storedAll('items', 'dnevniki-demo'))?.find((each) => each.name === 'Зубная щётка')?.id
+  const marks = async () => (await storedAll('cycleEvents', 'dnevniki-demo')).filter((each) => each.itemId === item).length
+  const [marksBefore, asked] = [await marks(), await row()]
+  await tap('Отметить', 2)
+  const [marksDone, done, during] = [await marks(), await row(), await folds()]
+  await tap('Отменить')
+  const [marksBack, back, after] = [await marks(), await row(), await folds()]
+  check(
+    '«Отметить» в заголовке: двойной тап — одна отметка и «Готово · Отменить», в блоках ниже она уже видна — Р-122',
+    asked === '97 дней Зубная щётка, срок — 90 Отметить' &&
+      done === '97 дней Зубная щётка, срок — 90 Готово Отменить' &&
+      marksDone === marksBefore + 1 &&
+      during?.['Требует внимания'] === 'свёрнут · 2',
+    `«${asked}» → «${done}»; отметок ${marksBefore} → ${marksDone}; «Требует внимания» ${during?.['Требует внимания']}`,
+  )
+  check(
+    '«Отменить» в заголовке — отметки нет, кнопка и блоки как были — Р-122',
+    back === asked && marksBack === marksBefore && JSON.stringify(after) === JSON.stringify(before),
+    `«${back}»; отметок ${marksBack}; ${JSON.stringify(after)}`,
+  )
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const narrow = await act(`const box = (el) => el.getBoundingClientRect()
+    const block = document.querySelector('.headline')
+    return {
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: Math.max(...[...block.querySelectorAll('*')].map((el) => box(el).right)),
+      low: Math.min(...[...block.querySelectorAll('.headline__row, .headline__text, button')].map((el) => box(el).height)),
+    }`)
+  check(
+    '320 px: «Заголовок» без прокрутки вбок, строки и кнопки под палец — Р-122',
+    narrow?.scroll === 0 && narrow.right <= 320 && narrow.low >= 44,
+    JSON.stringify(narrow),
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+}
+
+/** Меню «⋯» (Р-122): три строки; закрывается Escape, тапом мимо и когда Табом ушли дальше. */
+async function menuScenario() {
+  const items = () =>
+    act(`return [...document.querySelectorAll('.topbar__item')].map((el) => el.textContent.trim()).join(', ')`)
+  const open = async () => {
+    await act(`document.querySelector('.topbar__more')?.click()`)
+    await sleep(300)
+    return items()
+  }
+  // Нажатия — настоящие, через браузер: фокус по Табу двигает только он.
+  const key = async (name, code) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code })
+    }
+    await sleep(300)
+  }
+
+  const opened = await open()
+  await key('Escape', 27)
+  const escaped = await items()
+
+  const reopened = await open()
+  const spot = await act(`const { left, top } = document.querySelector('.topbar__title h1').getBoundingClientRect()
+    return { x: left + 5, y: top + 5 }`)
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, ...spot, button: 'left', clickCount: 1 })
+  }
+  await sleep(300)
+  const outside = await items()
+
+  await open()
+  await run(`document.querySelectorAll('.topbar__item')[1].focus()`)
+  await key('Tab', 9)
+  const inside = await items()
+  await key('Tab', 9)
+  const left = await items()
+  check(
+    'меню «⋯»: три строки, закрывается Escape, тапом мимо и когда Табом ушли дальше — Р-122',
+    opened === 'Спросить ИИ, Справка, Настройки' &&
+      escaped === '' &&
+      reopened === opened &&
+      outside === '' &&
+      inside === opened &&
+      left === '',
+    `открыто: ${opened}; Escape: «${escaped}»; мимо: «${outside}»; Таб внутри: «${inside}», дальше: «${left}»`,
+  )
+}
+
+/**
  * «В этот день» (Р-116) — в демо, где есть начатое ровно год и месяц назад:
  * хотя бы один из двух сроков есть в любой день года. Блок последний на
  * «Сейчас», прежнего «Год назад» нет, строка ведёт к самой записи,
@@ -3884,28 +4054,31 @@ async function memoriesScenario() {
 }
 
 /**
- * «Спросить ИИ» (Я-50 «FamilyCore») — в демо, где записи есть: значок
- * в шапке «Сейчас» ведёт на `#/ai`; там оба вопроса, чипы периода и пять
+ * «Спросить ИИ» (Я-50 «FamilyCore») — в демо, где записи есть: строка меню
+ * «⋯» ведёт на `#/ai`; там оба вопроса, чипы периода и пять
  * чипов разделов, «Собираю записи…» сменяется размером текста, «Скопировать»
- * активна. Период и разделы встают под вопрос сами (Р-117). На ширине 320 px значки и «Сейчас» — в одну строку.
+ * активна. Период и разделы встают под вопрос сами (Р-117). На ширине 320 px
+ * «Сейчас», день и «⋯» — в одну строку, других значков в шапке нет (Р-122).
  */
 async function askScenario() {
   await go('/')
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
   await sleep(500)
-  const head = await act(`const row = document.querySelector('.screen-head__row')
-    const parts = [row.querySelector('h1'), ...row.querySelectorAll('.gear')]
+  const head = await act(`const row = document.querySelector('.topbar')
+    const parts = [row.querySelector('h1'), row.querySelector('.topbar__title .muted'), ...row.querySelectorAll('.gear')]
     const tops = parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
     return {
       count: parts.length,
+      day: parts[1].textContent,
       tops,
       right: Math.max(...parts.map((el) => el.getBoundingClientRect().right)),
       width: innerWidth,
       scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }`)
   check(
-    '320 px: «Сейчас» и три значка шапки — в одну строку, без прокрутки вбок — Я-50 «FamilyCore»',
-    head?.count === 4 &&
+    '320 px: «Сейчас», день и одна кнопка «⋯» — в одну строку, без прокрутки вбок — Р-122',
+    head?.count === 3 &&
+      /^[а-я]+, \d{1,2} [а-я]+$/.test(head.day) &&
       Math.max(...head.tops) - Math.min(...head.tops) <= 4 &&
       head.right <= head.width &&
       head.scroll === 0,
@@ -3914,8 +4087,7 @@ async function askScenario() {
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(300)
 
-  await act(`document.querySelector('a[aria-label="Спросить ИИ"]')?.click()`)
-  await sleep(700)
+  await menu('Спросить ИИ')
   const hash = await run('location.hash')
   // Записи собираются из базы — ждём, пока подпись сменится.
   for (let round = 0; round < 10 && has(await screen(), 'Собираю записи'); round++) await sleep(300)
@@ -3927,7 +4099,7 @@ async function askScenario() {
       copy: copy ? !copy.disabled : null,
     }`)
   check(
-    '«Спросить ИИ»: значок ведёт на #/ai, вопросы, период, пять разделов — Я-50 «FamilyCore»',
+    '«Спросить ИИ»: меню ведёт на #/ai, вопросы, период, пять разделов — Я-50 «FamilyCore»',
     hash === '#/ai' &&
       has(ask, 'Здоровье и тренировки') &&
       has(ask, 'Что смотреть дальше') &&

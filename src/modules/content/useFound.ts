@@ -50,3 +50,8 @@ export function startFound(): () => void {
 export function useFound(): Found {
   return useSyncExternalStore(foundDates.subscribe, foundDates.current)
 }
+
+/** Прочитаны ли найденные даты с устройства. */
+export function useFoundRead(): boolean {
+  return useSyncExternalStore(foundDates.subscribe, foundDates.isRead)
+}

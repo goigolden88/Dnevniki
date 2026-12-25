@@ -187,6 +187,8 @@ function readEpisode(value: unknown): Episode | null {
 
 export type FoundDates = {
   current: () => Found
+  /** Прочитано ли известное с устройства. До того пустота — не «дат нет», а «ещё не знаем». */
+  isRead: () => boolean
   subscribe: (listener: () => void) => () => void
   /** Приложение открыли: прочитать известное и спросить о том, о чём пора. */
   open: () => Promise<void>
@@ -212,6 +214,7 @@ export function createFound({
   now?: () => Date
 }): FoundDates {
   let found = NOTHING_FOUND
+  let read = false
   const listeners = new Set<() => void>()
   let queue: Promise<void> = Promise.resolve()
 
@@ -231,7 +234,13 @@ export function createFound({
   }
 
   async function pass(): Promise<void> {
-    show(readFound(await settings.get<unknown>(FOUND_KEY)))
+    try {
+      found = readFound(await settings.get<unknown>(FOUND_KEY))
+    } finally {
+      // Не читается — тоже «прочитано»: ждать дальше нечего, дат нет.
+      read = true
+      show(found)
+    }
     if (demo) return
 
     const tried = new Set<string>()
@@ -258,6 +267,7 @@ export function createFound({
 
   return {
     current: () => found,
+    isRead: () => read,
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)

@@ -352,6 +352,25 @@ describe('обновление', () => {
     return { found, dates, reopen, stored, state }
   }
 
+  it('пока настройки не прочитаны, пустота — не ответ; прочитаны или не читаются — ответ', async () => {
+    const { found } = setup(() => ({ kind: 'ok', value: next }))
+    const seen: boolean[] = []
+    found.subscribe(() => seen.push(found.isRead()))
+    expect(found.isRead()).toBe(false)
+    await found.open()
+    expect(seen[0]).toBe(true)
+
+    const broken = createFound({
+      settings: { get: () => Promise.reject(new Error('нет базы')), set: () => Promise.resolve() },
+      entries: () => Promise.resolve([]),
+      tvmaze: { dates: () => Promise.resolve({ kind: 'down' }), reopen: () => undefined },
+      demo: false,
+    })
+    await broken.open()
+    expect(broken.isRead()).toBe(true)
+    expect(broken.current()).toEqual({})
+  })
+
   it('ответ ложится в настройки устройства, запись не меняется', async () => {
     const { found, stored, state } = setup(() => ({ kind: 'ok', value: next }))
     const before = structuredClone(state.entries)
