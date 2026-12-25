@@ -1,8 +1,8 @@
 import { plural } from '../../shared/core/dates.ts'
 import type { Tag } from '../../app/model.ts'
 import { RenameField } from '../../ui/RenameField.tsx'
-import { metricsOf } from './health.ts'
-import { METRICS } from './labels.ts'
+import { metricMerge, metricsOf } from './health.ts'
+import { metricLabel, METRICS } from './labels.ts'
 import { useHealth, type Health } from './useHealth.ts'
 
 /**
@@ -73,6 +73,8 @@ export function HealthNames() {
                 value={metric}
                 label={`Название метрики «${metric}»`}
                 onCommit={(next) => {
+                  const other = metricMerge(health.measures, metric, next, METRICS)
+                  if (other !== null && !agreesToMerge(metric, metricLabel(other))) return false
                   void health.renameMetric(metric, next)
                   return true
                 }}
@@ -90,6 +92,11 @@ export function HealthNames() {
 
 function sorted(tags: Tag[]): Tag[] {
   return [...tags].sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+}
+
+/** Слияние не отменить: записи потом не разделить. Вопрос один на симптомы, виды и метрики. */
+function agreesToMerge(from: string, to: string): boolean {
+  return window.confirm(`Слить «${from}» с «${to}»? Записи перейдут к «${to}».`)
 }
 
 function TagRow({
@@ -112,9 +119,7 @@ function TagRow({
           const other = siblings.find(
             (each) => each.id !== tag.id && each.name.trim().toLowerCase() === next.toLowerCase(),
           )
-          if (other && !window.confirm(`Слить «${tag.name}» с «${other.name}»? Записи перейдут к «${other.name}».`)) {
-            return false
-          }
+          if (other && !agreesToMerge(tag.name, other.name)) return false
           void health.renameTag(tag.id, next)
           return true
         }}

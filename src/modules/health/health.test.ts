@@ -9,6 +9,7 @@ import {
   episodeStates,
   healthStats,
   illnessInPeriod,
+  metricMerge,
   metricsOf,
   openEpisodes,
   RECENT_LIMIT,
@@ -126,6 +127,26 @@ describe('названия — Р-59', () => {
 
   it('встроенные не переименовываются', () => {
     expect(renameMetricPlan([measure()], 'weight', 'Масса', presets)).toBeNull()
+  })
+
+  it('с кем сольётся своя метрика — та же, куда уйдут измерения, — Р-127', () => {
+    const measures = [
+      measure({ id: 'm1', metric: 'пульс' }),
+      measure({ id: 'm2', metric: 'Сатурация' }),
+      measure({ id: 'm3', metric: 'шаги', deleted: true }),
+    ]
+    for (const [name, target] of [
+      ['сатурация ', 'Сатурация'],
+      ['ВЕС', 'weight'],
+      ['bp', 'bp'],
+    ] as const) {
+      expect(metricMerge(measures, 'пульс', name, presets)).toBe(target)
+      expect(renameMetricPlan(measures, 'пульс', name, presets)?.[0]?.metric).toBe(target)
+    }
+    // Свободное, своё же другим регистром и название удалённой — не слияние.
+    for (const name of ['Пульс покоя', 'Пульс', 'шаги']) {
+      expect(metricMerge(measures, 'пульс', name, presets)).toBeNull()
+    }
   })
 })
 

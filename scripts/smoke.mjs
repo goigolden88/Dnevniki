@@ -228,17 +228,22 @@ function send(method, params = {}) {
   })
   // Переход внутри страницы (сменился только `#…`) загрузки не даёт: у него нет `loaderId`.
   if (method === 'Page.reload') return reply.then((result) => shown(loadsBefore).then(() => result))
-  if (method === 'Page.navigate') return reply.then((result) => (result?.loaderId ? shown(loadsBefore) : Promise.resolve()).then(() => result))
+  if (method === 'Page.navigate') {
+    const blank = params.url === 'about:blank'
+    return reply.then((result) => (result?.loaderId ? shown(loadsBefore, blank) : Promise.resolve()).then(() => result))
+  }
   return reply
 }
 
 /**
  * Ждёт, пока страница загрузится и что-то нарисует, — не дольше 20 с. Паузы
  * после перезагрузки в сценариях остаются: когда части стартуют разом на
- * слабой машине, одной паузы в две секунды может не хватить.
+ * слабой машине, одной паузы в две секунды может не хватить. Пустая страница
+ * (`blank`) ничего не рисует: ей довольно загрузиться.
  */
-async function shown(loadsBefore) {
+async function shown(loadsBefore, blank = false) {
   for (let waited = 0; waited < 20_000; waited += 100) {
+    if (loads > loadsBefore && blank) return
     if (loads > loadsBefore && (await run(`(document.querySelector('#root')?.innerText ?? '').trim() !== ''`))) return
     await sleep(100)
   }
@@ -2219,14 +2224,18 @@ async function offlineScenario() {
     downloadThroughput: -1,
     uploadThroughput: -1,
   })
+  // Через пустую страницу: смена одного `#…` ничего не загружает, и проверять было бы нечего.
+  await run('window.smokeBefore = true')
+  await send('Page.navigate', { url: 'about:blank' })
   await send('Page.navigate', { url: `${APP}#/feed` })
   await sleep(2000)
   const offline = await screen()
+  const fresh = await run('window.smokeBefore === undefined')
   const controlled = await run('navigator.serviceWorker.controller !== null')
   check(
     'без сети приложение открывается из кеша',
-    has(offline, 'Лента') && has(offline, 'Стрижка') && controlled === true,
-    `работник ${controlled ? 'управляет' : 'не управляет'} страницей`,
+    has(offline, 'Лента') && has(offline, 'Стрижка') && fresh === true && controlled === true,
+    `страница ${fresh ? 'загружена заново' : 'прежняя'}, работник ${controlled ? 'управляет' : 'не управляет'} ею; ${offline.replace(/\s+/g, ' ').slice(0, 80)}`,
   )
   await send('Network.emulateNetworkConditions', {
     offline: false,
@@ -3821,6 +3830,237 @@ async function unsavedCyclesScenario() {
 }
 
 /**
+ * «Название кнопки» идёт за записью: уход из нетронутого поля не возвращает
+ * старое, набранное держится и пишется. Своя метрика в занятое имя — вопрос,
+ * отказ оставляет записи и набранное, согласие сливает (Р-127).
+ */
+async function namesScenario() {
+  // Без окна уход с поля сам не случается.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  const at = new Date().toISOString()
+  await restore('names.json', {
+    measures: [
+      { id: 'own-1', updatedAt: at, metric: 'пульс', date: '2026-01-02', value: 60 },
+      { id: 'own-2', updatedAt: at, metric: 'пульс', date: '2026-01-03', value: 62 },
+      { id: 'own-3', updatedAt: at, metric: 'Сатурация', date: '2026-01-02', value: 98 },
+    ],
+  })
+
+  // ─ Быстрая кнопка
+  const field = `document.querySelector('.quick__card:not(.category) .field input')`
+  const shown = () => run(`${field}?.value ?? null`)
+  const label = async () => (await stored('templates', 'id', 'seed-quick'))?.label
+  /** Название меняет другой: в базе новое, а экран узнаёт об этом, только если сказано (`tell`). */
+  const elsewhere = async (text, tell) => {
+    await run(`new Promise((resolve, reject) => {
+      const request = indexedDB.open('dnevniki')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction('templates', 'readwrite')
+        const all = tx.objectStore('templates')
+        all.get('seed-quick').onsuccess = (event) =>
+          all.put({ ...event.target.result, label: ${JSON.stringify(text)}, updatedAt: new Date().toISOString() })
+        tx.oncomplete = () => {
+          request.result.close()
+          if (${tell}) {
+            const channel = new BroadcastChannel('dnevniki:changed')
+            channel.postMessage(['templates'])
+            channel.close()
+          }
+          resolve(true)
+        }
+        tx.onerror = () => reject(tx.error)
+      }
+    })`)
+    await sleep(600)
+  }
+  const visit = async (text) => {
+    await step(`const el = ${field}
+      el.focus()
+      ${text === undefined ? '' : `set(el, ${JSON.stringify(text)})`}`)
+  }
+  const leaveField = () => step(`document.activeElement.blur()`)
+
+  await go('/feed')
+  await go('/settings')
+  await unfold('Быстрые кнопки')
+  const first = await shown()
+  await elsewhere('Поправлено там', false)
+  await visit()
+  await leaveField()
+  const silent = await label()
+  await elsewhere('Поправлено ещё раз', true)
+  const told = await shown()
+  await visit()
+  await leaveField()
+  const untouched = await label()
+  check(
+    'название кнопки поправлено в другом месте: поле показывает новое, уход из него старого не возвращает — Р-127',
+    first !== null && silent === 'Поправлено там' && told === 'Поправлено ещё раз' && untouched === told,
+    `было «${first}»; в базе «${silent}»; в поле «${told}», в базе «${untouched}»`,
+  )
+
+  await visit('Моё название')
+  await elsewhere('Чужое название', true)
+  const held = await shown()
+  await leaveField()
+  const mine = await label()
+  await elsewhere('Чужое позднее', true)
+  const later = await shown()
+  check(
+    'набранное название кнопки держится и пишется по уходу, дальше поле снова идёт за записью — Р-127',
+    held === 'Моё название' && mine === 'Моё название' && later === 'Чужое позднее',
+    `набрано «${held}», в базе «${mine}», потом в поле «${later}»`,
+  )
+  await elsewhere('', true)
+
+  // ─ Своя метрика
+  const metric = `document.querySelector('input[aria-label="Название метрики «пульс»"]')`
+  const kinds = async () =>
+    (await storedAll('measures'))
+      .filter((each) => each.id.startsWith('own-'))
+      .map((each) => `${each.id} ${each.metric}`)
+      .sort()
+      .join(', ')
+  /** Вписать имя и уйти с поля; `ok` — ответ на вопрос. */
+  const rename = async (text, ok) => {
+    await act(`window.smokeConfirm ??= window.confirm
+      window.smokeAsked = null
+      window.confirm = (asked) => { window.smokeAsked = asked; return ${ok} }`)
+    await step(`const el = ${metric}
+      el.focus()
+      set(el, ${JSON.stringify(text)})`)
+    await leaveField()
+    await run('window.confirm = window.smokeConfirm')
+    return {
+      asked: await run('window.smokeAsked'),
+      text: await run(`${metric}?.value ?? null`),
+      note: await run(`${metric}?.parentElement.querySelector('.field__error')?.textContent ?? ''`),
+      records: await kinds(),
+    }
+  }
+  await go('/feed')
+  await go('/settings')
+  await unfold('Категории и названия')
+  await unfold('Здоровье')
+  const before = await kinds()
+  const own = await rename('сатурация', false)
+  const preset = await rename('вес', false)
+  check(
+    'своя метрика в занятое имя, своё или встроенное, — вопрос; отказ — записи прежние, набранное в поле — Р-127',
+    own.asked === 'Слить «пульс» с «Сатурация»? Записи перейдут к «Сатурация».' &&
+      own.text === 'сатурация' &&
+      has(own.note, 'такое название уже есть') &&
+      own.records === before &&
+      preset.asked === 'Слить «пульс» с «Вес»? Записи перейдут к «Вес».' &&
+      preset.text === 'вес' &&
+      preset.records === before,
+    `${JSON.stringify(own)}; ${JSON.stringify(preset)}`,
+  )
+  const merged = await rename('сатурация', true)
+  check(
+    'согласился — измерения перешли к той метрике — Р-127',
+    merged.asked !== null && merged.records === 'own-1 Сатурация, own-2 Сатурация, own-3 Сатурация',
+    JSON.stringify(merged),
+  )
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
+}
+
+/**
+ * Карточка записи с набранной датой или числом серий (Р-127): тап по
+ * названию, «Когда выходит» и «Правка» спрашивают; соседняя чистая и та же
+ * после записи — нет.
+ */
+async function cardScenario() {
+  const at = new Date().toISOString()
+  const base = { type: 'series', start: null, end: null, status: 'planned', score: null, updatedAt: at }
+  const cards = [
+    { id: 'card-1', title: 'Проба карточки', ...base },
+    { id: 'card-2', title: 'Проба соседней', ...base, release: { date: localDay(), weekly: true } },
+  ]
+  await restore('cards.json', { content: cards })
+  const day = `${new Date().getFullYear() + 1}-04-12`
+  const [own, near] = cards.map((each) => each.title)
+  const card = (title) => `[...document.querySelectorAll('.month-group li')]
+    .find((li) => li.querySelector('.cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  const tap = (title, name) =>
+    step(`const place = ${card(title)}
+      const button = [...place.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(name)})
+      button.click()`)
+  const date = `${card(own)}?.querySelector('.release input[type=date]')`
+  const count = `${card(near)}?.querySelector('.release input[inputmode="numeric"]')`
+  const valueOf = (field) => run(`${field}?.value ?? null`)
+  const isOpen = (title) => run(`${card(title)}?.querySelector('.entry__more') !== null`)
+
+  await go('/feed')
+  await go('/content')
+  await click('button.chip', 'к просмотру')
+  await tap(own, own)
+  await tap(own, 'Когда выходит')
+  await step(`set(${date}, '${day}')`)
+
+  // Чистая соседняя: раскрыть, «Когда выходит», свернуть.
+  await tap(near, near)
+  await tap(near, 'Когда выходит')
+  const opened = await isOpen(near)
+  await tap(near, near)
+  const quiet = { opened, asked: await asked(), open: await isOpen(near), date: await valueOf(date) }
+  check(
+    'набрано в одной карточке — соседняя чистая сворачивается без вопроса — Р-127',
+    quiet.opened === true && quiet.asked === false && quiet.open === false && quiet.date === day,
+    JSON.stringify(quiet),
+  )
+
+  const kept = {}
+  for (const name of [own, 'Когда выходит', 'Правка']) {
+    await tap(own, name)
+    const question = await asked()
+    await answer('Остаться')
+    kept[name] = { question, date: await valueOf(date) }
+  }
+  check(
+    'дата набрана: тап по названию, «Когда выходит» и «Правка» спрашивают, «Остаться» — дата на месте — Р-127',
+    Object.values(kept).every((each) => each.question === true && each.date === day),
+    JSON.stringify(kept),
+  )
+
+  await tap(near, near)
+  await step(`set(${count}, '12')`)
+  await tap(near, near)
+  const countAsked = await asked()
+  await answer('Остаться')
+  const countKept = await valueOf(count)
+  await tap(near, 'Записать')
+  await tap(near, near)
+  const countSaved = { asked: await asked(), open: await isOpen(near), count: (await stored('content', 'id', 'card-2'))?.release?.count }
+  check(
+    'число серий набрано — вопрос; записано — карточка сворачивается сразу, хотя в соседней набрано — Р-127',
+    countAsked === true &&
+      countKept === '12' &&
+      countSaved.asked === false &&
+      countSaved.open === false &&
+      countSaved.count === 12,
+    `вопрос ${countAsked}, «${countKept}»; ${JSON.stringify(countSaved)}`,
+  )
+
+  await tap(own, own)
+  await answer('Уйти без сохранения')
+  const closed = { open: await isOpen(own), release: (await stored('content', 'id', 'card-1'))?.release }
+  await tap(own, own)
+  const again = await valueOf(date)
+  await tap(own, own)
+  const clean = { asked: await asked(), open: await isOpen(own) }
+  check(
+    '«Уйти» — карточка свёрнута, дата не записана; дальше чистая сворачивается сразу — Р-127',
+    closed.open === false && closed.release === undefined && again === '' && clean.asked === false && clean.open === false,
+    `${JSON.stringify(closed)}; снова раскрыта «${again}»; ${JSON.stringify(clean)}`,
+  )
+
+  const later = new Date().toISOString()
+  await restore('cards-gone.json', { content: cards.map((each) => ({ ...each, updatedAt: later, deleted: true })) })
+}
+
+/**
  * Один вопрос в день в «Заголовке» (Р-123): зависший сериал и две записи
  * «к просмотру». Вопрос на экране один; «Досмотрел» и «Убрать» отменяются
  * с прежними полями; ответили — второго сегодня нет; после «Жду» разбор
@@ -4994,10 +5234,14 @@ async function dataScreens(file) {
     await go(route)
     await unfoldAll()
     const text = await screen()
+    // Сообщение самого экрана — «Эпизод не найден», — а не слова где угодно: они
+    // есть и в «Что нового», и могут быть в записях.
+    const missing = await act(`return [...document.querySelectorAll('.stub')].map((el) => el.textContent.trim())
+      .find((each) => /не найден/i.test(each)) ?? null`)
     check(
       `${route} — открылся на настоящих данных, всё развёрнуто`,
-      text.trim().length > 0 && !has(text, 'База не открылась') && !has(text, 'не найден'),
-      text.replace(/\s+/g, ' ').slice(0, 80),
+      text.trim().length > 0 && !has(text, 'База не открылась') && missing === null,
+      missing ?? text.replace(/\s+/g, ' ').slice(0, 80),
     )
   }
 }
@@ -5201,10 +5445,10 @@ const PARTS = {
   base: [listen, scenario],
   content: [seedHabits, contentScenario],
   input: [seedWatched, inputScenario],
-  settings: [seedRemoved, settingsScenario],
+  settings: [seedRemoved, settingsScenario, namesScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
   watching: [seedSettled, closedScenario, scoreScenario, suggestScenario],
-  release: [seedWished, releaseScenario, triageScenario, pauseScenario],
+  release: [seedWished, releaseScenario, triageScenario, pauseScenario, cardScenario],
   // Отдельно: ему нужен пустой разбор, а разбор списка оставляет записи, если споткнулся.
   question: [seedWished, questionScenario],
   // Отдельно: ходит по всем формам двух разделов — самый долгий из сценариев.

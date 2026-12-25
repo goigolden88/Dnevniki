@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { today } from '../../shared/core/dates.ts'
+import { UnsavedInside } from '../../shared/ui/useUnsaved.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { useUnsavedHere } from '../../ui/useUnsavedHere.ts'
 import { AfterTap } from './AfterTap.tsx'
 import { isFinished, scoreOf, staleAfter, staleDays } from './content.ts'
 import { entryText, releaseText, staleText, statusLabel } from './labels.ts'
@@ -37,6 +39,9 @@ function actionFor(
  * в перенесённых записях длинные, и держать их развёрнутыми во всём
  * списке значит сделать список нечитаемым.
  *
+ * Набраны и не записаны дата или число серий — тап, который убрал бы их
+ * с экрана (название, «Когда выходит», «Правка»), сперва спрашивает (Р-127).
+ *
  * `closed` и `onClose` даёт только «Смотрю сейчас»: там карточка после
  * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104) и рядом оценок.
  * `rating` — тот же ряд — только «Без оценки» (Р-107). В «Записях» и «Что
@@ -72,6 +77,7 @@ export function EntryCard({
   const [editing, setEditing] = useState(false)
   /** Под ссылками раскрыт ввод «Когда выходит» (Р-109). */
   const [releasing, setReleasing] = useState(false)
+  const { hold, leaveHere } = useUnsavedHere()
   // Список даёт запись по её месту (`content.placed`), показывать надо нынешнюю.
   const entry = content.entryOf(placed.id) ?? placed
   const body = useRef<HTMLDivElement>(null)
@@ -129,7 +135,11 @@ export function EntryCard({
         .join(' ')}
     >
       <div className="cycle__head">
-        <button type="button" className="cycle__name plain-btn" onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="cycle__name plain-btn"
+          onClick={() => leaveHere(() => setOpen(!open))}
+        >
           {entry.title}
         </button>
         {/* «Смотрю» стоят только в блоке «Смотрю сейчас» — метка там лишняя (Р-73).
@@ -235,12 +245,12 @@ export function EntryCard({
                 type="button"
                 className="link-btn"
                 aria-expanded={releasing}
-                onClick={() => setReleasing(!releasing)}
+                onClick={() => leaveHere(() => setReleasing(!releasing))}
               >
                 Когда выходит
               </button>
             )}
-            <button type="button" className="link-btn" onClick={() => setEditing(true)}>
+            <button type="button" className="link-btn" onClick={() => leaveHere(() => setEditing(true))}>
               Правка
             </button>
             <button
@@ -257,10 +267,12 @@ export function EntryCard({
 
           {releasing && canFind(entry) && <FindDate entry={entry} content={content} state={release} />}
           {releasing && awaitsRelease(entry) && (
-            <ReleaseForm
-              entry={entry}
-              onSave={(next) => content.setRelease(entry.id, next)}
-            />
+            <UnsavedInside value={hold}>
+              <ReleaseForm
+                entry={entry}
+                onSave={(next) => content.setRelease(entry.id, next)}
+              />
+            </UnsavedInside>
           )}
         </div>
       )}
