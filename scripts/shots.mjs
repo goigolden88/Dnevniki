@@ -384,7 +384,53 @@ const SCREENS = [
        typed.forEach((el) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))`,
     ],
   },
+  // Запись удалили в другом окне, пока её правят (Р-128). Удалённое из демо-базы
+  // не возвращается — поэтому последними.
+  {
+    name: 'gone-measure',
+    route: '/health',
+    steps: [
+      `document.querySelector('tr.tap').click()`,
+      `set(document.querySelector('.stats form textarea'), 'после отпуска')`,
+      removedElsewhere('measures', `each.metric === 'weight' && each.value === 77.3`),
+      `press('Сохранить', document.querySelector('.stats form'))`,
+    ],
+    expected: 'form [role="alert"] .btn',
+  },
+  {
+    name: 'gone-item',
+    from: '/',
+    link: '#/cycle/',
+    steps: [
+      `set(section('Позиция').querySelector('input'), 'Новое название')`,
+      removedElsewhere('items', `location.hash.endsWith(each.id)`),
+      `press('Сохранить', section('Позиция'))`,
+    ],
+    expected: 'form [role="alert"] .btn',
+  },
 ]
+
+/** Шаг: другое окно удалило запись — надгробие в базе и весть по каналу ядра (Я-66). */
+function removedElsewhere(store, which) {
+  return `return new Promise((done, fail) => {
+    const request = indexedDB.open('dnevniki-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const base = request.result
+      const tx = base.transaction('${store}', 'readwrite')
+      const rows = tx.objectStore('${store}')
+      rows.getAll().onsuccess = ({ target }) =>
+        target.result.filter((each) => ${which}).forEach((each) => rows.put({ ...each, deleted: true }))
+      tx.oncomplete = () => {
+        base.close()
+        const channel = new BroadcastChannel('dnevniki-demo:changed')
+        channel.postMessage(['${store}'])
+        channel.close()
+        done()
+      }
+    }
+  })`
+}
 
 /** Шаги: завести в «к просмотру» сериал с 7 декабря по понедельникам. */
 function season(title, count) {
@@ -676,14 +722,15 @@ function measure(width) {
   // числа ряда оценок (Р-107), чипы и кнопки «Что посмотреть» (Р-108), ссылки
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
   // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117),
-  // всё, что в «Отложить» (Р-118), строки «Заголовка» и меню «⋯» (Р-122).
+  // всё, что в «Отложить» (Р-118), строки «Заголовка» и меню «⋯» (Р-122),
+  // ответ об удалённой записи (Р-128).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
     '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
     '.pause button, .pause input, .pause__links button, ' +
-    '.headline button, .headline__text, .topbar__more, .topbar__item'
+    '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height

@@ -69,7 +69,9 @@ export function ContentScreen() {
 
   const shown = watchingWith(content.placed, closed)
   const rate = unratedWith(content.placed, rated, closed)
-  const focus = focusId === null ? null : content.entryOf(focusId)
+  // Удалили её в другом окне, а «Правка» открыта — она ещё цель: «Записи»
+  // завелись бы заново, и набранное пропало (Р-128).
+  const focus = content.entryOf(focusId ?? '') ?? content.placed.find((entry) => entry.id === focusId) ?? null
 
   return (
     <>

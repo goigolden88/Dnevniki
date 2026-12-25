@@ -6,6 +6,7 @@ import {
   changeText,
   measureText,
   METRICS,
+  measureFieldNames,
   metricLabel,
   metricUnit,
   NOTES,
@@ -15,8 +16,11 @@ import {
 import { Chart } from './Chart.tsx'
 import { ScrollRow } from './ScrollRow.tsx'
 import { useRowEdit, useTellRow } from './useRowEdit.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
+import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
@@ -43,8 +47,11 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
   const [metric, setMetric] = useState<string>(focus?.metric ?? all[0] ?? 'weight')
   const [naming, setNaming] = useState(false)
   const [newName, setNewName] = useState('')
-  /** Какая из последних записей открыта на правку. */
-  const [editing, setEditing] = useState<string | null>(focus?.id ?? null)
+  /**
+   * Какая из последних записей открыта на правку — сама запись, какой её открыли,
+   * а не номер: удалят её в другом окне — строка с набранным останется (Р-128).
+   */
+  const [editing, setEditing] = useState<Measure | null>(focus)
   /** Цель перехода, пока её правка не закрыта: к ней прокрутить, ради неё развернуть блок. */
   const [target, setTarget] = useState<string | null>(focus?.id ?? null)
   // Только что выбранная своя метрика ещё без единого значения — в ряду
@@ -74,7 +81,8 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
   const row = series(health.measures, metric)
   const { recent, apart } = recentWithFocus(
     health.measures.filter((measure) => measure.metric === metric),
-    focus?.id ?? null,
+    focusId,
+    editing?.metric === metric ? editing : null,
   )
 
   function done() {
@@ -84,7 +92,7 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
 
   function rows(list: readonly Measure[]) {
     return list.map((measure) =>
-      measure.id === editing ? (
+      measure.id === editing?.id ? (
         <ScrollRow key={measure.id} scroll={measure.id === target}>
           <td colSpan={3}>
             <MeasureForm
@@ -99,7 +107,7 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
       ) : (
         // Тап по записи — правка, как у тренировки и эпизода.
         <Fragment key={measure.id}>
-          <tr className="tap" onClick={() => leaveRow(() => setEditing(measure.id))}>
+          <tr className="tap" onClick={() => leaveRow(() => setEditing(measure))}>
             <td>{formatDateLoose(measure.date)}</td>
             <td className="num">{measureText(measure.metric, measure.value, measure.value2)}</td>
             <td className="num">
@@ -119,7 +127,7 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
           </tr>
           {/* Заметка правится — значит, должна быть видна. */}
           {measure.note && (
-            <tr className="tap" onClick={() => leaveRow(() => setEditing(measure.id))}>
+            <tr className="tap" onClick={() => leaveRow(() => setEditing(measure))}>
               <td colSpan={3} className="muted">
                 {measure.note}
               </td>
@@ -219,6 +227,42 @@ function isPreset(metric: string): boolean {
   return METRICS.some((each) => each.key === metric)
 }
 
+/** Поля формы, как они набраны. */
+type Typed = { date: string; value: string; second: string; note: string }
+
+/**
+ * Числа из полей. Нетронутое не проверяется и остаётся, как в записи: кривая
+ * дата или число из старого файла не запирают правку заметки.
+ */
+function readTyped({ date, value, second }: Typed, opened: Measure | undefined, paired: boolean) {
+  return {
+    first: opened && value === text(opened.value) ? opened.value : parseNumber(value),
+    other: !paired
+      ? null
+      : second === text(opened?.value2)
+        ? (opened?.value2 ?? null)
+        : parseNumber(second),
+    badDate: !isDateStr(date) && date !== opened?.date,
+  }
+}
+
+/** Измерение из полей; null — что-то в них не понято. */
+function draftFrom(
+  metric: string,
+  typed: Typed,
+  { first, other, badDate }: ReturnType<typeof readTyped>,
+): MeasureDraft | null {
+  if (first === null || first === 'bad' || other === 'bad' || badDate) return null
+  const note = typed.note.trim()
+  return {
+    metric,
+    date: typed.date,
+    value: first,
+    ...(other === null ? {} : { value2: other }),
+    ...(note ? { note } : {}),
+  }
+}
+
 /**
  * У давления два числа, у остальных одно. Форма это знает, модель — нет.
  *
@@ -240,24 +284,31 @@ function MeasureForm({
   /** Правка: набрано ли в ней — списку, который её закроет. */
   onDirty?: (dirty: boolean) => void
 }) {
-  /** Запись, какой её открыли: по ней видно, что человек менял. */
-  const [was] = useState(measure)
-  const [date, setDate] = useState(was?.date ?? today())
-  const [value, setValue] = useState(text(was?.value))
-  const [second, setSecond] = useState(text(was?.value2))
-  const [note, setNote] = useState(was?.note ?? '')
+  /** Запись, какой её открыли: по ней видно, что человек менял (Р-128). */
+  const [opened, setOpened] = useState(measure)
   /**
    * С чего начали: у правки — запись, у ввода — пустые поля и дата последней
    * записи отсюда. Ввод остаётся на экране: записал за вчера — вчера в поле
    * и осталось, и это не набранное.
    */
-  const [startDate, setStartDate] = useState(date)
-  const dirty = differs(
-    { date: startDate, value: text(was?.value), second: text(was?.value2), note: was?.note },
-    { date, value, second, note },
-  )
+  const [start, setStart] = useState<Typed>(() => ({
+    date: opened?.date ?? today(),
+    value: text(opened?.value),
+    second: text(opened?.value2),
+    note: opened?.note ?? '',
+  }))
+  const [date, setDate] = useState(start.date)
+  const [value, setValue] = useState(start.value)
+  const [second, setSecond] = useState(start.second)
+  const [note, setNote] = useState(start.note)
+  const typed: Typed = { date, value, second, note }
+  const dirty = differs(start, typed)
   useUnsaved(dirty)
   useTellRow(dirty, onDirty)
+  const { busy, once } = useOnce()
+  const [failure, setFailure] = useState('')
+  /** Ответ на «Сохранить», когда запись тем временем изменили или удалили. */
+  const [result, setResult] = useState<Edited<Measure> | null>(null)
   /**
    * Нажимали «Записать» с непонятым вводом: замечания видны, пока он не
    * поправлен. Помнится метрика — под соседней им делать нечего.
@@ -267,42 +318,53 @@ function MeasureForm({
   // Своя метрика пары не имеет: у неё в списке нет записи вовсе.
   const paired = typeof METRICS.find((each) => each.key === metric)?.second === 'string'
 
-  // Нетронутое не проверяется и остаётся, как в записи: кривая дата или
-  // число из старого файла не запирают правку заметки.
-  const first = was && value === text(was.value) ? was.value : parseNumber(value)
-  const other = !paired
-    ? null
-    : second === text(was?.value2)
-      ? (was?.value2 ?? null)
-      : parseNumber(second)
-  const badDate = !isDateStr(date) && date !== was?.date
+  const read = readTyped(typed, opened, paired)
+  const { first, other, badDate } = read
   const noted = checked === metric
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (first === null || first === 'bad' || other === 'bad' || badDate) {
-      setChecked(metric)
-      return
-    }
-    setChecked(null)
+    const draft = draftFrom(metric, typed, read)
+    setChecked(draft === null ? metric : null)
+    if (draft === null) return
 
-    const draft: MeasureDraft = {
-      metric,
-      date,
-      value: first,
-      ...(other === null ? {} : { value2: other }),
-      ...(note.trim() ? { note: note.trim() } : {}),
-    }
-
-    if (measure) {
-      void health.updateMeasure(measure.id, draft)
-      onDone?.()
+    if (opened) {
+      save(opened, draft, false)
       return
     }
     void health.addMeasure(draft)
-    setStartDate(date)
+    setStart({ ...start, date })
     setValue('')
     setSecond('')
+  }
+
+  /**
+   * Правка закрывается после записи, а не до неё; сбой оставляет её открытой
+   * с введённым и строкой под ней. `revive` — человек ответил «вернуть».
+   */
+  function save(from: Measure, draft: MeasureDraft, revive: boolean) {
+    void once(async () => {
+      setFailure('')
+      setResult(null)
+      try {
+        const untouched = draftFrom(metric, start, readTyped(start, from, paired)) ?? undefined
+        const answer = await health.updateMeasure({ opened: from, draft, untouched, revive })
+        if (answer.kind === 'saved') return onDone?.()
+        if (answer.kind === 'over') {
+          setOpened(answer.opened)
+          setStart(typed)
+        }
+        setResult(answer)
+      } catch (error) {
+        setFailure(notSaved(error))
+      }
+    })
+  }
+
+  function revive() {
+    const draft = draftFrom(metric, typed, read)
+    setChecked(draft === null ? metric : null)
+    if (opened && draft) save(opened, draft, true)
   }
 
   const fields = (
@@ -337,7 +399,7 @@ function MeasureForm({
     </>
   )
 
-  if (!measure) {
+  if (!opened) {
     return (
       <form className="row row--wrap" onSubmit={submit}>
         {fields}
@@ -365,10 +427,22 @@ function MeasureForm({
         <button type="button" className="btn" onClick={onDone}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           Сохранить
         </button>
       </div>
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
+      {/* «Понятно» закрывает, только если после ответа ничего не дописали. */}
+      <EditedNote
+        result={result}
+        names={measureFieldNames(paired)}
+        onRevive={revive}
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone?.())}
+      />
     </form>
   )
 }

@@ -35,9 +35,10 @@ export function EntryEdit({
       }}
       submitLabel="Сохранить"
       onCancel={onClose}
-      onSubmit={async (_, changed) => {
-        await content.updateEntry(entry.id, changed)
-        onClose()
+      onSubmit={async (_, changed, revive) => {
+        const result = await content.updateEntry(entry.id, changed, revive)
+        if (result.kind === 'saved') onClose()
+        return result
       }}
       onOpen={(id) => {
         onLeave()

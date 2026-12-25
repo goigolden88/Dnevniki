@@ -7,7 +7,8 @@
  */
 
 import { days, formatDate, formatDateLoose, plural } from '../../shared/core/dates.ts'
-import type { Episode, Tag } from '../../app/model.ts'
+import type { FieldNames } from '../../shared/ui/edited.ts'
+import type { Episode, Measure, Session, Tag } from '../../app/model.ts'
 import type { EpisodeState, HealthStats } from './health.ts'
 
 /** Метрики, которые предлагаются в форме. Поле в модели — свободная строка. */
@@ -81,6 +82,21 @@ export const NOTES = {
   km: 'Километры — число, например 7,5. Не мерил — оставь пустым',
   endBeforeStart: 'Окончание раньше начала — поправь одну из дат',
 } as const
+
+/** Как назвать поле измерения, поправленное и здесь, и в другом окне (Р-128). `paired` — давление. */
+export function measureFieldNames(paired: boolean): FieldNames<Measure> {
+  const value = paired ? 'давление' : 'значение'
+  return { date: 'дата', value, value2: value, note: 'заметка' }
+}
+
+/** То же у тренировки. */
+export const SESSION_FIELD_NAMES: FieldNames<Session> = {
+  activity: 'вид',
+  date: 'дата',
+  durationMin: 'минуты',
+  distanceKm: 'километры',
+  note: 'заметка',
+}
 
 /** Число из поля ввода, запятая или точка. Пусто — null, непонятое — 'bad'. */
 export function parseNumber(text: string): number | null | 'bad' {

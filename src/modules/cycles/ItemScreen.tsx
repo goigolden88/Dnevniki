@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   daysBetween,
@@ -9,16 +9,19 @@ import {
   today,
   type DateStr,
 } from '../../shared/core/dates.ts'
-import type { CycleEvent } from '../../app/model.ts'
+import type { CycleEvent, CycleItem } from '../../app/model.ts'
+import type { Edited } from '../../shared/core/edited.ts'
+import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { changedFields } from '../../ui/edits.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
-import { DATE_NOTE } from '../../ui/notes.ts'
+import { DATE_NOTE, GONE_NOTE } from '../../ui/notes.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
+import { useKept } from '../../ui/useKept.ts'
 import type { CycleState, MarkAction } from './cycles.ts'
 import { knownGroups, lastPrice, MIN_INTERVALS, spent } from './cycles.ts'
 import { CategoryField, GroupField } from './CategoryField.tsx'
@@ -38,23 +41,24 @@ import {
   spentText,
   statusText,
 } from './labels.ts'
-import { useCycles, type ItemDraft, type MoveResult } from './useCycles.ts'
+import { useCycles, type Cycles, type ItemDraft, type MoveResult } from './useCycles.ts'
 
 /** Позиция целиком: состояние, история, разброс, правка. */
 export function ItemScreen() {
   const { id = '' } = useParams()
   const cycles = useCycles()
+  const { shown: state, gone, onDirty } = useKept(id, cycles.stateOf(id))
 
   if (cycles.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (cycles.status === 'failed') return <p className="error">База не открылась: {cycles.error}</p>
 
-  const state = cycles.stateOf(id)
   if (!state) {
     // Удалённая позиция, от которой остались отметки (Р-74): сюда ведёт тап
     // по такой отметке в ленте, и здесь же их можно убрать.
     const orphans = cycles.marksOf(id)
     return (
       <>
+        {cycles.error && <p className="error">Не сохранилось: {cycles.error}</p>}
         <p className="stub">
           {orphans.length === 0
             ? 'Позиция не найдена. Возможно, удалена.'
@@ -81,7 +85,6 @@ export function ItemScreen() {
   }
 
   const marks = cycles.marksOf(id)
-  const markedToday = state.daysSince === 0
 
   return (
     <>
@@ -101,6 +104,53 @@ export function ItemScreen() {
 
       {cycles.error && <p className="error">Не сохранилось: {cycles.error}</p>}
 
+      {/* Удалили в другом окне, а в форме набрано (Р-128): отмечать и откладывать
+          уже нечего, остаётся одна форма. */}
+      {gone ? (
+        <p className="stub block">Позиция удалена. Набранное в форме — на месте.</p>
+      ) : (
+        <ItemBody id={id} cycles={cycles} state={state} marks={marks} />
+      )}
+
+      <ItemForm
+        key={id}
+        draft={{
+          name: state.item.name,
+          cat: state.item.cat,
+          intervalDays: state.item.intervalDays,
+          group: state.item.group ?? '',
+        }}
+        groups={knownGroups(cycles.items)}
+        categories={cycles.catNames}
+        archived={state.item.archived === true}
+        gone={gone}
+        onSave={(changed, revive) => cycles.updateItem(id, changed, revive)}
+        onArchive={(on) => cycles.patchItem(id, { archived: on })}
+        onRemove={(withMarks) => cycles.removeItem(id, withMarks)}
+        onDirty={onDirty}
+        name={state.item.name}
+        marks={marks.length}
+      />
+    </>
+  )
+}
+
+/** Всё, что на экране позиции выше формы: состояние, разброс, история, быстрая кнопка. */
+function ItemBody({
+  id,
+  cycles,
+  state,
+  marks,
+}: {
+  id: string
+  cycles: Cycles
+  state: CycleState
+  marks: CycleEvent[]
+}) {
+  const markedToday = state.daysSince === 0
+
+  return (
+    <>
       <section className={`block cycle cycle--${state.status}`}>
         <div className="bar" aria-hidden="true">
           <span className="bar__fill" style={{ width: `${barPercent(state)}%` }} />
@@ -124,7 +174,7 @@ export function ItemScreen() {
         <Pause
           key={id}
           state={state}
-          onPause={(until) => cycles.updateItem(id, { pausedUntil: until })}
+          onPause={(until) => cycles.pauseItem(id, until)}
           onReturn={() => cycles.patchItem(id, { pausedUntil: null })}
         />
       </section>
@@ -175,24 +225,6 @@ export function ItemScreen() {
         onUpdate={cycles.updateTemplate}
         onRemove={cycles.removeTemplate}
       />
-
-      <ItemForm
-        key={id}
-        draft={{
-          name: state.item.name,
-          cat: state.item.cat,
-          intervalDays: state.item.intervalDays,
-          group: state.item.group ?? '',
-        }}
-        groups={knownGroups(cycles.items)}
-        categories={cycles.catNames}
-        archived={state.item.archived === true}
-        onSave={(changed) => cycles.updateItem(id, changed)}
-        onArchive={(on) => cycles.patchItem(id, { archived: on })}
-        onRemove={(withMarks) => cycles.removeItem(id, withMarks)}
-        name={state.item.name}
-        marks={marks.length}
-      />
     </>
   )
 }
@@ -230,15 +262,15 @@ function Divergence({
 }
 
 /** Строка «Истории» говорит списку, набрано ли в ней незаписанное. */
-type TellStarted = (id: string, dirty: boolean) => void
+type TellStarted = (mark: CycleEvent, dirty: boolean) => void
 
 /** Правка в строке: ядру — ради «Назад», списку — ради тапа по дате, который её закроет. */
-function useStarted(id: string, dirty: boolean, tell: TellStarted): void {
+function useStarted(mark: CycleEvent, dirty: boolean, tell: TellStarted): void {
   useUnsaved(dirty)
   useEffect(() => {
-    tell(id, dirty)
-    return () => tell(id, false)
-  }, [id, dirty, tell])
+    tell(mark, dirty)
+    return () => tell(mark, false)
+  }, [mark, dirty, tell])
 }
 
 /**
@@ -263,27 +295,38 @@ function History({
   onSetPrice: (id: string, price: number | null) => Promise<void>
   onSetDate: (id: string, date: DateStr) => Promise<MoveResult>
 }) {
-  /** Чья дата открыта на правку. */
-  const [dating, setDating] = useState<string | null>(null)
+  /** Чья дата открыта на правку — отметка, какой её открыли. */
+  const [dating, setDating] = useState<CycleEvent | null>(null)
   /** Отметки, у которых набрана и не записана дата или цена. */
-  const started = useRef(new Set<string>())
-  const onStarted = useCallback<TellStarted>((id, dirty) => {
-    if (dirty) started.current.add(id)
-    else started.current.delete(id)
+  const [started, setStarted] = useState<ReadonlyMap<string, CycleEvent>>(new Map())
+  const onStarted = useCallback<TellStarted>((mark, dirty) => {
+    setStarted((all) => {
+      if (!dirty && !all.has(mark.id)) return all
+      const next = new Map(all)
+      if (dirty) next.set(mark.id, mark)
+      else next.delete(mark.id)
+      return next
+    })
   }, [])
+
+  // Удалённая в другом окне отметка стоит, пока в её строке набрано или открыта
+  // дата (Р-128): уйди строка — ушло бы и набранное, без слова.
+  const kept = new Map([...started, ...(dating ? [[dating.id, dating] as const] : [])])
+  for (const { id } of marks) kept.delete(id)
+  const rows = [...marks, ...kept.values()].sort((a, b) => b.date.localeCompare(a.date))
 
   /**
    * Поле даты встаёт на место строки: закроются начатая дата другой отметки
    * и цена этой. Набрано в них — сперва вопрос; о набранном в других полях
    * экрана спрашивать незачем, они остаются.
    */
-  function openDate(id: string) {
-    const closing = started.current.has(id) || (dating !== null && started.current.has(dating))
-    if (closing) askToLeave(() => setDating(id))
-    else setDating(id)
+  function openDate(mark: CycleEvent) {
+    const closing = started.has(mark.id) || (dating !== null && started.has(dating.id))
+    if (closing) askToLeave(() => setDating(mark))
+    else setDating(mark)
   }
 
-  if (marks.length === 0) {
+  if (rows.length === 0) {
     return (
       <section className="block">
         <h2>История</h2>
@@ -299,15 +342,15 @@ function History({
       <h2>История</h2>
       <table className="stats">
         <tbody>
-          {marks.map((mark, index) => {
-            const older = marks[index + 1]
+          {rows.map((mark, index) => {
+            const older = rows[index + 1]
             // Старая неточная дата промежутка не даёт, но строку не роняет:
             // до неё надо добраться, чтобы поправить.
             const gap =
               older && isDateStr(older.date) && isDateStr(mark.date)
                 ? daysBetween(older.date, mark.date)
                 : null
-            if (mark.id === dating) {
+            if (mark.id === dating?.id) {
               return (
                 <tr key={mark.id}>
                   <td colSpan={4}>
@@ -327,7 +370,7 @@ function History({
                   <button
                     type="button"
                     className="link-btn"
-                    onClick={() => openDate(mark.id)}
+                    onClick={() => openDate(mark)}
                     aria-label={`Дата отметки ${formatDateLoose(mark.date)}`}
                   >
                     {formatDateLoose(mark.date)}
@@ -378,11 +421,16 @@ function PriceCell({
 }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
+  /**
+   * С чем поле открылось. Сравнивать с ним, а не с ценой, какая сейчас: её могли
+   * поправить в другом окне, и нетронутое поле вернуло бы прежнюю (Р-128).
+   */
+  const [opened, setOpened] = useState('')
   /** Уходили с поля с непонятым вводом: замечание видно, пока он не поправлен. */
   const [checked, setChecked] = useState(false)
 
   const written = mark.price === undefined ? '' : String(mark.price)
-  useStarted(mark.id, editing && differs(written, text), onStarted)
+  useStarted(mark, editing && differs(opened, text), onStarted)
 
   const parsed = parsePrice(text)
   const bad = parsed === null && text.trim() !== ''
@@ -394,6 +442,7 @@ function PriceCell({
         className={mark.price === undefined ? 'link-btn muted' : 'link-btn'}
         onClick={() => {
           setText(written)
+          setOpened(written)
           setChecked(false)
           setEditing(true)
         }}
@@ -410,7 +459,7 @@ function PriceCell({
     setChecked(bad)
     if (bad) return
     setEditing(false)
-    if (parsed === (mark.price ?? null)) return
+    if (parsed === parsePrice(opened)) return
     void onSet(mark.id, parsed)
   }
 
@@ -456,11 +505,16 @@ function DateForm({
   onDone: () => void
   onStarted: TellStarted
 }) {
-  /** Неточная дата в поле не встаёт: с пустым оно и открылось. */
-  const written = isDateStr(mark.date) ? mark.date : ''
+  /**
+   * С чем поле открылось — не с датой, какая сейчас: её могли перенести в другом
+   * окне (Р-128). Неточная дата в поле не встаёт: с пустым оно и открылось.
+   */
+  const [written] = useState(isDateStr(mark.date) ? mark.date : '')
   const [date, setDate] = useState(written)
   const [taken, setTaken] = useState<string | null>(null)
-  useStarted(mark.id, differs(written, date), onStarted)
+  /** Отметку удалили в другом окне: дату писать не во что. */
+  const [gone, setGone] = useState(false)
+  useStarted(mark, differs(written, date), onStarted)
 
   /** Другая дата — прежнее «занято» к ней уже не относится. */
   function pick(day: string) {
@@ -470,12 +524,13 @@ function DateForm({
 
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
-    if (!isDateStr(date) || date === mark.date) {
+    if (!isDateStr(date) || date === written) {
       onDone()
       return
     }
     void onSet(mark.id, date).then((result) => {
       if (result === 'taken') setTaken(date)
+      else if (result === 'gone') setGone(true)
       else onDone()
     })
   }
@@ -503,6 +558,11 @@ function DateForm({
         <p className="error">
           На {formatDateLoose(taken)} у позиции уже есть отметка — дата не изменилась. Две
           отметки в один день не ставятся.
+        </p>
+      )}
+      {gone && (
+        <p className="error" role="alert">
+          Не сохранилось: {GONE_NOTE}. Поставить её заново — «Отметка задним числом» ниже.
         </p>
       )}
     </form>
@@ -623,28 +683,42 @@ function ItemForm({
   marks,
   groups,
   categories,
+  gone,
   onSave,
   onArchive,
   onRemove,
+  onDirty,
 }: {
   draft: ItemFields
   archived: boolean
+  /** Позицию удалили в другом окне: форма стоит ради набранного. */
+  gone: boolean
   name: string
   /** Сколько у позиции живых отметок: от этого зависит, о чём спросить при удалении. */
   marks: number
   groups: string[]
   categories: string[]
-  onSave: (changed: Partial<ItemFields>) => Promise<void>
+  /** `revive` — человек ответил «вернуть» об удалённой. */
+  onSave: (changed: Partial<ItemFields>, revive: boolean) => Promise<Edited<CycleItem>>
   onArchive: (on: boolean) => Promise<void>
   onRemove: (withMarks: boolean) => Promise<void>
+  /** Набрано ли в форме — экрану, который её держит. */
+  onDirty: (dirty: boolean) => void
 }) {
   const navigate = useNavigate()
   const [asking, setAsking] = useState(false)
   const record = { ...draft, intervalDays: draft.intervalDays === null ? '' : String(draft.intervalDays) }
-  const { form, touched, edit, saved } = useEdits(record)
-  useUnsaved(differs(record, form))
+  const { form, touched, edit, saved, forget } = useEdits(record)
+  const dirty = differs(record, form)
+  useUnsaved(dirty)
+  useEffect(() => {
+    onDirty(dirty)
+    return () => onDirty(false)
+  }, [dirty, onDirty])
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
+  /** Ответ на «Сохранить», когда позицию тем временем удалили. */
+  const [result, setResult] = useState<Edited<CycleItem> | null>(null)
   const [checked, setChecked] = useState(false)
 
   // Нетронутый интервал не проверяется: дробный из старой записи не должен
@@ -655,6 +729,10 @@ function ItemForm({
   /** Одна запись за раз, сбой оставляет набранное и строку под формой (Я-49 ядра). */
   function submit(formEvent: FormEvent) {
     formEvent.preventDefault()
+    save(false)
+  }
+
+  function save(revive: boolean) {
     setChecked(badInterval)
     if (badInterval) return
 
@@ -670,9 +748,11 @@ function ItemForm({
     const changed = changedFields(draft, after, touched)
     void once(async () => {
       setFailure('')
+      setResult(null)
       try {
-        await onSave(changed)
-        saved()
+        const answer = await onSave(changed, revive)
+        setResult(answer)
+        if (answer.kind !== 'gone') saved()
       } catch (error) {
         setFailure(notSaved(error))
       }
@@ -735,16 +815,27 @@ function ItemForm({
             {failure}
           </p>
         )}
+        <EditedNote
+          result={result}
+          names={{}}
+          onRevive={() => save(true)}
+          onClose={() => {
+            if (result?.kind === 'gone') forget()
+            setResult(null)
+          }}
+        />
       </form>
 
-      <div className="row row--end">
-        <button type="button" className="btn" onClick={() => void onArchive(!archived)}>
-          {archived ? 'Вернуть из архива' : 'В архив'}
-        </button>
-        <button type="button" className="btn btn--danger" onClick={ask}>
-          Удалить
-        </button>
-      </div>
+      {!gone && (
+        <div className="row row--end">
+          <button type="button" className="btn" onClick={() => void onArchive(!archived)}>
+            {archived ? 'Вернуть из архива' : 'В архив'}
+          </button>
+          <button type="button" className="btn btn--danger" onClick={ask}>
+            Удалить
+          </button>
+        </div>
+      )}
 
       {/* Отметки — по выбору (Р-74): пробную позицию убирают целиком,
           а у настоящей прошлое в ленте стоит сохранить. */}

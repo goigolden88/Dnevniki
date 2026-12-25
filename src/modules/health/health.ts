@@ -648,14 +648,24 @@ export const RECENT_LIMIT = 10
  * она откроется на своём месте. Старше — `apart`, её показывают над
  * списком: иначе к ней не попасть вовсе. Цели нет среди `rows` (удалена,
  * другая метрика) — тоже пуст.
+ *
+ * `opened` — запись с открытой правкой, какой её открыли. Она стоит на прежнем
+ * месте, даже если в другом окне её передвинули, удалили или вытеснили новыми
+ * (Р-128): уйди строка — ушло бы и набранное в ней.
  */
 export function recentWithFocus<T extends { id: string; date: string }>(
   rows: readonly T[],
   focusId: string | null,
+  opened: T | null = null,
 ): { recent: T[]; apart: T | null } {
-  const recent = [...rows].sort((a, b) => b.date.localeCompare(a.date)).slice(0, RECENT_LIMIT)
-  if (focusId === null || recent.some((row) => row.id === focusId)) return { recent, apart: null }
-  return { recent, apart: rows.find((row) => row.id === focusId) ?? null }
+  const all = rows.map((row) => (row.id === opened?.id ? opened : row))
+  if (opened !== null && !all.includes(opened)) all.push(opened)
+  const recent = [...all].sort((a, b) => b.date.localeCompare(a.date)).slice(0, RECENT_LIMIT)
+  const missing = (id: string) => !recent.some((row) => row.id === id)
+
+  const apart = focusId !== null && missing(focusId) ? (all.find((row) => row.id === focusId) ?? null) : null
+  if (opened !== null && opened.id !== apart?.id && missing(opened.id)) recent.push(opened)
+  return { recent, apart }
 }
 
 // ─── Теги симптомов ────────────────────────────────────────────────────────

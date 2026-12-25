@@ -3572,6 +3572,310 @@ async function unsavedScenario() {
 }
 
 /**
+ * Второе окно — вкладка того же браузера: база одна, и правка из неё доходит
+ * до первой так же, как у человека. `there` выполняет шаги во второй вкладке
+ * теми же помощниками: они говорят с той, чей сейчас `socket`.
+ */
+async function openSecond() {
+  const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+  const tab = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' }).then((r) => r.json())
+  const first = socket
+  await connect(tab.webSocketDebuggerUrl)
+  const second = socket
+  socket = first
+
+  const there = async (work) => {
+    socket = second
+    try {
+      return await work()
+    } finally {
+      socket = first
+    }
+  }
+  await there(async () => {
+    await send('Runtime.enable')
+    await send('Page.enable')
+    await send('Page.navigate', { url: APP })
+    await sleep(1000)
+  })
+  return {
+    there,
+    close: async () => {
+      second.close()
+      await fetch(`http://127.0.0.1:${port}/json/close/${tab.id}`)
+      await send('Page.bringToFront')
+    },
+  }
+}
+
+/**
+ * Одну запись правят в двух окнах (Р-128): целы обе правки, о том же поле
+ * сказано, удалённая не возвращается сама, а набранное не пропадает.
+ */
+async function twoWindowsScenario() {
+  const { there, close } = await openSecond()
+
+  /** Строка «Здоровья» по её заметке: у записи две строки, заметка — вторая. */
+  const row = (note) => `[...document.querySelectorAll('tr.tap')].find((el) => el.textContent.trim() === ${JSON.stringify(note)})`
+  const openRow = (note) => step(`const row = ${row(note)}
+    if (!row) throw new Error(${JSON.stringify(`нет строки «${note}»`)})
+    row.click()`)
+  const removeRow = (note) => confirmed(`const row = ${row(note)}
+    row.previousElementSibling.querySelector('button').click()`)
+  const health = async (chip) => {
+    await go('/feed')
+    await go('/health')
+    await unfold('Последние записи')
+    if (chip) await click('button.chip', chip)
+  }
+  const note = `document.querySelector('.stats form textarea')`
+  const number = (hint) => `document.querySelector('.stats form input[placeholder="${hint}"]')`
+  const type = (field, text) => step(`set(${field}, ${JSON.stringify(text)})`, 200)
+  const save = () => click('.stats form button', 'Сохранить')
+  const formOpen = () => run(`document.querySelector('.stats form') !== null`)
+  /** Ответ формы на «Сохранить» (`EditedNote` ядра). */
+  const said = () => run(`document.querySelector('form [role="alert"] p')?.textContent ?? ''`)
+  const byId = (store, id) => stored(store, 'id', id)
+
+  // ─ Измерение и тренировка: там — число, здесь — заметка
+  await health('Вес')
+  await openRow('вес в двух окнах')
+  await type(note, 'заметка отсюда')
+  await there(async () => {
+    await health('Вес')
+    await openRow('вес в двух окнах')
+    await type(number('кг'), '92,5')
+    await save()
+  })
+  await save()
+  const weight = await byId('measures', 'two-weight')
+  check(
+    'измерение в двух окнах: там число, здесь заметка — в базе оба, форма закрыта — Р-128',
+    weight?.value === 92.5 && weight.note === 'заметка отсюда' && !(await formOpen()),
+    JSON.stringify(weight),
+  )
+
+  await openRow('заметка отсюда')
+  await save()
+  const again = await byId('measures', 'two-weight')
+  check('сохранили без правки — время записи прежнее — Р-128', again?.updatedAt === weight?.updatedAt, `${weight?.updatedAt} → ${again?.updatedAt}`)
+
+  await openRow('бег в двух окнах')
+  await type(note, 'пробежка отсюда')
+  await there(async () => {
+    await openRow('бег в двух окнах')
+    await type(number('мин'), '55')
+    await save()
+  })
+  await save()
+  const session = await byId('sessions', 'two-session')
+  check(
+    'тренировка в двух окнах: там минуты, здесь заметка — в базе оба — Р-128',
+    session?.durationMin === 55 && session.note === 'пробежка отсюда' && session.activity === 'seed-run',
+    JSON.stringify(session),
+  )
+
+  // ─ Одно и то же и там и тут; давление — оба числа вместе
+  await click('button.chip', 'Давление')
+  await openRow('давление в двух окнах')
+  await type(number('низ'), '85')
+  await there(async () => {
+    await click('button.chip', 'Давление')
+    await openRow('давление в двух окнах')
+    await type(number('верх'), '140')
+    await save()
+  })
+  await save()
+  const pressure = await byId('measures', 'two-pressure')
+  const told = await said()
+  await click('.tab', 'Лента')
+  const leaving = { asked: await asked(), hash: await hash() }
+  check(
+    'давление: там верхнее, здесь нижнее — оба числа отсюда, форма говорит и «несохранённого» не держит — Р-128',
+    pressure?.value === 120 &&
+      pressure.value2 === 85 &&
+      has(told, 'Записано.') &&
+      has(told, 'давление') &&
+      leaving.asked === false &&
+      leaving.hash === '#/feed',
+    `${JSON.stringify(pressure)}; «${told}»; ${JSON.stringify(leaving)}`,
+  )
+
+  // ─ Удалили там: не воскресает, набранное на месте; «вернуть» — с правкой
+  await health('Вес')
+  await openRow('вес удалят')
+  await type(note, 'не терять вес')
+  await there(async () => {
+    await health('Вес')
+    await removeRow('вес удалят')
+  })
+  await sleep(400)
+  await save()
+  const lost = { text: await run(`${note}?.value ?? null`), said: await said(), record: await byId('measures', 'two-weight-gone') }
+  await click('form button', 'Вернуть с моей правкой')
+  const revived = await byId('measures', 'two-weight-gone')
+  check(
+    'измерение удалили в другом окне: «Сохранить» не воскрешает и говорит, набранное на месте; «Вернуть» — с правкой — Р-128',
+    lost.text === 'не терять вес' &&
+      has(lost.said, 'удалили') &&
+      lost.record === null &&
+      revived?.note === 'не терять вес' &&
+      revived.value === 91 &&
+      !(await formOpen()),
+    `${JSON.stringify(lost)}; потом ${JSON.stringify(revived)}`,
+  )
+
+  const kinds = async () => (await storedAll('tags')).length
+  const kindsBefore = await kinds()
+  await openRow('бег удалят')
+  await type(note, 'не терять бег')
+  await type(`document.querySelector('.stats form input[placeholder="бег, зал, растяжка"]')`, 'вид удалённой')
+  await there(() => removeRow('бег удалят'))
+  await sleep(400)
+  await save()
+  const lostRun = { text: await run(`${note}?.value ?? null`), said: await said() }
+  await click('form button', 'Оставить удалённой')
+  const leftRun = { record: await byId('sessions', 'two-session-gone'), form: await formOpen(), kinds: await kinds() }
+  check(
+    'тренировку удалили в другом окне: сказано, набранное на месте, нового вида нет; «Оставить удалённой» — её нет — Р-128',
+    lostRun.text === 'не терять бег' &&
+      has(lostRun.said, 'удалили') &&
+      leftRun.record === null &&
+      leftRun.form === false &&
+      leftRun.kinds === kindsBefore,
+    `${JSON.stringify(lostRun)}; ${JSON.stringify(leftRun)}, видов было ${kindsBefore}`,
+  )
+
+  // ─ Эпизод и позиция: экран на одной записи
+  await go('/episode/two-ill')
+  await type(fieldOf('Заметка'), 'не терять болезнь')
+  await there(async () => {
+    await go('/episode/two-ill')
+    await confirmed(`byText('button', 'Удалить').click()`)
+  })
+  await sleep(400)
+  await click('form button', 'Сохранить')
+  const lostIll = {
+    text: await run(`${fieldOf('Заметка')}?.value ?? null`),
+    said: await said(),
+    record: await byId('episodes', 'two-ill'),
+  }
+  await click('form button', 'Оставить удалённой')
+  const leftIll = await screen()
+  check(
+    'эпизод удалили в другом окне: набранное на месте, сказано, не воскрес; «Оставить» — «не найден» — Р-128',
+    lostIll.text === 'не терять болезнь' &&
+      has(lostIll.said, 'удалили') &&
+      lostIll.record === null &&
+      has(leftIll, 'Эпизод не найден'),
+    JSON.stringify(lostIll),
+  )
+
+  await go('/cycle/two-item')
+  await type(fieldOf('Название'), 'Не терять позицию')
+  await type(fieldOf('Категория'), 'Категория удалённой')
+  await there(async () => {
+    await go('/cycle/two-item')
+    await confirmed(`byText('button', 'Удалить').click()`)
+  })
+  await sleep(400)
+  await click('form button', 'Сохранить')
+  const isCreated = async () => (await stored('categories', 'name', 'Категория удалённой')) !== null
+  const lostItem = {
+    text: await run(`${fieldOf('Название')}?.value ?? null`),
+    said: await said(),
+    record: await byId('items', 'two-item'),
+    category: await isCreated(),
+  }
+  await click('form button', 'Вернуть с моей правкой')
+  const backItem = { record: await byId('items', 'two-item'), category: await isCreated(), text: await screen() }
+  check(
+    'позицию удалили в другом окне: набранное на месте, сказано, категория не заведена; «Вернуть» — с правкой и категорией — Р-128',
+    lostItem.text === 'Не терять позицию' &&
+      has(lostItem.said, 'удалили') &&
+      lostItem.record === null &&
+      lostItem.category === false &&
+      backItem.record?.name === 'Не терять позицию' &&
+      backItem.record.cat === 'Категория удалённой' &&
+      backItem.category === true &&
+      has(backItem.text, 'Отметить'),
+    `${JSON.stringify(lostItem)}; потом ${JSON.stringify({ ...backItem, text: undefined })}`,
+  )
+
+  // ─ Цена и оценка: чужое поле цело
+  const price = `document.querySelector('.stats .price-input')`
+  await go('/cycle/two-priced')
+  await step(`document.querySelector('button[aria-label^="Цена отметки"]').click()`)
+  await type(price, '650')
+  await there(async () => {
+    await go('/cycle/two-priced')
+    await step(`document.querySelector('button[aria-label^="Дата отметки"]').click()`)
+    await step(`set(document.querySelector('.stats form input[type=date]'), '2026-03-20')
+      byText('.stats form button', 'Сохранить').click()`)
+  })
+  await step(`blur(${price})`)
+  const mark = await byId('cycleEvents', 'two-mark')
+  // Поле открыли и не тронули, а цену там поменяли: уход с поля прежнюю не возвращает.
+  await step(`document.querySelector('button[aria-label^="Цена отметки"]').click()`)
+  await there(async () => {
+    await step(`document.querySelector('button[aria-label^="Цена отметки"]').click()`)
+    await step(`set(${price}, '700')
+      blur(${price})`)
+  })
+  await step(`blur(${price})`)
+  const untouched = await byId('cycleEvents', 'two-mark')
+  check(
+    'отметка в двух окнах: там дата, здесь цена — в базе обе; нетронутое поле чужую цену не возвращает — Р-128',
+    mark?.price === 650 && mark.date === '2026-03-20' && untouched?.price === 700,
+    `${JSON.stringify(mark)}; потом цена ${untouched?.price}`,
+  )
+
+  await go('/content')
+  await unfold('Без оценки')
+  await there(async () => {
+    await go('/content?open=two-film')
+    await click('.cycle--focus button', 'Правка')
+    await type(fieldOf('Комментарий'), 'комментарий оттуда')
+    await click('form button', 'Сохранить')
+  })
+  await step(`const card = [...document.querySelectorAll('.cycle')]
+      .find((el) => el.querySelector('.score-row') && el.textContent.includes('Фильм в двух окнах'))
+    const eight = [...card.querySelectorAll('.score-row__btn')].find((el) => el.textContent === '8')
+    eight.click()`)
+  const rated = await byId('content', 'two-film')
+  check(
+    'запись в двух окнах: там комментарий, здесь оценка — в базе оба — Р-128',
+    rated?.score === 8 && rated.comment === 'комментарий оттуда',
+    JSON.stringify(rated),
+  )
+
+  await go('/content?open=two-film')
+  await click('.cycle--focus button', 'Правка')
+  await type(fieldOf('Комментарий'), 'не терять отзыв')
+  await there(async () => {
+    await go('/feed')
+    await go('/content?open=two-film')
+    await confirmed(`byText('.cycle--focus button', 'Удалить').click()`)
+  })
+  await sleep(400)
+  await click('form button', 'Сохранить')
+  const lostFilm = {
+    text: await run(`${fieldOf('Комментарий')}?.value ?? null`),
+    said: await said(),
+    record: await byId('content', 'two-film'),
+  }
+  await click('form button', 'Оставить удалённой')
+  const leftFilm = await run(`document.querySelector('form textarea') === null`)
+  check(
+    'запись контента удалили в другом окне: «Правка» стоит, набранное на месте, сказано, не воскресла — Р-128',
+    lostFilm.text === 'не терять отзыв' && has(lostFilm.said, 'удалили') && lostFilm.record === null && leftFilm === true,
+    `${JSON.stringify(lostFilm)}; форма закрыта ${leftFilm}`,
+  )
+
+  await close()
+}
+
+/**
  * То же в циклах и названиях, и поля, которые пишутся по уходу с них (Р-126):
  * верное «Назад» записывает и уходит без вопроса, непонятое остаётся в поле
  * с замечанием и спрашивает.
@@ -5395,6 +5699,30 @@ const typed = (today) => ({
   sessions: [{ id: 'typed-session', activity: 'seed-run', date: '2026-01-02', durationMin: 30, note: 'под дождём' }],
 })
 
+/** Для `twoWindowsScenario`: по записи на правку в двух окнах и по одной на удаление. */
+const twice = () => ({
+  items: [
+    { id: 'two-item', name: 'Проба двух окон', cat: 'Гигиена', intervalDays: 30 },
+    { id: 'two-priced', name: 'Проба цены в двух окнах', cat: 'Гигиена', intervalDays: 30 },
+  ],
+  cycleEvents: [{ id: 'two-mark', itemId: 'two-priced', date: '2026-03-10' }],
+  episodes: [
+    { id: 'two-ill', title: 'Болезнь в двух окнах', source: 'self', start: '2026-03-01', end: '2026-03-05', symptoms: [] },
+  ],
+  measures: [
+    { id: 'two-weight', metric: 'weight', date: '2026-01-05', value: 90, note: 'вес в двух окнах' },
+    { id: 'two-weight-gone', metric: 'weight', date: '2026-01-06', value: 91, note: 'вес удалят' },
+    { id: 'two-pressure', metric: 'bp', date: '2026-01-05', value: 120, value2: 80, note: 'давление в двух окнах' },
+  ],
+  sessions: [
+    { id: 'two-session', activity: 'seed-run', date: '2026-01-05', durationMin: 40, note: 'бег в двух окнах' },
+    { id: 'two-session-gone', activity: 'seed-run', date: '2026-01-06', durationMin: 41, note: 'бег удалят' },
+  ],
+  content: [
+    { id: 'two-film', type: 'film', title: 'Фильм в двух окнах', start: '2026-03', end: null, status: 'done', score: null },
+  ],
+})
+
 /** Для `unsavedCyclesScenario`: две группы в одной категории, позиция на удаление, кнопка с ценой. */
 const drafted = () => ({
   items: [
@@ -5415,7 +5743,7 @@ const drafted = () => ({
 })
 
 const seedHabits = () => seed(habits)
-const seedTyped = () => seed(habits, typed)
+const seedTyped = () => seed(habits, typed, twice)
 const seedDrafted = () => seed(habits, drafted)
 const seedWatched = () => seed(habits, watched)
 /** После `inputScenario`. Удаляется кнопкой: надгробие без живой записи копия не принимает. */
@@ -5452,7 +5780,7 @@ const PARTS = {
   // Отдельно: ему нужен пустой разбор, а разбор списка оставляет записи, если споткнулся.
   question: [seedWished, questionScenario],
   // Отдельно: ходит по всем формам двух разделов — самый долгий из сценариев.
-  unsaved: [seedTyped, unsavedScenario],
+  unsaved: [seedTyped, unsavedScenario, twoWindowsScenario],
   // Отдельно по той же причине: все формы циклов и названий.
   cycles: [seedDrafted, unsavedCyclesScenario],
   tap: [seedWished, findScenario, tapScenario, offlineScenario],

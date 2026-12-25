@@ -71,6 +71,21 @@ describe('последние записи и цель из ленты — Р-97'
   it('цели нет — удалена на другом устройстве', () => {
     expect(recentWithFocus(rows, 'нет-такой').apart).toBeNull()
   })
+
+  it('открытая на правку стоит на своём месте, что бы с ней ни сделали в другом окне — Р-128', () => {
+    const ids = (list: Session[], opened: Session) => recentWithFocus(list, null, opened).recent.map((row) => row.id)
+    const all = recentWithFocus(rows, null).recent
+    const opened = all[2] as Session
+    const places = all.map((row) => row.id)
+    // Перенесли на другой день — строка не прыгает.
+    const moved = rows.map((row) => (row.id === opened.id ? { ...row, date: '2026-01-01' } : row))
+    expect(ids(moved, opened)).toEqual(places)
+    // Удалили — строка есть.
+    expect(ids(rows.filter((row) => row.id !== opened.id), opened).slice(0, 3)).toEqual(places.slice(0, 3))
+    // Вытеснили новыми — тоже.
+    const last = all.at(-1) as Session
+    expect(ids([...rows, session({ id: 'новая', date: '2026-08-31' })], last)).toContain(last.id)
+  })
 })
 
 describe('названия — Р-59', () => {
@@ -543,6 +558,23 @@ describe('правка измерения и тренировки', () => {
       durationMin: 45,
       refs: ['e1'],
     })
+  })
+
+  // Форма отдаёт все свои поля и без правки: разойдись запись хоть полем,
+  // нетронутое сошло бы за правку и стёрло чужое (Р-128).
+  it('измерение без правок — та же запись, полей не прибавилось', () => {
+    const { metric, date } = measure()
+    const plain = measure()
+    expect(editedMeasure(plain, { metric, date, value: plain.value })).toStrictEqual(plain)
+    const full = measure({ metric: 'bp', value: 120, value2: 80, note: 'утром' })
+    expect(editedMeasure(full, { metric: 'bp', date, value: 120, value2: 80, note: 'утром' })).toStrictEqual(full)
+  })
+
+  it('тренировка без правок — та же запись, полей не прибавилось', () => {
+    const { activity, date } = session()
+    expect(editedSession(session(), { activity, date })).toStrictEqual(session())
+    const full = session({ durationMin: 30, distanceKm: 5, note: 'тяжело', refs: ['e1'] })
+    expect(editedSession(full, { activity, date, durationMin: 30, distanceKm: 5, note: 'тяжело' })).toStrictEqual(full)
   })
 
   it('поправленная тренировка пересчитывает свод, а не прибавляется к нему', () => {

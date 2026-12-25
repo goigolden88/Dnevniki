@@ -11,9 +11,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { db } from '../../app/core.ts'
+import { editFresh, showAndWrite } from '../../app/fresh.ts'
 import { nowIso, today } from '../../shared/core/dates.ts'
+import type { Edited } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { useToday } from '../../shared/ui/useToday.ts'
+import { GONE_NOTE } from '../../ui/notes.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import {
   editedEntry,
@@ -50,13 +53,20 @@ export type Content = {
   entries: ContentEntry[]
   /** Они же для списков карточек: правимые — какими были при открытии формы. */
   placed: ContentEntry[]
-  /** Открылась форма правки: держать карточку на месте. Возвращает «отпустить». */
-  pin: (entry: ContentEntry) => () => void
+  /**
+   * Открылась форма: держать карточку на месте. `form` — это «Правка»: держать
+   * и удалённую в другом окне (Р-128). Возвращает «отпустить».
+   */
+  pin: (entry: ContentEntry, form: boolean) => () => void
   entryOf: (id: string) => ContentEntry | null
   /** Из формы: сбой записи — исключением, форма показывает его под собой. */
   addEntry: (draft: EntryDraft) => Promise<ContentEntry>
-  /** Из формы, как `addEntry`. В правке — только изменённое; стёртый текст — пустой строкой. */
-  updateEntry: (id: string, patch: Partial<EntryDraft>) => Promise<void>
+  /**
+   * Из формы, как `addEntry`. В правке — только изменённое; стёртый текст — пустой
+   * строкой. Ответ `gone` — запись удалили, не записано ничего; `revive` — вернуть её
+   * с правкой, только по ответу человека (Р-128).
+   */
+  updateEntry: (id: string, patch: Partial<EntryDraft>, revive?: boolean) => Promise<Edited<ContentEntry>>
   /** Когда выходит (Р-109): пишется только это поле, null — убрать. Сбой — исключением. */
   setRelease: (id: string, release: Release | null) => Promise<void>
   /** Найденные даты привязанных записей — для `releaseState` и остального расчёта (Р-111). */
@@ -191,11 +201,17 @@ export function useContent(): Content {
   const knownOf = useCallback((entry: ContentEntry) => found[linkOf(entry) ?? ''], [found])
 
   const [pinned, setPinned] = useState<ReadonlyMap<string, ContentEntry>>(new Map())
-  const placed = useMemo(() => placedEntries(live, pinned), [live, pinned])
+  /** У каких из них открыта «Правка»: такая карточка стоит и удалённой. */
+  const [forms, setForms] = useState<ReadonlySet<string>>(new Set())
+  const placed = useMemo(() => placedEntries(live, pinned, forms), [live, pinned, forms])
 
-  const pin = useCallback((entry: ContentEntry) => {
+  const pin = useCallback((entry: ContentEntry, form: boolean) => {
     setPinned((all) => new Map(all).set(entry.id, entry))
-    return () => setPinned((all) => new Map([...all].filter(([id]) => id !== entry.id)))
+    if (form) setForms((all) => new Set(all).add(entry.id))
+    return () => {
+      setPinned((all) => new Map([...all].filter(([id]) => id !== entry.id)))
+      if (form) setForms((all) => new Set([...all].filter((id) => id !== entry.id)))
+    }
   }, [])
 
   const entryOf = useCallback(
@@ -218,53 +234,71 @@ export function useContent(): Content {
     [entries, commit],
   )
 
+  /**
+   * Общий путь правки: и формы, и кнопок. Пишется поверх того, что лежит
+   * в базе, — `change` получает запись оттуда, а не с экрана (Р-128).
+   */
   const saveEntry = useCallback(
-    async (id: string, change: (current: ContentEntry) => ContentEntry) => {
-      const previous = entries
-      const current = previous.find((each) => each.id === id)
-      if (!current) return
-
-      const updated: ContentEntry = { ...change(current), updatedAt: nowIso() }
-      const saved = await commit(
-        () => setEntries(previous.map((each) => (each.id === id ? updated : each))),
-        () => setEntries(previous),
-        () => db.put('content', updated),
-      )
-      setEntries((all) => all.map((each) => (each.id === saved.id ? saved : each)))
-    },
-    [entries, commit],
+    async (
+      id: string,
+      change: (current: ContentEntry) => ContentEntry,
+      options: { touch?: boolean; revive?: boolean } = {},
+    ) => showAndWrite(commit, setEntries, id, change, () => editFresh('content', id, change, options)),
+    [commit],
   )
 
   const updateEntry = useCallback(
-    async (id: string, patch: Partial<EntryDraft>) =>
-      saveEntry(id, (current) => editedEntry(current, patch)),
+    async (id: string, patch: Partial<EntryDraft>, revive = false) =>
+      saveEntry(id, (current) => editedEntry(current, patch), { revive }),
+    [saveEntry],
+  )
+
+  /**
+   * Правка внутри карточки. Записи нет — нет на экране и карточки с её строкой
+   * сбоя: об этом скажет строка сверху.
+   */
+  const saveInCard = useCallback(
+    async (
+      id: string,
+      change: (current: ContentEntry) => ContentEntry,
+      options: { touch?: boolean } = {},
+    ) => {
+      const { kind } = await saveEntry(id, change, options)
+      if (kind === 'gone') setError(GONE_NOTE)
+      return kind !== 'gone'
+    },
     [saveEntry],
   )
 
   const setRelease = useCallback(
-    async (id: string, release: Release | null) =>
-      saveEntry(id, (current) => withRelease(current, release)),
-    [saveEntry],
+    async (id: string, release: Release | null) => {
+      await saveInCard(id, (current) => withRelease(current, release))
+    },
+    [saveInCard],
   )
 
   const setLink = useCallback(
     async (id: string, show: string | null) => {
-      await saveEntry(id, (current) => withLink(current, show))
-      if (show !== null) void foundDates.refresh()
+      const saved = await saveInCard(id, (current) => withLink(current, show))
+      if (saved && show !== null) void foundDates.refresh()
     },
-    [saveEntry],
+    [saveInCard],
   )
 
-  /** `updateEntry` с кнопки, а не из формы: сбой — строкой сверху экрана. */
-  const patchEntry = useCallback(
-    async (id: string, patch: Partial<EntryDraft>) => {
+  /** Правка кнопкой, а не из формы: сбой и «записи нет» — строкой сверху экрана. */
+  const tapEntry = useCallback(
+    async (
+      id: string,
+      patchOf: (current: ContentEntry) => Partial<EntryDraft>,
+      options: { touch?: boolean } = {},
+    ) => {
       try {
-        await updateEntry(id, patch)
+        await saveInCard(id, (current) => editedEntry(current, patchOf(current)), options)
       } catch (failure) {
         setError(describe(failure))
       }
     },
-    [updateEntry],
+    [saveInCard],
   )
 
   const removeEntry = useCallback(
@@ -280,22 +314,22 @@ export function useContent(): Content {
     [entries, apply],
   )
 
+  // День — и у «Начал», и у «Досмотрел» — берётся в момент тапа, а не
+  // отрисовки: экран мог простоять открытым через полночь.
   const startEntry = useCallback(
     async (id: string) => {
-      const current = entries.find((each) => each.id === id)
-      if (current) await patchEntry(id, startPatch(current, today()))
+      const day = today()
+      await tapEntry(id, (current) => startPatch(current, day))
     },
-    [entries, patchEntry],
+    [tapEntry],
   )
 
-  // День — и здесь, и у «Начал» — берётся в момент тапа, а не отрисовки:
-  // экран мог простоять открытым через полночь.
   const closeEntry = useCallback(
     async (id: string, status: 'done' | 'dropped') => {
-      const current = entries.find((each) => each.id === id)
-      if (current) await patchEntry(id, finishPatch(current, status, today(), dates))
+      const day = today()
+      await tapEntry(id, (current) => finishPatch(current, status, day, dates))
     },
-    [entries, dates, patchEntry],
+    [dates, tapEntry],
   )
 
   const finishEntry = useCallback(async (id: string) => closeEntry(id, 'done'), [closeEntry])
@@ -303,19 +337,21 @@ export function useContent(): Content {
   const dropEntry = useCallback(async (id: string) => closeEntry(id, 'dropped'), [closeEntry])
 
   const reopenEntry = useCallback(
-    async (id: string, before: BeforeTap) => {
-      const current = entries.find((each) => each.id === id)
-      if (current) await patchEntry(id, reopenPatch(before, current))
-    },
-    [entries, patchEntry],
+    async (id: string, before: BeforeTap) => tapEntry(id, (current) => reopenPatch(before, current)),
+    [tapEntry],
   )
 
   const rateEntry = useCallback(
-    async (id: string, score: ContentEntry['score']) => patchEntry(id, { score }),
-    [patchEntry],
+    async (id: string, score: ContentEntry['score']) => tapEntry(id, () => ({ score })),
+    [tapEntry],
   )
 
-  const touchEntry = useCallback(async (id: string) => patchEntry(id, {}), [patchEntry])
+  // Менять здесь нечего, нужно само время: без `touch` база такое не пишет,
+  // и отсчёт до «Ещё смотришь?» не начался бы заново.
+  const touchEntry = useCallback(
+    async (id: string) => tapEntry(id, () => ({}), { touch: true }),
+    [tapEntry],
+  )
 
   // Обычная запись поверх надгробия: время у неё позже, и на всех
   // устройствах побеждает она (Р-07).

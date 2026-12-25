@@ -38,15 +38,21 @@ export function Triage({ content, onClose }: { content: Content; onClose: () => 
   const [answers, setAnswers] = useState<readonly { id: string; did: TriageAnswer }[]>([])
   const [last, setLast] = useState<{ did: TriageAnswer; before: ContentEntry } | null>(null)
   const [held, setHeld] = useState<string | null>(null)
-  /** Номер записи, а не «да»: удалили её на другом устройстве — форма не достанется соседней. */
-  const [editing, setEditing] = useState<string | null>(null)
+  /**
+   * Запись, а не «да»: удалили её в другом окне — форма с набранным стоит на ней
+   * (Р-128), а не достаётся соседней.
+   */
+  const [editing, setEditing] = useState<ContentEntry | null>(null)
 
   const { entries, dates } = content
   const queue = useMemo(() => triageQueue(entries, day, dates), [entries, day, dates])
   const left = queue.filter((entry) => !answers.some(({ id }) => id === entry.id))
 
-  const own = held === null || answers.some(({ id }) => id === held) ? null : content.entryOf(held)
-  const stays = own !== null && (own.status === 'planned' || editing === own.id)
+  const own =
+    held === null || answers.some(({ id }) => id === held)
+      ? null
+      : (content.entryOf(held) ?? (editing?.id === held ? editing : null))
+  const stays = own !== null && (own.status === 'planned' || editing?.id === own.id)
   const card = stays ? own : (left[0] ?? null)
   if ((card?.id ?? null) !== held) setHeld(card?.id ?? null)
 
@@ -72,7 +78,7 @@ export function Triage({ content, onClose }: { content: Content; onClose: () => 
 
   const count = <p className="triage__count muted">{card === null ? 'Готово' : `${place} из ${total}`}</p>
 
-  if (card !== null && editing === card.id) {
+  if (card !== null && editing?.id === card.id) {
     return (
       <section className="block triage">
         <h2>Разбор «{statusLabel('planned')}»</h2>
@@ -132,7 +138,7 @@ export function Triage({ content, onClose }: { content: Content; onClose: () => 
           entry={card}
           repeat={repeatText(repeatsOf(entries, card))}
           listed={listedText(card, day)}
-          onEdit={() => guardTap(() => setEditing(card.id))}
+          onEdit={() => guardTap(() => setEditing(card))}
         />
       )}
     </section>

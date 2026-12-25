@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { TemplateMark, TemplateState } from './cycles.ts'
 import { formatMoney, parsePrice, PRICE_NOTE, templateButtonText, templateLabel } from './labels.ts'
-import { useCycles } from './useCycles.ts'
+import { useCycles, type Cycles } from './useCycles.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
@@ -20,18 +20,16 @@ import { useEdits } from '../../ui/useEdits.ts'
  */
 
 /** Ответ — записалось ли. */
-type Update = (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<boolean>
+type Update = Cycles['updateTemplate']
 
 /** Кнопки, у которых осталась хоть одна живая позиция. Остальным нечего отмечать. */
 function usable(quick: TemplateState[]): TemplateState[] {
   return quick.filter((state) => state.marks.length > 0)
 }
 
-/** Отметки кнопки в форме заготовки — для правки её состава. */
-function marksOf(state: TemplateState): TemplateMark[] {
-  return state.marks.map((mark) =>
-    mark.price === null ? { itemId: mark.item.id } : { itemId: mark.item.id, price: mark.price },
-  )
+/** Отметка в форме заготовки: без цены поля нет. */
+function markOf(itemId: string, price: number | null): TemplateMark {
+  return price === null ? { itemId } : { itemId, price }
 }
 
 export function QuickRow({
@@ -117,7 +115,7 @@ export function QuickSection({
             className="btn"
             onClick={() =>
               void onUpdate(state.template.id, {
-                marks: [...marksOf(state), price === null ? { itemId } : { itemId, price }],
+                marks: (now) => [...now.filter((mark) => mark.itemId !== itemId), markOf(itemId, price)],
               })
             }
           >
@@ -147,6 +145,7 @@ export function QuickSettings() {
         с экрана позиции — «Сделать быстрой кнопкой»; там же позиция добавляется в уже
         заведённую.
       </p>
+      {cycles.error && <p className="error">Не сохранилось: {cycles.error}</p>}
       {cycles.quick.length === 0 && <p className="muted">Кнопок пока нет.</p>}
       {cycles.quick.map((state) => (
         <TemplateCard
@@ -176,7 +175,6 @@ function TemplateCard({
   onRemove: (id: string) => Promise<void>
 }) {
   const id = state.template.id
-  const marks = marksOf(state)
   const written = state.template.label
   const { form, edit, saved } = useEdits({ label: written })
   useUnsaved(differs(written, form.label))
@@ -198,9 +196,7 @@ function TemplateCard({
 
   function setPrice(itemId: string, price: number | null) {
     void onUpdate(id, {
-      marks: marks.map((mark) =>
-        mark.itemId !== itemId ? mark : price === null ? { itemId } : { itemId, price },
-      ),
+      marks: (now) => now.map((mark) => (mark.itemId === itemId ? markOf(itemId, price) : mark)),
     })
   }
 
@@ -242,7 +238,9 @@ function TemplateCard({
                   className="link-btn"
                   aria-label={`Убрать «${mark.item.name}» из кнопки`}
                   onClick={() =>
-                    void onUpdate(id, { marks: marks.filter((each) => each.itemId !== mark.item.id) })
+                    void onUpdate(id, {
+                      marks: (now) => now.filter((each) => each.itemId !== mark.item.id),
+                    })
                   }
                 >
                   убрать

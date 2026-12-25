@@ -462,14 +462,20 @@ export function entryChanges(
  * Записи для списков, пока у части из них открыта форма (`editing` — какими
  * они были при открытии). Место в списке — по той записи: сменившийся статус
  * или месяц, с другого устройства или этим же сохранением, перенёс бы
- * карточку в другой блок, и форма с набранным закрылась бы. Удалённая
- * уходит сразу.
+ * карточку в другой блок, и форма с набранным закрылась бы.
+ *
+ * Удалённая уходит сразу — кроме той, у которой открыта «Правка» (`forms`):
+ * она стоит, пока форма не закрыта, иначе набранное пропало бы без слова (Р-128).
  */
 export function placedEntries(
   entries: readonly ContentEntry[],
   editing: ReadonlyMap<string, ContentEntry>,
+  forms: Held = NOTHING_HELD,
 ): ContentEntry[] {
-  return entries.map((entry) => editing.get(entry.id) ?? entry)
+  const lost = [...editing.values()].filter(
+    ({ id }) => forms.has(id) && !entries.some((entry) => entry.id === id),
+  )
+  return [...entries.map((entry) => editing.get(entry.id) ?? entry), ...lost]
 }
 
 // ─── Просмотренное без оценки ──────────────────────────────────────────────
