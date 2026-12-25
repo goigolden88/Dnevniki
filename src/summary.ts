@@ -8,11 +8,13 @@
  * дни болезни и счёт эпизодов (Р-88), тренировки (Р-90), контент по
  * промежутку (Р-89, Р-105); «требует внимания» — незакрытая болезнь, просроченное
  * в циклах, зависшее в «смотрю»; списки названий — «смотрю» и три случайных
- * из «к просмотру» (Р-94; Я-43 «FamilyCore»).
+ * из «к просмотру» (Р-94; Я-43 «FamilyCore»); планы вперёд — сроки циклов
+ * и введённые даты выхода, `summaryAhead.ts` (Р-124; Я-63 «FamilyCore»).
  *
  * Чего здесь нет никогда (Я-14, Я-19 «FamilyCore»): названий эпизодов,
- * симптомов, `note`, `comment`, названий позиций. Из записей контента —
- * только `title` и только в списках: ни `titleOrig`, ни оценки, ни дат.
+ * симптомов, `note`, `comment`. Название позиции — только в планах и только
+ * не о здоровье. Из записей контента — `title`, в списках и в планах, и
+ * введённая дата выхода в планах: ни `titleOrig`, ни оценки, ни других дат.
  * Измерений и цен отметок — тоже: их не просит ни один потребитель.
  * Настроек устройства — дня прошлого «Ещё смотришь?» и окна напоминаний —
  * тоже: срез считается только из синхронизируемых записей (Я-16).
@@ -46,6 +48,7 @@ import { RANDOM_TEXT, STALE_RULE_TEXT, statusLabel, TYPES } from './modules/cont
 import { dayRandom } from './modules/content/reasons.ts'
 import { cycleStates, MIN_INTERVALS } from './modules/cycles/cycles.ts'
 import { illnessInPeriod, openEpisodes, trainingTotals } from './modules/health/health.ts'
+import { aheadPlans } from './summaryAhead.ts'
 
 /** Живые записи синхронизируемых хранилищ — то, что даёт срезу ядро. */
 export type SummaryData = { [S in SyncedStore]: StoreRecord[S][] }
@@ -360,7 +363,8 @@ function lists(data: SummaryData, day: DateStr): NameList[] {
 /**
  * Срез на день расчёта (Р-91): все четыре отрезка ядра, у каждого — здоровье,
  * тренировки и контент; идущий отрезок верен по день расчёта. Списки
- * названий — состояние на день расчёта, а не итог отрезка (Р-94).
+ * названий — состояние на день расчёта, а не итог отрезка (Р-94). Планы
+ * вперёд — как есть: срок, порядок и число ставит ядро (Р-124).
  */
 export function summary(data: SummaryData, day: DateStr): SummaryBody {
   const periods: PeriodSummary[] = summaryPeriods(day).map((period) => ({
@@ -372,5 +376,10 @@ export function summary(data: SummaryData, day: DateStr): SummaryBody {
       ...contentMetrics(data, period),
     ],
   }))
-  return { periods, attention: attention(data, day), lists: lists(data, day) }
+  return {
+    periods,
+    attention: attention(data, day),
+    lists: lists(data, day),
+    ahead: aheadPlans(data, day),
+  }
 }
