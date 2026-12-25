@@ -103,6 +103,19 @@ const SCREENS = [
     link: '#/cycle/',
     fill: [`press('Отложить')`, `press('Отложить', document.querySelector('.pause form'))`],
   },
+  // Непонятая цена осталась в поле, под ней замечание (Р-126). Окна у браузера
+  // нет, и уход с поля приходится назвать событием.
+  {
+    name: 'cycle-price',
+    from: '/',
+    link: '#/cycle/',
+    fill: [
+      `document.querySelector('[aria-label^="Цена отметки"]').click()`,
+      `const price = document.querySelector('.stats .price-input')
+       set(price, '1500 с чаевыми')
+       price.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))`,
+    ],
+  },
   { name: 'cycle', from: '/', link: '#/cycle/' },
   {
     name: 'health-notes',
@@ -335,6 +348,24 @@ const SCREENS = [
     expected: '.month-group .release-line',
   },
   { name: 'season-today', route: '/', unfold: true, steps: [`location.hash = '/'`], expected: '.watch__title--full' },
+  // Слить отказались — название осталось в поле с замечанием; так же цена
+  // в кнопке (Р-126). После «Настроек»: свёрнутость разделов здесь меняется.
+  {
+    name: 'settings-names',
+    route: '/settings',
+    fill: [
+      `document.querySelectorAll('.fold__btn[aria-expanded="true"]').forEach((el) => el.click())`,
+      `const names = ['Быстрые кнопки', 'Категории и названия']
+       names.forEach((name) => press(name))`,
+      `window.confirm = () => false
+       const field = document.querySelector('[aria-label^="Название категории"]')
+       set(field, document.querySelectorAll('[aria-label^="Название категории"]')[1].value)
+       const price = document.querySelector('.quick__card .price-input')
+       set(price, 'семьсот')`,
+      `const typed = [document.querySelector('[aria-label^="Название категории"]'), document.querySelector('.quick__card .price-input')]
+       typed.forEach((el) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))`,
+    ],
+  },
 ]
 
 /** Шаги: завести в «к просмотру» сериал с 7 декабря по понедельникам. */
@@ -400,6 +431,8 @@ const KNOWN = [
   // «Быстрые кнопки»: названия вещей наезжают на цену.
   { screen: 'settings', widths: [320], element: 'span.quick__item «Смена постельного белья»' },
   { screen: 'settings', widths: [320], element: 'span.quick__item «Картридж, первая ступень»' },
+  { screen: 'settings-names', widths: [320], element: 'span.quick__item «Смена постельного белья»' },
+  { screen: 'settings-names', widths: [320], element: 'span.quick__item «Картридж, первая ступень»' },
 ]
 
 const BROWSERS = [
