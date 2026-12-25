@@ -55,7 +55,7 @@ export function EpisodeScreen() {
       {health.error && <p className="error">Не сохранилось: {health.error}</p>}
 
       {/* Удалили в другом окне, а внизу набрано: кнопкам писать уже не во что (Р-128). */}
-      {gone && <p className="stub">Эпизод удалён. Набранное в «Правке» — на месте.</p>}
+      {gone && <p className="stub block">Эпизод удалён. Набранное в «Правке» — на месте.</p>}
 
       <section className="block" hidden={gone}>
         <div className="row">

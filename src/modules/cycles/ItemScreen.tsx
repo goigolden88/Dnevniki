@@ -107,7 +107,7 @@ export function ItemScreen() {
       {/* Удалили в другом окне, а в форме набрано (Р-128): отмечать и откладывать
           уже нечего, остаётся одна форма. */}
       {gone ? (
-        <p className="stub">Позиция удалена. Набранное в форме — на месте.</p>
+        <p className="stub block">Позиция удалена. Набранное в форме — на месте.</p>
       ) : (
         <ItemBody id={id} cycles={cycles} state={state} marks={marks} />
       )}

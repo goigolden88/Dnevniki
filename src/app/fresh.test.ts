@@ -62,7 +62,7 @@ describe('editFresh', () => {
 
     await editFresh('content', 'film', same, { touch: true })
     const after = await db.get('content', 'film')
-    expect(after?.updatedAt > (before?.updatedAt ?? '')).toBe(true)
+    expect((after?.updatedAt ?? '') > (before?.updatedAt ?? '')).toBe(true)
     expect({ ...after, updatedAt: '' }).toEqual({ ...before, updatedAt: '' })
   })
 })
