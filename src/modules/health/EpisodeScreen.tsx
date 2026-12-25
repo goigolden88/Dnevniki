@@ -2,6 +2,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { EpisodeForm } from './HealthScreen.tsx'
 import { episodeText, sourceText, symptomNames } from './labels.ts'
 import { useHealth } from './useHealth.ts'
+import { leaveQuietly } from '../../shared/ui/leave.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 
 /** Эпизод целиком: что было, сколько длилось, правка и удаление. */
@@ -30,7 +31,8 @@ export function EpisodeScreen() {
 
   function remove() {
     if (!window.confirm(`Удалить эпизод «${episode.title}»?`)) return
-    void health.removeEpisode(id).then(() => navigate('/health'))
+    // Удалили вместе с набранным: спрашивать о нём не о чем (Р-125).
+    void health.removeEpisode(id).then(() => leaveQuietly(() => navigate('/health')))
   }
 
   return (

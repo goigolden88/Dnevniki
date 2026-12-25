@@ -16,7 +16,9 @@ import type { ContentEntry } from '../../app/model.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
+import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 
 const STATUSES: ContentEntry['status'][] = ['planned', 'active', 'done', 'dropped']
 
@@ -124,11 +126,11 @@ export function EntryForm({
     titleOrig: draft.titleOrig ?? '',
     comment: draft.comment ?? '',
   }
-  const { form, touched, edit, saved } = useEdits({
-    ...record,
-    score: draft.score === null ? '' : formatScore(draft.score),
-  })
+  const written = { ...record, score: draft.score === null ? '' : formatScore(draft.score) }
+  const { form, touched, edit, saved } = useEdits(written)
   const { type, title, status, start, end } = form
+  const dirty = differs(written, form)
+  useUnsaved(dirty)
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
   const [checked, setChecked] = useState(false)
@@ -150,6 +152,20 @@ export function EntryForm({
   function pickStatus(next: ContentEntry['status']) {
     const recorded = selfId === undefined ? null : record.start
     edit({ status: next, start: startForStatus(next, start, recorded, currentMonth()) })
+  }
+
+  /**
+   * Тап по «Похожим» закрывает форму и уходит к другой записи одним шагом:
+   * спроси об этом сам переход, формы к вопросу уже не было бы (Р-125). Одно
+   * название у новой записи терять не жалко — его набирали ради подсказки.
+   */
+  function openSimilar(id: string) {
+    if (!onOpen) return
+    const leave = () => onOpen(id)
+    if (!dirty) return leave()
+    const onlyTitle = selfId === undefined && !differs({ ...written, title }, form)
+    if (onlyTitle) leaveQuietly(leave)
+    else askToLeave(leave)
   }
 
   /**
@@ -238,7 +254,7 @@ export function EntryForm({
                     type="button"
                     className="similar__item"
                     title={`${entry.title} — ${kind}`}
-                    onClick={() => onOpen(entry.id)}
+                    onClick={() => openSimilar(entry.id)}
                   >
                     <span className="similar__title">{entry.title}</span>
                     <span className="similar__kind muted">— {kind}</span>

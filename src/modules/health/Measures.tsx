@@ -14,7 +14,10 @@ import {
 } from './labels.ts'
 import { Chart } from './Chart.tsx'
 import { ScrollRow } from './ScrollRow.tsx'
+import { useRowEdit, useTellRow } from './useRowEdit.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
@@ -47,14 +50,25 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
   // Только что выбранная своя метрика ещё без единого значения — в ряду
   // её нет, а показать выбранное надо.
   const shown = all.includes(metric) ? all : [...all, metric]
+  const { onDirty, leaveRow } = useRowEdit()
+  useUnsaved(naming && differs('', newName))
+
+  /** Другая метрика — другой список: начатая правка закроется вместе со своим. */
+  function pick(next: string, go: () => void) {
+    if (next === metric) go()
+    else leaveRow(go)
+  }
 
   function pickNew(event: FormEvent) {
     event.preventDefault()
     const clean = newName.trim()
     if (!clean) return
-    setMetric(resolveMetric(health.measures, clean, METRICS))
-    setNaming(false)
-    setNewName('')
+    const next = resolveMetric(health.measures, clean, METRICS)
+    pick(next, () => {
+      setMetric(next)
+      setNaming(false)
+      setNewName('')
+    })
   }
 
   const row = series(health.measures, metric)
@@ -73,13 +87,19 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
       measure.id === editing ? (
         <ScrollRow key={measure.id} scroll={measure.id === target}>
           <td colSpan={3}>
-            <MeasureForm metric={measure.metric} health={health} measure={measure} onDone={done} />
+            <MeasureForm
+              metric={measure.metric}
+              health={health}
+              measure={measure}
+              onDone={done}
+              onDirty={onDirty}
+            />
           </td>
         </ScrollRow>
       ) : (
         // Тап по записи — правка, как у тренировки и эпизода.
         <Fragment key={measure.id}>
-          <tr className="tap" onClick={() => setEditing(measure.id)}>
+          <tr className="tap" onClick={() => leaveRow(() => setEditing(measure.id))}>
             <td>{formatDateLoose(measure.date)}</td>
             <td className="num">{measureText(measure.metric, measure.value, measure.value2)}</td>
             <td className="num">
@@ -99,7 +119,7 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
           </tr>
           {/* Заметка правится — значит, должна быть видна. */}
           {measure.note && (
-            <tr className="tap" onClick={() => setEditing(measure.id)}>
+            <tr className="tap" onClick={() => leaveRow(() => setEditing(measure.id))}>
               <td colSpan={3} className="muted">
                 {measure.note}
               </td>
@@ -125,7 +145,7 @@ export function Measures({ health, focusId }: { health: Health; focusId: string 
             type="button"
             className={each === metric ? 'chip chip--on' : 'chip'}
             aria-pressed={each === metric}
-            onClick={() => setMetric(each)}
+            onClick={() => pick(each, () => setMetric(each))}
           >
             {metricLabel(each)}
           </button>
@@ -211,11 +231,14 @@ function MeasureForm({
   health,
   measure,
   onDone,
+  onDirty,
 }: {
   metric: string
   health: Health
   measure?: Measure
   onDone?: () => void
+  /** Правка: набрано ли в ней — списку, который её закроет. */
+  onDirty?: (dirty: boolean) => void
 }) {
   /** Запись, какой её открыли: по ней видно, что человек менял. */
   const [was] = useState(measure)
@@ -223,6 +246,18 @@ function MeasureForm({
   const [value, setValue] = useState(text(was?.value))
   const [second, setSecond] = useState(text(was?.value2))
   const [note, setNote] = useState(was?.note ?? '')
+  /**
+   * С чего начали: у правки — запись, у ввода — пустые поля и дата последней
+   * записи отсюда. Ввод остаётся на экране: записал за вчера — вчера в поле
+   * и осталось, и это не набранное.
+   */
+  const [startDate, setStartDate] = useState(date)
+  const dirty = differs(
+    { date: startDate, value: text(was?.value), second: text(was?.value2), note: was?.note },
+    { date, value, second, note },
+  )
+  useUnsaved(dirty)
+  useTellRow(dirty, onDirty)
   /**
    * Нажимали «Записать» с непонятым вводом: замечания видны, пока он не
    * поправлен. Помнится метрика — под соседней им делать нечего.
@@ -265,6 +300,7 @@ function MeasureForm({
       return
     }
     void health.addMeasure(draft)
+    setStartDate(date)
     setValue('')
     setSecond('')
   }

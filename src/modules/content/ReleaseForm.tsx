@@ -1,6 +1,8 @@
 import { useId, useRef, useState, type FormEvent, type Ref } from 'react'
 import { isDateOrMonth, today } from '../../shared/core/dates.ts'
+import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { PrecisionDate } from './EntryForm.tsx'
@@ -47,6 +49,9 @@ export function ReleaseForm({
   /** Сколько раз день недели записан: после каждого поле даты начинается заново. */
   const [taken, setTaken] = useState(0)
   const dateForm = useRef<HTMLFormElement>(null)
+  /** Записанная дата: у недельного расписания поле даты пустое. */
+  const written = release !== null && weekly === null ? release.date : null
+  useUnsaved(typed !== undefined && differs(written, typed))
 
   function typeDate(next: string | null | undefined) {
     setTyped(next)
@@ -111,7 +116,7 @@ export function ReleaseForm({
     <DateField
       key={`${weekly ? 'weekly' : 'once'} ${taken}`}
       ref={dateForm}
-      value={release !== null && weekly === null ? release.date : null}
+      value={written}
       typed={typed}
       onType={typeDate}
       unwritten={unwritten}
@@ -148,8 +153,10 @@ function CountField({ release, busy, onSave }: { release: Release; busy: boolean
   /** Введённое и ещё не записанное. Null — поле показывает запись. */
   const [typed, setTyped] = useState<string | null>(null)
   const [checked, setChecked] = useState(false)
-  const text = typed ?? String(release.count ?? '')
+  const written = String(release.count ?? '')
+  const text = typed ?? written
   const count = parseCount(text)
+  useUnsaved(differs(written, text))
 
   function submit(event: FormEvent) {
     event.preventDefault()

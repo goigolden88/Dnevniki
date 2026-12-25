@@ -5,8 +5,11 @@ import { activityTotals, RECENT_LIMIT, recentWithFocus } from './health.ts'
 import { NOTES, parseAmount, sessionText } from './labels.ts'
 import { ScrollRow } from './ScrollRow.tsx'
 import type { Health, SessionDraft } from './useHealth.ts'
+import { useRowEdit, useTellRow } from './useRowEdit.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
@@ -35,6 +38,7 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
   const totals = activityTotals(health.sessions)
   const { recent, apart } = recentWithFocus(health.sessions, focus?.id ?? null)
   const names = new Map(health.tags.map((tag) => [tag.id, tag.name]))
+  const { onDirty, leaveRow } = useRowEdit()
 
   function done() {
     setEditing(null)
@@ -52,13 +56,14 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
               submitLabel="Сохранить"
               onSubmit={(draft) => health.updateSession(session.id, draft)}
               onDone={done}
+              onDirty={onDirty}
             />
           </td>
         </ScrollRow>
       ) : (
         // Тап по записи — правка, как у эпизода: тем же видом формы, что ввод.
         <Fragment key={session.id}>
-          <tr className="tap" onClick={() => setEditing(session.id)}>
+          <tr className="tap" onClick={() => leaveRow(() => setEditing(session.id))}>
             <td>{formatDateLoose(session.date)}</td>
             <td>{names.get(session.activity) ?? '?'}</td>
             <td className="num muted">
@@ -80,7 +85,7 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
             </td>
           </tr>
           {session.note && (
-            <tr className="tap" onClick={() => setEditing(session.id)}>
+            <tr className="tap" onClick={() => leaveRow(() => setEditing(session.id))}>
               <td colSpan={4} className="muted">
                 {session.note}
               </td>
@@ -173,22 +178,34 @@ function SessionForm({
   submitLabel,
   onSubmit,
   onDone,
+  onDirty,
 }: {
   health: Health
   session?: Session
   submitLabel: string
   onSubmit: (draft: SessionDraft) => Promise<void>
   onDone: () => void
+  /** Правка: набрано ли в ней — списку, который её закроет. */
+  onDirty?: (dirty: boolean) => void
 }) {
   /** Запись, какой её открыли: по ней видно, что человек менял. */
   const [was] = useState(session)
-  const [activity, setActivity] = useState(
-    () => health.tags.find((tag) => tag.id === was?.activity)?.name ?? '',
-  )
-  const [date, setDate] = useState(was?.date ?? today())
-  const [minutes, setMinutes] = useState(text(was?.durationMin))
-  const [km, setKm] = useState(text(was?.distanceKm))
-  const [note, setNote] = useState(was?.note ?? '')
+  /** Поля, какими форма открылась. */
+  const [start] = useState(() => ({
+    activity: health.tags.find((tag) => tag.id === was?.activity)?.name ?? '',
+    date: was?.date ?? today(),
+    minutes: text(was?.durationMin),
+    km: text(was?.distanceKm),
+    note: was?.note ?? '',
+  }))
+  const [activity, setActivity] = useState(start.activity)
+  const [date, setDate] = useState<string>(start.date)
+  const [minutes, setMinutes] = useState(start.minutes)
+  const [km, setKm] = useState(start.km)
+  const [note, setNote] = useState(start.note)
+  const dirty = differs(start, { activity, date, minutes, km, note })
+  useUnsaved(dirty)
+  useTellRow(dirty, onDirty)
   // Правка открывается внутри списка, пока форма ввода может быть открыта
   // выше: подсказкам видов нужны разные id.
   const kindsId = useId()

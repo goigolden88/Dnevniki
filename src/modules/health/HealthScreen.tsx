@@ -2,7 +2,9 @@ import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { today } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { changedFields } from '../../ui/edits.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
@@ -175,6 +177,11 @@ function NewEpisode({ health }: { health: Health }) {
   )
 }
 
+/** Симптомы по порядку: снял чип и вернул — это не правка. */
+function inOrder(draft: EpisodeDraft): EpisodeDraft {
+  return { ...draft, symptoms: [...draft.symptoms].sort() }
+}
+
 /**
  * Форма эпизода — общая для заведения и правки.
  *
@@ -201,6 +208,7 @@ export function EpisodeForm({
 }) {
   const record: Required<EpisodeDraft> = { ...draft, note: draft.note ?? '' }
   const { form, touched, edit, saved } = useEdits(record)
+  useUnsaved(differs(inOrder(record), inOrder(form)))
   const { source, start, end, symptoms } = form
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
