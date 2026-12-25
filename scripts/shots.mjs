@@ -210,6 +210,18 @@ const SCREENS = [
     steps: [`press('Северный маяк, 2 сезон')`, `press('Когда выходит')`],
     expected: '.release > .release__date:first-child',
   },
+  // Дата набрана, а тапнули по названию: карточка сперва спрашивает (Р-127).
+  {
+    name: 'content-release-leave',
+    route: '/content',
+    steps: [
+      `press('Северный маяк, 2 сезон')`,
+      `press('Когда выходит')`,
+      `set(document.querySelector('.release input[type=date]'), '2027-04-12')`,
+      `press('Северный маяк, 2 сезон')`,
+    ],
+    expected: 'dialog.leave[open]',
+  },
   // «К просмотру» в «Записях»: что скоро выходит — сверху (Р-110).
   {
     name: 'content-planned',

@@ -105,7 +105,8 @@ export type Cycles = {
   pressTemplate: (state: TemplateState) => Promise<void>
   /** Новая кнопка с одной позицией и её последней ценой. */
   addTemplate: (itemId: string) => Promise<void>
-  updateTemplate: (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<void>
+  /** false — не записалось: поле оставляет набранное у себя. */
+  updateTemplate: (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<boolean>
   removeTemplate: (id: string) => Promise<void>
   /** Живые категории по порядку (Р-59). */
   categories: CycleCategory[]
@@ -594,6 +595,7 @@ export function useCycles(): Cycles {
         () => db.put('templates', template),
       )
       if (saved) setTemplates((all) => all.map((each) => (each.id === saved.id ? saved : each)))
+      return saved !== null
     },
     [apply],
   )
@@ -621,7 +623,7 @@ export function useCycles(): Cycles {
   const updateTemplate = useCallback(
     async (id: string, patch: { label?: string; marks?: TemplateMark[] }) => {
       const current = templates.find((each) => each.id === id)
-      if (!current) return
+      if (!current) return false
       const updated: Template = {
         ...current,
         ...(patch.label === undefined ? {} : { label: patch.label }),
@@ -630,7 +632,7 @@ export function useCycles(): Cycles {
         ...(patch.marks === undefined ? {} : { preset: { ...current.preset, ...cyclePreset(patch.marks) } }),
         updatedAt: nowIso(),
       }
-      await writeTemplate(updated, templates)
+      return writeTemplate(updated, templates)
     },
     [templates, writeTemplate],
   )

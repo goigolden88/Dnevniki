@@ -7,6 +7,7 @@ import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { useEdits } from '../../ui/useEdits.ts'
 
 /**
  * Быстрые кнопки (Р-49): одна кнопка отмечает сегодня одну или несколько
@@ -18,7 +19,8 @@ import { guardTap } from '../../ui/tapGuard.ts'
  * разом видны в «Настройках» (Р-56).
  */
 
-type Update = (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<void>
+/** Ответ — записалось ли. */
+type Update = (id: string, patch: { label?: string; marks?: TemplateMark[] }) => Promise<boolean>
 
 /** Кнопки, у которых осталась хоть одна живая позиция. Остальным нечего отмечать. */
 function usable(quick: TemplateState[]): TemplateState[] {
@@ -158,7 +160,12 @@ export function QuickSettings() {
   )
 }
 
-/** Одна кнопка целиком: название, позиции с ценами, удаление. */
+/**
+ * Одна кнопка целиком: название, позиции с ценами, удаление.
+ *
+ * Название без правки идёт за записью (`useEdits`): его меняет и другое
+ * устройство, и уход из нетронутого поля вернул бы старое (Р-127).
+ */
 function TemplateCard({
   state,
   onUpdate,
@@ -170,16 +177,23 @@ function TemplateCard({
 }) {
   const id = state.template.id
   const marks = marksOf(state)
-  const [label, setLabel] = useState(state.template.label)
-  useUnsaved(differs(state.template.label, label))
+  const written = state.template.label
+  const { form, edit, saved } = useEdits({ label: written })
+  useUnsaved(differs(written, form.label))
 
   // Составное название показывается подсказкой в пустом поле: видно, как
   // кнопка называется сейчас, и понятно, что его можно заменить своим.
   const composed = state.marks.map((mark) => mark.item.name).join(' + ')
 
   function commitLabel() {
-    const clean = label.trim()
-    if (clean !== state.template.label.trim()) void onUpdate(id, { label: clean })
+    const label = form.label.trim()
+    if (label === written.trim()) {
+      saved()
+      return
+    }
+    void onUpdate(id, { label }).then((done) => {
+      if (done) saved()
+    })
   }
 
   function setPrice(itemId: string, price: number | null) {
@@ -201,9 +215,9 @@ function TemplateCard({
       <label className="field">
         <span>Название кнопки</span>
         <input
-          value={label}
+          value={form.label}
           placeholder={composed || 'без названия'}
-          onChange={(event) => setLabel(event.target.value)}
+          onChange={(event) => edit({ label: event.target.value })}
           onBlur={commitLabel}
         />
       </label>

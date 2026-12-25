@@ -98,6 +98,23 @@ export function resolveMetric(
 }
 
 /**
+ * С какой метрикой сольётся своя, если назвать её так: встроенной или другой
+ * своей. Null — название свободно. Записи после слияния не разделить, поэтому
+ * экран сперва спрашивает (Р-127).
+ */
+export function metricMerge(
+  measures: readonly Measure[],
+  from: string,
+  to: string,
+  presets: readonly { key: string; label: string }[],
+): string | null {
+  const others = measures.filter((measure) => !measure.deleted && measure.metric !== from)
+  const target = resolveMetric(others, to, presets)
+  const taken = presets.some((preset) => preset.key === target) || others.some((each) => each.metric === target)
+  return taken ? target : null
+}
+
+/**
  * Переименование своей метрики по всем её измерениям (Р-59).
  *
  * Метрика — строка у измерения, отдельной записи нет. Встроенные — вес,
