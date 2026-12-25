@@ -25,17 +25,22 @@
  * Запуск: `npm run smoke`. Собирает сам, поэтому проверяет ровно тот код,
  * который лежит в `src/` сейчас. Падает с ненулевым кодом, если браузер
  * сообщил об ошибке или проверка не сошлась.
+ *
+ * Сценарии идут частями — несколько браузеров разом (`smoke-parts.mjs`), у
+ * каждой части своя пустая база. Состав частей — `PARTS` внизу файла; новый
+ * сценарий вписать туда, иначе прогон упадёт. Одна часть: `npm run smoke -- tap`.
  */
 
 import { spawn } from 'node:child_process'
 import { build, preview } from 'vite'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 // Из TypeScript здесь только этот файл: кроме типов, он ничего не импортирует,
 // и Node (22.18+) читает его сам.
 import { CHANGES } from '../src/changes.ts'
+import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -50,9 +55,6 @@ const DATA =
 
 /** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
 let APP = ''
-
-/** Свой порт отладки, чтобы не столкнуться с открытым браузером. */
-const DEBUG_PORT = 9333
 
 /**
  * Где искать браузер. Годится любой на Chromium: Chrome, Edge, Chromium.
@@ -106,13 +108,8 @@ function findBrowser() {
  * из vite.config.ts, и держать его копию здесь не нужно.
  */
 async function startServer() {
-  // Собираем сами, а не полагаемся на dist от прошлого раза. Прогон,
-  // который молча проверяет вчерашнюю сборку, хуже отсутствующего:
-  // он показывает зелёное на сломанном коде. Проверено — так и вышло,
-  // когда сборка была отдельным шагом.
-  await build({ root: ROOT, logLevel: 'warn' })
-
-  const server = await preview({ root: ROOT })
+  // Порт — любой свободный: части идут разом, и рядом может идти другой прогон.
+  const server = await preview({ root: ROOT, preview: { port: 0 } })
   const url = server.resolvedUrls?.local?.[0]
   if (!url) {
     await server.close()
@@ -123,11 +120,12 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. */
+/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
 async function pageSocket() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
-      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -159,6 +157,12 @@ const datesAsked = []
 /** Что ответить на запрос к TVmaze: код и тело. Меняет сценарий поиска. */
 let datesReply = () => ({ status: 200, body: [] })
 
+/** Выдано ли разрешение на уведомления: просит его `listen`, до первой загрузки. */
+let granted = false
+
+/** Сколько раз страница загрузилась: `send` ждёт по нему перезагрузку. */
+let loads = 0
+
 let socket
 let seq = 0
 const waiting = new Map()
@@ -174,6 +178,8 @@ function connect(url) {
       waiting.delete(message.id)
       return
     }
+
+    if (message.method === 'Page.loadEventFired') loads++
 
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails
@@ -215,10 +221,27 @@ function connect(url) {
 
 function send(method, params = {}) {
   const id = ++seq
-  return new Promise((done) => {
+  const loadsBefore = loads
+  const reply = new Promise((done) => {
     waiting.set(id, (message) => done(message.result))
     socket.send(JSON.stringify({ id, method, params }))
   })
+  // Переход внутри страницы (сменился только `#…`) загрузки не даёт: у него нет `loaderId`.
+  if (method === 'Page.reload') return reply.then((result) => shown(loadsBefore).then(() => result))
+  if (method === 'Page.navigate') return reply.then((result) => (result?.loaderId ? shown(loadsBefore) : Promise.resolve()).then(() => result))
+  return reply
+}
+
+/**
+ * Ждёт, пока страница загрузится и что-то нарисует, — не дольше 20 с. Паузы
+ * после перезагрузки в сценариях остаются: когда части стартуют разом на
+ * слабой машине, одной паузы в две секунды может не хватить.
+ */
+async function shown(loadsBefore) {
+  for (let waited = 0; waited < 20_000; waited += 100) {
+    if (loads > loadsBefore && (await run(`(document.querySelector('#root')?.innerText ?? '').trim() !== ''`))) return
+    await sleep(100)
+  }
 }
 
 /**
@@ -393,15 +416,8 @@ const fieldOf = (name) => `[...document.querySelectorAll('form .field')]
 
 // ─── Сценарий ──────────────────────────────────────────────────────────────
 
-/**
- * Обычный путь человека через все три модуля.
- *
- * Ровно то, что делают каждый день: отметить, вписать цену, завести
- * эпизод, закрыть его, завести запись контента и досмотреть её. Экраны,
- * на которые никто не заходит, сюда добавлять незачем — они и сломаются
- * незаметно.
- */
-async function scenario() {
+/** Начало любой части: страница сообщает об ошибках, база дат подставная, скачанное — в профиль. */
+async function listen() {
   await send('Runtime.enable')
   await send('Page.enable')
   // База дат — подставная с первой загрузки: настоящую прогон не зовёт (Р-111).
@@ -412,8 +428,19 @@ async function scenario() {
 
   // Разрешение на уведомления — до первой загрузки: уже открытая страница
   // выданное позже не видит. Проверяется в конце, у напоминаний (Р-50).
-  const granted = await grantNotifications()
+  granted = await grantNotifications()
+}
 
+/**
+ * Обычный путь человека через все три модуля: здесь — пустая база, циклы
+ * и здоровье, дальше `contentScenario`, `inputScenario` и `settingsScenario`.
+ *
+ * Ровно то, что делают каждый день: отметить, вписать цену, завести
+ * эпизод, закрыть его, завести запись контента и досмотреть её. Экраны,
+ * на которые никто не заходит, сюда добавлять незачем — они и сломаются
+ * незаметно.
+ */
+async function scenario() {
   await send('Page.navigate', { url: APP })
   await sleep(2000)
 
@@ -902,6 +929,11 @@ async function scenario() {
     has(missing, 'Измерения') && !has(missing, 'Из ленты') && !has(missing, 'Сохранить'),
     line(missing, 'Здоровье'),
   )
+}
+
+/** Обычный путь, «Контент»: завести, досмотреть, итоги и периоды, поиск, правка. Записей контента до него нет. */
+async function contentScenario() {
+  const todayValue = localDay()
 
   // ─ Контент
   await go('/content')
@@ -1266,6 +1298,11 @@ async function scenario() {
   await sleep(300)
   await confirmed(`const card = ${probeCard('Проба кнопки')}
     card?.querySelector('.btn--danger')?.click()`)
+}
+
+/** Обычный путь, ввод: позиции и «Здоровье» не теряют введённое, удаление позиции, лента всех трёх модулей. */
+async function inputScenario() {
+  const todayValue = localDay()
 
   // ─ Позиция: «Считать по истории», потом правка названия — интервал не
   // возвращается. Четыре отметки — столько нужно, чтобы история дала срок.
@@ -1607,6 +1644,15 @@ async function scenario() {
     has(focused, 'Второй фильм') && has(focused, 'Правка'),
     focused.replace(/\s+/g, ' ').slice(0, 70),
   )
+}
+
+/**
+ * Обычный путь, обслуживание: «Что нового», справка, «Настройки», импорт,
+ * напоминания, сворачивание, категории. Нужны позиции «Стрижка» с быстрой
+ * кнопкой и просроченный «Фильтр».
+ */
+async function settingsScenario() {
+  const pressed = () => run(`document.querySelector('.quick .mark')?.getAttribute('aria-pressed')`)
 
   // Незакрытая болезнь — повод для второго напоминания (Р-54).
   await go('/health')
@@ -2125,15 +2171,10 @@ async function scenario() {
     `было: ${seeded}; на «Сейчас»: ${renamed}`,
   )
 
-  await closedScenario()
-  await scoreScenario()
-  await suggestScenario()
-  await releaseScenario()
-  await triageScenario()
-  await findScenario()
-  await pauseScenario()
-  await tapScenario()
+}
 
+/** Работа без сети. Страница к этому времени уже перезагружалась — ею управляет работник. */
+async function offlineScenario() {
   // ─ Без сети (Р-50). Ради этого работник и существует, а после перехода
   // на свой файл подмена навигации и кеш написаны руками. Проверяется и то,
   // что страницу отдал работник: иначе при непойманном офлайне проверка
@@ -2160,12 +2201,6 @@ async function scenario() {
     downloadThroughput: -1,
     uploadThroughput: -1,
   })
-
-  // Строка соседа лежит и во время демо: иначе «в демо блока нет» было бы
-  // правдой просто потому, что показывать нечего.
-  await nearbyScenario()
-  await demoScenario()
-  await withNearby(`apps.delete('zloty')`)
 }
 
 /** Действие с хранилищем общей базы `nearby` — открывает её так же, как `openShared` ядра. */
@@ -2189,8 +2224,9 @@ const NEARBY = `document.querySelector('section[aria-label="Рядом"]')`
 /**
  * «Рядом» (Я-58 «FamilyCore», Р-117) — на настоящей базе: сосед кладёт строку
  * в общую базу, «Сейчас» показывает её под циклами, тап ведёт на экран соседа,
- * выключатель в «Настройках» прячет блок и переживает перезагрузку. Строку
- * убирает вызывающий: демо проверяет, что её там не видно.
+ * выключатель в «Настройках» прячет блок и переживает перезагрузку. Строка
+ * соседа остаётся: демо проверяет, что её там не видно, — без неё «блока нет»
+ * было бы правдой просто потому, что показывать нечего.
  */
 async function nearbyScenario() {
   await go('/')
@@ -4030,8 +4066,9 @@ async function unfoldAll() {
  * Данные остаются во временном профиле браузера и удаляются вместе с ним.
  * Миграции IndexedDB здесь не проверяются — копия ложится в базу текущей
  * схемы; их проверяет `npm run check:data`.
+ * В `PARTS` не входит — нужен файл; потому и имя не на `…Scenario`.
  */
-async function dataScenario(file) {
+async function dataScreens(file) {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('DOM.enable')
@@ -4078,21 +4115,199 @@ async function dataScenario(file) {
   }
 }
 
+// ─── Начало части ──────────────────────────────────────────────────────────
+
+/** День по часам этой машины; у браузера они те же. */
+function localDay(date = new Date()) {
+  const two = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
+/**
+ * Кладёт в пустую базу то, что в одной длинной цепочке оставили бы прежние
+ * сценарии, — тем же путём, что у человека, «Восстановить из копии». `sets` —
+ * наборы ниже; запись с тем же id в позднем наборе заменяет прежнюю.
+ */
+async function seed(...sets) {
+  await listen()
+  await send('Page.navigate', { url: APP })
+  await sleep(1000)
+
+  const at = new Date().toISOString()
+  const data = {}
+  for (const set of sets) {
+    for (const [store, rows] of Object.entries(set(localDay()))) {
+      const byId = new Map((data[store] ?? []).map((row) => [row.id, row]))
+      for (const row of rows) byId.set(row.id, { updatedAt: at, ...row })
+      data[store] = [...byId.values()]
+    }
+  }
+  const count = Object.values(data).reduce((sum, rows) => sum + rows.length, 0)
+  const file = join(profile, 'seed.json')
+  writeFileSync(file, JSON.stringify({ schemaVersion: 2, exportedAt: at, data }))
+
+  // Части стартуют разом, и машина в эту минуту занята: ждём само поле и итог, а не паузу.
+  const field = 'input[type=file][accept*="text/plain"]'
+  const until = async (condition, step) => {
+    for (let i = 0; i < 20; i++) {
+      if (await run(condition)) return
+      await step()
+    }
+    throw new Error(`начало части: копия не загрузилась, на экране — ${(await screen()).slice(0, 200)}`)
+  }
+  await until(`document.querySelector(${JSON.stringify(field)}) !== null`, async () => {
+    await go('/settings')
+    await unfold('Экспорт и импорт')
+  })
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: field })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await until(`document.querySelector('#root').innerText.replace(/\\u00A0/g, ' ').includes('Загружено записей: ${count}')`, () => sleep(500))
+
+  await go('/')
+  await send('Page.reload')
+  await sleep(1000)
+}
+
+/** После `scenario`: «Стрижка» с быстрой кнопкой, просроченный «Фильтр», по записи в «Здоровье». */
+const habits = (today) => ({
+  tags: [
+    { id: 'seed-throat', name: 'горло', scope: 'symptom' },
+    { id: 'seed-run', name: 'бег', scope: 'activity' },
+  ],
+  items: [
+    { id: 'seed-cut', name: 'Стрижка', cat: 'Гигиена', intervalDays: null },
+    { id: 'seed-filter', name: 'Фильтр', cat: 'Гигиена', intervalDays: 10 },
+  ],
+  cycleEvents: [
+    { id: 'seed-cut-1', itemId: 'seed-cut', date: '2026-07-02', price: 1200.5 },
+    { id: 'seed-cut-2', itemId: 'seed-cut', date: today, price: 700 },
+    { id: 'seed-filter-1', itemId: 'seed-filter', date: '2026-07-01' },
+  ],
+  templates: [
+    { id: 'seed-quick', label: '', kind: 'cycle', preset: { marks: [{ itemId: 'seed-cut', price: 700 }] }, order: 0 },
+  ],
+  episodes: [{ id: 'seed-ill', title: 'Пробный эпизод', source: 'self', start: today, end: today, symptoms: ['seed-throat'] }],
+  sessions: [{ id: 'seed-session', activity: 'seed-run', date: today, durationMin: 45, note: 'полегче' }],
+  measures: [{ id: 'seed-weight', metric: 'weight', date: today, value: 78.5 }],
+})
+
+/** После `contentScenario`: два просмотренных, одно без оценки, в разных месяцах. */
+const watched = (today) => ({
+  content: [
+    { id: 'seed-anime', type: 'anime', title: 'Пробное аниме', start: today.slice(0, 7), end: today, status: 'done', score: 7.5 },
+    {
+      id: 'seed-second', type: 'anime', title: 'Второй фильм', end: null, status: 'done', score: null,
+      start: `${today.slice(0, 4)}-${today.slice(5, 7) === '03' ? '01' : '03'}`,
+    },
+  ],
+})
+
+/** Для `seedRemoved`: позиция, которую удалят вместе с отметкой. */
+const doomed = (today) => ({
+  items: [{ id: 'seed-gone', name: 'Проба цены', cat: 'Гигиена', intervalDays: 45 }],
+  cycleEvents: [{ id: 'seed-gone-1', itemId: 'seed-gone', date: today, price: 700 }],
+})
+
+/** После `settingsScenario`: категория переименована, кнопка на обе позиции, болезнь идёт, сериал смотрят. */
+const settled = (today) => ({
+  categories: [{ id: 'cat:гигиена', name: 'Уход', order: 0 }],
+  items: habits(today).items.map((each) => ({ ...each, cat: 'Уход' })),
+  cycleEvents: [
+    { id: 'seed-cut-3', itemId: 'seed-cut', date: '2026-02-02' },
+    { id: 'seed-filter-2', itemId: 'seed-filter', date: today },
+  ],
+  templates: [
+    {
+      id: 'seed-quick', label: '', kind: 'cycle', order: 0,
+      preset: { marks: [{ itemId: 'seed-cut', price: 700 }, { itemId: 'seed-filter' }] },
+    },
+  ],
+  episodes: [
+    { id: 'seed-cough', title: 'Затянувшийся кашель', source: 'self', start: today, end: null, symptoms: [] },
+    { id: 'seed-angina', title: 'Ангина', source: 'self', start: '2026-02-01', end: '2026-02-06', symptoms: ['seed-throat'] },
+  ],
+  content: [
+    { id: 'seed-course', type: 'course', title: 'Курс из Obsidian', start: '2026-02', end: null, status: 'done', score: 8 },
+    { id: 'stale-series', type: 'series', title: 'Забытый сериал', start: '2026-01', end: null, status: 'active', score: null },
+  ],
+})
+
+/** После `suggestScenario`: «смотрю» пусто, в «к просмотру» — трое. */
+const wished = (today) => ({
+  content: [
+    { ...settled(today).content[1], end: today, status: 'done' },
+    ...[['5', 'Книга наугад', 'book'], ['6', 'Фильм наугад', 'film'], ['7', 'Ещё фильм наугад', 'film']].map(
+      ([n, title, type]) => ({ id: `why-${n}`, type, title, start: null, end: null, status: 'planned', score: null }),
+    ),
+  ],
+})
+
+const seedHabits = () => seed(habits)
+const seedWatched = () => seed(habits, watched)
+/** После `inputScenario`. Удаляется кнопкой: надгробие без живой записи копия не принимает. */
+const seedRemoved = async () => {
+  await seed(habits, watched, doomed)
+  await go('/cycle/seed-gone')
+  await act(`byText('button', 'Удалить')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Удалить и отметки')?.click()`)
+  await sleep(800)
+}
+const seedSettled = () => seed(habits, watched, settled)
+const seedWished = () => seed(habits, watched, settled, wished)
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
+
+/**
+ * Части прогона: идут разом, у каждой свой браузер и пустая база, внутри —
+ * шаги подряд. Каждый `…Scenario` — ровно в одной части, забытый роняет прогон.
+ *
+ * Новый сценарий — в конец той части, чьи данные ему нужны; своих данных
+ * не ждёт — в самую короткую (время частей — в конце вывода). Сценарии
+ * одной части видят записи друг друга, разных — нет.
+ */
+const PARTS = {
+  // Пустая база: приветствие, циклы, «Здоровье».
+  base: [listen, scenario],
+  content: [seedHabits, contentScenario],
+  input: [seedWatched, inputScenario],
+  settings: [seedRemoved, settingsScenario],
+  // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
+  watching: [seedSettled, closedScenario, scoreScenario, suggestScenario],
+  release: [seedWished, releaseScenario, triageScenario, pauseScenario],
+  tap: [seedWished, findScenario, tapScenario, offlineScenario],
+  // Соседа в общую базу кладёт «Рядом», демо проверяет, что там его не видно.
+  demo: [seedWished, nearbyScenario, demoScenario],
+}
+
+// Собираем сами, а не полагаемся на dist от прошлого раза. Прогон,
+// который молча проверяет вчерашнюю сборку, хуже отсутствующего:
+// он показывает зелёное на сломанном коде. Проверено — так и вышло,
+// когда сборка была отдельным шагом.
+const buildApp = () => build({ root: ROOT, logLevel: 'warn' })
+
+// Настоящие данные — одним процессом, без частей: файл нужен только здесь.
+if (DATA !== null) {
+  if (!existsSync(DATA)) throw new Error(`Файла копии нет: ${DATA}`)
+  await buildApp()
+}
+const steps = DATA === null ? await splitRun(import.meta.url, PARTS, buildApp) : [() => dataScreens(DATA)]
 
 let server
 let browser
 let profile
 
+process.on('exit', () => browser?.kill())
+
 try {
-  if (DATA !== null && !existsSync(DATA)) throw new Error(`Файла копии нет: ${DATA}`)
   server = await startServer()
   profile = mkdtempSync(join(tmpdir(), 'dnevniki-smoke-'))
   browser = spawn(
     findBrowser(),
     [
       '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      '--remote-debugging-port=0',
       // Пустой временный профиль: своей базы у прогона нет и быть не должно.
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -4103,7 +4318,7 @@ try {
   )
 
   await connect(await pageSocket())
-  await (DATA === null ? scenario() : dataScenario(DATA))
+  await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -4137,8 +4352,10 @@ if (problems.length > 0) {
 const bad = failed.length > 0 || problems.length > 0
 console.log(
   bad
-    ? `\nПрогон не прошёл: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
-    : `\nПрогон прошёл: ${checks.length} проверок, ошибок нет`,
+    ? `\nЧасть не прошла: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
+    : `\nЧасть прошла: ${checks.length} проверок, ошибок нет`,
 )
+
+if (DATA === null) await reportPart(checks, problems)
 
 process.exit(bad ? 1 : 0)
