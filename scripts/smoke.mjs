@@ -1258,6 +1258,9 @@ async function contentScenario() {
     afterFailure === 'набрано до сбоя' && has(await screen(), 'не записалось'),
     `в поле ${afterFailure}`,
   )
+  // Уход с набранным спросил бы (Р-125) — форму сперва закрыть.
+  await act(`byText('form button', 'Отмена')?.click()`)
+  await sleep(300)
 
   // «8/10» — не оценка: форма открыта, под полем сказано, прежняя 7,5 цела.
   await editProbe()
@@ -1278,6 +1281,8 @@ async function contentScenario() {
     scoreForm === '8/10' && has(scoreText, 'Оценка — число от') && scored?.score === 7.5,
     `в поле ${scoreForm}; ${line(scoreText, 'Оценка — число')}; ${JSON.stringify(scored)}`,
   )
+  await act(`byText('form button', 'Отмена')?.click()`)
+  await sleep(300)
 
   await editProbe()
   await act(`
@@ -1566,6 +1571,14 @@ async function inputScenario() {
       badMeasure === null,
     `${emptyNote}; ${lowerNote}; ${JSON.stringify(badMeasure)}`,
   )
+  // Строка ввода «Отмены» не имеет: стереть набранное, иначе уход спросит (Р-125).
+  await act(`
+    const form = document.querySelector('input[placeholder="низ"]').closest('form')
+    set(form.querySelector('input[placeholder="верх"]'), '')
+    set(form.querySelector('input[placeholder="низ"]'), '')
+    form.querySelector('.chip--today').click()
+  `)
+  await sleep(300)
 
   // ─ Удаление позиции вместе с отметками (Р-74): пробная уходит и из ленты.
   await go('/')
@@ -3240,9 +3253,11 @@ async function triageScenario() {
 
   // ─ «Правка» — обычная форма; «Начал» и «Вернуть» после последней
   await openTriage()
-  await press('Правка')
+  // И кнопка «Правка», и низ формы бывают под вкладками или за краем окна:
+  // высота окна у нового Chrome меньше. Не тапом в точку, а самой кнопкой.
+  await act(`byText('.triage button', 'Правка').click()`)
+  await sleep(700)
   const form = await act(`return ${fieldOf('Название')}?.value ?? null`)
-  // Низ формы — за краем окна: не тапом в точку, а самой кнопкой.
   await act(`byText('.triage form button', 'Отмена').click()`)
   await sleep(700)
   await press('Начал')
@@ -3263,6 +3278,285 @@ async function triageScenario() {
       has(end?.text ?? '', 'Убрано: 1 запись') &&
       (await opener()) === null,
     `форма «${form}»; ${done?.text}; ${JSON.stringify(undone)}; ${end?.text}`,
+  )
+}
+
+/**
+ * Набранное не пропадает от «Назад» (Р-125): каждая форма «Контента» и
+ * «Здоровья» спрашивает, пока не записано, и молчит после записи; вкладка,
+ * заголовок блока и соседняя строка — так же; «Похожие» с одним названием
+ * и удаление болезни не спрашивают.
+ */
+async function unsavedScenario() {
+  const yesterday = localDay(new Date(Date.now() - 86_400_000))
+  const nextYear = new Date().getFullYear() + 1
+
+  const back = async () => {
+    await run('history.back()')
+    await sleep(600)
+  }
+  const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+  const answer = async (label) => {
+    await act(`byText('dialog.leave button', ${JSON.stringify(label)})?.click()`)
+    await sleep(600)
+  }
+  const hash = () => run('location.hash')
+  /** Шаг и пауза: перерисовка и защита от второго тапа (Р-104). */
+  const step = async (body, ms = 600) => {
+    await act(body)
+    await sleep(ms)
+  }
+  const click = (tag, label) => step(`byText(${JSON.stringify(tag)}, ${JSON.stringify(label)}).click()`)
+
+  /**
+   * Одна форма: набрать, «Назад» — вопрос, «Остаться» — всё на месте;
+   * записать, «Назад» — без вопроса и на прежний экран, ровно один.
+   * `field` — выражение поля, `text` — что в него набрать.
+   */
+  const guards = async (name, at, { open, field, text, more = '', save }) => {
+    await go('/feed')
+    await go(at)
+    await open?.()
+    await step(`${more}
+      set(${field}, ${JSON.stringify(text)})`)
+    await back()
+    const question = await asked()
+    await answer('Остаться')
+    const stayed = { hash: await hash(), text: await run(`${field}?.value ?? null`), asked: await asked() }
+    await save()
+    await sleep(300)
+    await back()
+    const after = { asked: await asked(), hash: await hash() }
+    check(
+      `${name}: «Назад» спрашивает, «Остаться» — набранное на месте, записано — уходит молча — Р-125`,
+      question === true &&
+        stayed.hash === `#${at}` &&
+        stayed.text === text &&
+        stayed.asked === false &&
+        after.asked === false &&
+        after.hash === '#/feed',
+      `вопрос ${question}; ${JSON.stringify(stayed)}; после записи ${JSON.stringify(after)}`,
+    )
+  }
+
+  // ─ «Контент»
+  await guards('новая запись', '/content', {
+    open: () => click('button', 'Добавить запись'),
+    field: fieldOf('Комментарий'),
+    text: 'пара слов',
+    more: `set(${fieldOf('Название')}, 'Проба набранного')`,
+    save: () => click('form button', 'Добавить'),
+  })
+  const edit = () => click('.cycle--focus button', 'Правка')
+  await guards('правка записи', '/content?open=typed-wish', {
+    open: edit,
+    field: fieldOf('Комментарий'),
+    text: 'ждём',
+    save: () => click('form button', 'Сохранить'),
+  })
+  await guards('правка в разборе', '/content', {
+    open: async () => {
+      await click('button.chip', 'к просмотру')
+      await step(`document.querySelector('.triage-open').click()`)
+      await click('.triage button', 'Правка')
+    },
+    field: fieldOf('Комментарий'),
+    text: 'ещё жду',
+    save: () => click('.triage form button', 'Сохранить'),
+  })
+  const releasing = () => click('.cycle--focus button', 'Когда выходит')
+  await guards('дата выхода', '/content?open=typed-wish', {
+    open: releasing,
+    field: `document.querySelector('.release input[type=date]')`,
+    text: `${nextYear}-04-12`,
+    save: () => click('.release button', 'Записать дату'),
+  })
+  await guards('число серий', '/content?open=typed-weekly', {
+    open: releasing,
+    field: `document.querySelector('.release input[inputmode="numeric"]')`,
+    text: '12',
+    save: () => click('.release button', 'Записать'),
+  })
+
+  // ─ «Здоровье»
+  await guards('новая болезнь', '/health', {
+    open: () => click('button', 'Завести эпизод'),
+    field: fieldOf('Что за эпизод'),
+    text: 'Проба болезни',
+    save: () => click('form button', 'Завести'),
+  })
+  await guards('правка болезни', '/episode/seed-ill', {
+    field: fieldOf('Заметка'),
+    text: 'прошло само',
+    save: () => click('form button', 'Сохранить'),
+  })
+  await guards('новый симптом', '/episode/seed-ill', {
+    field: `document.querySelector('input[placeholder="новый симптом"]')`,
+    text: 'озноб',
+    // Добавленный симптом — уже правка болезни: её тоже надо записать.
+    save: async () => {
+      await click('form button', 'Добавить')
+      await click('form button', 'Сохранить')
+    },
+  })
+  /** Строка ввода измерения; правка — форма внутри таблицы. */
+  const measureRow = `[...document.querySelectorAll('form.row')].find((el) => el.querySelector('.price-input'))`
+  await guards('измерение за вчера', '/health', {
+    field: `${measureRow}?.querySelector('.price-input')`,
+    text: '77,3',
+    more: `set(${measureRow}.querySelector('input[type=date]'), '${yesterday}')`,
+    // Не с «(» или «[»: шаг склеился бы с концом помощников.
+    save: () => step(`const form = ${measureRow}
+      form.querySelector('button[type=submit]').click()`),
+  })
+  const tapRow = (note) =>
+    step(`const row = [...document.querySelectorAll('tr.tap')].find((el) => el.textContent.trim() === ${JSON.stringify(note)})
+      if (!row) throw new Error(${JSON.stringify(`нет строки «${note}»`)})
+      row.click()`)
+  const rowNote = `document.querySelector('.stats form textarea')`
+  await guards('правка измерения', '/health', {
+    open: () => tapRow('утром'),
+    field: `document.querySelector('.stats form .price-input')`,
+    text: '80,1',
+    save: () => click('.stats form button', 'Сохранить'),
+  })
+  await guards('своя метрика', '/health', {
+    open: () => click('button.chip', '+ своя'),
+    field: `document.querySelector('input[aria-label="Название своей метрики"]')`,
+    text: 'пульс',
+    save: () => click('form button', 'Выбрать'),
+  })
+  const kind = `document.querySelector('input[placeholder="бег, зал, растяжка"]')`
+  await guards('новая тренировка', '/health', {
+    open: () => click('button', 'Записать тренировку'),
+    field: kind,
+    text: 'зал',
+    save: () => step(`${kind}.closest('form').querySelector('button[type=submit]').click()`),
+  })
+  await guards('правка тренировки', '/health', {
+    open: async () => {
+      await unfold('Последние записи')
+      await tapRow('полегче')
+    },
+    field: `document.querySelector('.stats form input[placeholder="мин"]')`,
+    text: '50',
+    save: () => click('.stats form button', 'Сохранить'),
+  })
+
+  // ─ «Похожие уже есть»: одно название — без вопроса, с комментарием — вопрос
+  const similar = async (comment) => {
+    await go('/feed')
+    await go('/content')
+    await click('button', 'Добавить запись')
+    await step(`set(${fieldOf('Название')}, 'проба премьеры')
+      ${comment === null ? '' : `set(${fieldOf('Комментарий')}, ${JSON.stringify(comment)})`}`)
+    await step(`document.querySelector('.similar__item').click()`)
+  }
+  const opened = async () => ({
+    asked: await asked(),
+    hash: await hash(),
+    form: await run(`document.querySelector('.similar') !== null`),
+    focus: await run(`document.querySelector('.cycle--focus .cycle__name')?.textContent.trim() ?? null`),
+  })
+  const isWish = (seen) =>
+    seen.asked === false && seen.hash === '#/content?open=typed-wish' && !seen.form && seen.focus === 'Проба премьеры'
+  await similar(null)
+  const byTitle = await opened()
+  check('«Похожие» с одним названием — открывают ту запись без вопроса — Р-125', isWish(byTitle), JSON.stringify(byTitle))
+
+  await similar('не терять')
+  const similarAsked = await asked()
+  await answer('Остаться')
+  const comment = { hash: await hash(), text: await run(`${fieldOf('Комментарий')}?.value ?? null`) }
+  await step(`document.querySelector('.similar__item').click()`)
+  await answer('Уйти без сохранения')
+  const byComment = await opened()
+  check(
+    '«Похожие» с комментарием — вопрос; «Остаться» — комментарий цел, «Уйти» — открыта та запись — Р-125',
+    similarAsked === true && comment.hash === '#/content' && comment.text === 'не терять' && isWish(byComment),
+    `вопрос ${similarAsked}; ${JSON.stringify(comment)}; ${JSON.stringify(byComment)}`,
+  )
+
+  // ─ Вкладка внизу
+  await go('/content')
+  await click('button', 'Добавить запись')
+  await step(`set(${fieldOf('Комментарий')}, 'пара слов')`)
+  await click('.tab', 'Сейчас')
+  const tabAsked = await asked()
+  await answer('Остаться')
+  const tabStayed = { hash: await hash(), text: await run(`${fieldOf('Комментарий')}?.value ?? null`) }
+  await click('.tab', 'Сейчас')
+  await answer('Уйти без сохранения')
+  const tabLeft = await hash()
+  check(
+    'вкладка внизу спрашивает так же; «Уйти» — открыта она — Р-125',
+    tabAsked === true && tabStayed.hash === '#/content' && tabStayed.text === 'пара слов' && tabLeft === '#/',
+    `вопрос ${tabAsked}; ${JSON.stringify(tabStayed)}; потом ${tabLeft}`,
+  )
+
+  // ─ Соседняя строка закрывает правку, не меняя адреса
+  const neighbour = async (name, from, to) => {
+    await go('/feed')
+    await go('/health')
+    await unfold('Последние записи')
+    await tapRow(from)
+    await step(`set(${rowNote}, 'начатая заметка')`)
+    await tapRow(to)
+    const question = await asked()
+    await answer('Остаться')
+    const kept = await run(`${rowNote}?.value ?? null`)
+    await tapRow(to)
+    await answer('Уйти без сохранения')
+    const other = await run(`${rowNote}?.value ?? null`)
+    check(
+      `${name}: тап по другой при начатой правке — вопрос, «Остаться» — цела, «Уйти» — открыта другая — Р-125`,
+      question === true && kept === 'начатая заметка' && other === to,
+      `вопрос ${question}; осталось «${kept}»; открыта «${other}»`,
+    )
+    await click('.stats form button', 'Отмена')
+  }
+  await neighbour('измерение', 'утром', 'вечером')
+  await neighbour('тренировка', 'полегче', 'под дождём')
+
+  await tapRow('утром')
+  await step(`set(${rowNote}, 'начатая заметка')`)
+  await click('button.chip', 'Давление')
+  const metricAsked = await asked()
+  await answer('Остаться')
+  const metricKept = await run(`${rowNote}?.value ?? null`)
+  await click('.fold__btn', 'Измерения')
+  const foldAsked = await asked()
+  await answer('Остаться')
+  await click('button.chip', 'Давление')
+  await answer('Уйти без сохранения')
+  const pressure = await run(`document.querySelector('input[placeholder="низ"]') !== null && ${rowNote} === null`)
+  check(
+    'чип другой метрики и заголовок блока при начатой правке — вопрос; «Уйти» — другая метрика — Р-125',
+    metricAsked === true && metricKept === 'начатая заметка' && foldAsked === true && pressure === true,
+    `чип ${metricAsked}, «${metricKept}»; заголовок ${foldAsked}; давление открыто ${pressure}`,
+  )
+
+  // Набрано в строке ввода, а не в закрываемой правке: спрашивать не о чем.
+  await go('/health?open=typed-weight')
+  await step(`set(${measureRow}.querySelector('.price-input'), '70')`)
+  await tapRow('вечером')
+  const quiet = { asked: await asked(), open: await run(`${rowNote}?.value ?? null`) }
+  check(
+    'правка не тронута, начато соседнее поле — другая строка открывается без вопроса — Р-125',
+    quiet.asked === false && quiet.open === 'вечером',
+    JSON.stringify(quiet),
+  )
+  await step(`set(${measureRow}.querySelector('.price-input'), '')`)
+
+  // ─ Удаление болезни вместе с набранным
+  await go('/episode/seed-ill')
+  await step(`set(${fieldOf('Заметка')}, 'уже не нужна')`)
+  await confirmed(`byText('button', 'Удалить')?.click()`)
+  const deleted = { asked: await asked(), hash: await hash(), episode: await stored('episodes', 'id', 'seed-ill') }
+  check(
+    'болезнь удалена вместе с набранным — без вопроса, открыто «Здоровье» — Р-125',
+    deleted.asked === false && deleted.hash === '#/health' && deleted.episode === null,
+    JSON.stringify(deleted),
   )
 }
 
@@ -4576,7 +4870,29 @@ const wished = (today) => ({
   ],
 })
 
+/** Для `unsavedScenario`: по две строки, чтобы было куда тапнуть при начатой правке. */
+const typed = (today) => ({
+  content: [
+    { id: 'typed-wish', type: 'film', title: 'Проба премьеры', start: null, end: null, status: 'planned', score: null },
+    {
+      id: 'typed-weekly', type: 'series', title: 'Проба серий', start: today.slice(0, 7), end: null, status: 'active', score: null,
+      release: { date: today, weekly: true },
+    },
+    // Давно не тронутая — её одну предложит разбор.
+    {
+      id: 'typed-old', type: 'book', title: 'Проба разбора', start: null, end: null, status: 'planned', score: null,
+      updatedAt: new Date(Date.now() - 200 * 86_400_000).toISOString(),
+    },
+  ],
+  measures: [
+    { id: 'typed-weight', metric: 'weight', date: '2026-01-02', value: 80, note: 'утром' },
+    { id: 'typed-weight-2', metric: 'weight', date: '2026-01-03', value: 81, note: 'вечером' },
+  ],
+  sessions: [{ id: 'typed-session', activity: 'seed-run', date: '2026-01-02', durationMin: 30, note: 'под дождём' }],
+})
+
 const seedHabits = () => seed(habits)
+const seedTyped = () => seed(habits, typed)
 const seedWatched = () => seed(habits, watched)
 /** После `inputScenario`. Удаляется кнопкой: надгробие без живой записи копия не принимает. */
 const seedRemoved = async () => {
@@ -4611,6 +4927,8 @@ const PARTS = {
   release: [seedWished, releaseScenario, triageScenario, pauseScenario],
   // Отдельно: ему нужен пустой разбор, а разбор списка оставляет записи, если споткнулся.
   question: [seedWished, questionScenario],
+  // Отдельно: ходит по всем формам двух разделов — самый долгий из сценариев.
+  unsaved: [seedTyped, unsavedScenario],
   tap: [seedWished, findScenario, tapScenario, offlineScenario],
   // Соседа в общую базу кладёт «Рядом», демо проверяет, что там его не видно.
   demo: [seedWished, nearbyScenario, demoScenario],

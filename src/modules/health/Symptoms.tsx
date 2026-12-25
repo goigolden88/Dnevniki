@@ -1,4 +1,6 @@
 import { useState, type KeyboardEvent } from 'react'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { recentSymptoms } from './health.ts'
 import type { Episode, Tag } from '../../app/model.ts'
 
@@ -26,6 +28,8 @@ export function SymptomPicker({
   onCreate: (name: string) => Promise<string | null>
 }) {
   const [text, setText] = useState('')
+  // Своей строкой, а не полем формы болезни: та о недобавленном не знает.
+  useUnsaved(differs('', text))
 
   const symptoms = tags.filter((tag) => tag.scope === 'symptom')
   const byId = new Map(symptoms.map((tag) => [tag.id, tag]))
