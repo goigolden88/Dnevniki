@@ -2150,6 +2150,7 @@ async function scenario() {
   await suggestScenario()
   await releaseScenario()
   await triageScenario()
+  await questionScenario()
   await findScenario()
   await pauseScenario()
   await tapScenario()
@@ -3228,6 +3229,167 @@ async function triageScenario() {
       (await opener()) === null,
     `форма «${form}»; ${done?.text}; ${JSON.stringify(undone)}; ${end?.text}`,
   )
+}
+
+/**
+ * Один вопрос в день в «Заголовке» (Р-123): зависший сериал и две записи
+ * «к просмотру». Вопрос на экране один; «Досмотрел» и «Убрать» отменяются
+ * с прежними полями; ответили — второго сегодня нет; после «Жду» разбор
+ * пуст. Следующий день прогон не ждёт: память показа стирается.
+ *
+ * Записи после себя убирает: у следующих сценариев «Смотрю» пустое.
+ */
+async function questionScenario() {
+  const kept = (days, tail, over) => {
+    const at = Date.now() - days * 86_400_000
+    const stamp = new Date(at).toISOString()
+    return { id: ulidAt(at, tail), updatedAt: stamp, type: 'film', start: null, end: null, status: 'planned', score: null, ...over }
+  }
+  const stale = kept(40, 11, {
+    title: 'Старый сериал',
+    type: 'series',
+    status: 'active',
+    start: new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10),
+    end: '2025-01',
+  })
+  const first = kept(60, 12, { title: 'Проба вопроса с таким длинным названием, что оно занимает несколько строк', comment: 'советовали' })
+  const second = kept(50, 13, { title: 'Вторая проба вопроса' })
+  await restore('question.json', { content: [stale, first, second] })
+
+  const saved = (id) => stored('content', 'id', id)
+  const same = (now, was) => {
+    const flat = (each) => JSON.stringify(Object.entries({ ...each, updatedAt: '' }).sort())
+    return now !== null && flat(now) === flat(was)
+  }
+  /** «Сейчас» как на новый день: стирается, что уже спрашивали. Не на самом «Сейчас» — оно дописало бы своё. */
+  const newDay = async () => {
+    await go('/settings')
+    await run(`new Promise((done, fail) => {
+      const request = indexedDB.open('dnevniki')
+      request.onerror = () => fail(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction('settings', 'readwrite')
+        tx.objectStore('settings').delete('headline')
+        tx.oncomplete = () => { request.result.close(); done() }
+        tx.onabort = () => { request.result.close(); fail(tx.error) }
+      }
+    })`)
+    await go('/')
+  }
+  const asked = () =>
+    act(`const asks = [...document.querySelectorAll('.headline__ask')]
+      const place = asks[0]?.closest('[data-fact]')
+      return {
+        count: asks.length,
+        ask: asks[0]?.textContent ?? null,
+        id: place?.dataset.fact ?? null,
+        buttons: [...(place?.querySelectorAll('button') ?? [])].map((el) => el.textContent.trim()).join(', '),
+      }`)
+  const text = (id) =>
+    act(`return document.querySelector('.headline [data-fact="${id}"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`)
+  const press = async (id, label) => {
+    await act(`const button = [...document.querySelectorAll('.headline [data-fact="${id}"] button')]
+        .find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}» у вопроса`)})
+      button.click()`)
+    await sleep(700)
+  }
+  /** Ряд ответов в узком окне: прокрутка вбок, правый край, самая низкая кнопка, строк. */
+  const narrow = async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+    await sleep(500)
+    const seen = await act(`const buttons = [...document.querySelector('.headline__ask').parentElement.querySelectorAll('button')]
+        .map((el) => el.getBoundingClientRect())
+      return {
+        scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        count: buttons.length,
+        right: Math.max(...buttons.map((box) => box.right)),
+        low: Math.min(...buttons.map((box) => box.height)),
+        lines: new Set(buttons.map((box) => Math.round(box.top))).size,
+      }`)
+    await send('Emulation.clearDeviceMetricsOverride')
+    await sleep(300)
+    return seen
+  }
+  const fits = (seen) => seen?.scroll === 0 && seen.count === 4 && seen.right <= 320 && seen.low >= 44
+
+  // ─ «Ещё смотришь?»
+  await newDay()
+  const watch = await asked()
+  const watchNarrow = await narrow()
+  check(
+    'на «Сейчас» один вопрос — о зависшем, с тремя ответами и «Не сейчас» — Р-123',
+    watch?.count === 1 &&
+      watch.ask === 'Ещё смотришь?' &&
+      watch.id === `stale:${stale.id}` &&
+      watch.buttons === 'Досмотрел, Бросил, Смотрю, Не сейчас',
+    JSON.stringify(watch),
+  )
+  await press(watch.id, 'Досмотрел')
+  const finished = await saved(stale.id)
+  const afterFinish = await asked()
+  await press(watch.id, 'Отменить')
+  const reopened = await saved(stale.id)
+  check(
+    '«Досмотрел» в вопросе пишет окончание, второго вопроса нет; «Отменить» — прежние поля — Р-123',
+    finished?.status === 'done' && finished.end !== stale.end && afterFinish?.count === 0 && same(reopened, stale),
+    `${JSON.stringify(finished)} → ${JSON.stringify(reopened)}; вопросов ${afterFinish?.count}`,
+  )
+
+  // ─ «Ещё ждёшь?»: зависшую только что тронули, о ней больше не спросят
+  await newDay()
+  const wait = await asked()
+  const phrase = await text(wait?.id)
+  const waitNarrow = await narrow()
+  check(
+    'на другой день вопрос о первой из разбора: «В списке с…» — Р-123',
+    wait?.count === 1 &&
+      wait.ask === 'Ещё ждёшь?' &&
+      wait.id === `triage:${first.id}` &&
+      wait.buttons === 'Жду, Убрать, Начал, Не сейчас' &&
+      /^В списке с [а-я]+( \d{4})?: «Проба вопроса/.test(phrase ?? ''),
+    `${JSON.stringify(wait)}; «${phrase}»`,
+  )
+  check(
+    '320 px: ответы и «Не сейчас» без прокрутки вбок, под палец — Р-123',
+    fits(watchNarrow) && fits(waitNarrow),
+    `${JSON.stringify(watchNarrow)}; ${JSON.stringify(waitNarrow)}`,
+  )
+  await press(wait.id, 'Убрать')
+  const gone = await saved(first.id)
+  const afterRemove = await asked()
+  await press(wait.id, 'Отменить')
+  const returned = await saved(first.id)
+  check(
+    '«Убрать» — записи нет, второго вопроса тоже; «Отменить» — есть, с прежними полями — Р-123',
+    gone === null && afterRemove?.count === 0 && same(returned, first),
+    `${JSON.stringify(returned)}; вопросов ${afterRemove?.count}`,
+  )
+
+  await newDay()
+  const last = await asked()
+  await press(last?.id, 'Жду')
+  const waited = await saved(second.id)
+  const done = await text(last?.id)
+  await go('/content')
+  await act(`byText('button.chip', 'к просмотру')?.click()`)
+  await sleep(500)
+  const opener = await act(`return document.querySelector('.triage-open')?.textContent ?? null`)
+  check(
+    '«Жду» — правка без изменений и без «Отменить», в «Разобрать список» записи больше нет — Р-123',
+    last?.id === `triage:${second.id}` &&
+      same(waited, second) &&
+      waited.updatedAt > second.updatedAt &&
+      has(done ?? '', 'Готово') &&
+      !has(done ?? '', 'Отменить') &&
+      opener === null,
+    `${JSON.stringify(last)}; «${done}»; разбор: ${opener}`,
+  )
+
+  const later = new Date().toISOString()
+  await restore('question-gone.json', {
+    content: [stale, first, second].map((each) => ({ ...each, updatedAt: later, deleted: true })),
+  })
 }
 
 /**
