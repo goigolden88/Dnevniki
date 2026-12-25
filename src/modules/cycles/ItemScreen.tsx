@@ -333,7 +333,7 @@ function History({
                     {formatDateLoose(mark.date)}
                   </button>
                 </td>
-                <td className="num muted">{gap === null ? '' : `+${days(gap)}`}</td>
+                <td className="num num--wrap muted">{gap === null ? '' : `+${days(gap)}`}</td>
                 <td className="num">
                   <PriceCell mark={mark} onSet={onSetPrice} onStarted={onStarted} />
                 </td>

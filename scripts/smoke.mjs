@@ -3645,6 +3645,10 @@ async function unsavedCyclesScenario() {
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 2, mobile: true })
   await sleep(400)
   const wide = await run(`document.documentElement.scrollWidth - 320`)
+  const outside = await act(`return [...document.querySelectorAll('#root *')]
+    .filter((el) => el.getBoundingClientRect().right > 320)
+    .map((el) => el.tagName.toLowerCase() + '.' + el.className + ' ' + Math.round(el.getBoundingClientRect().left) + '…' + Math.round(el.getBoundingClientRect().right))
+    .join(', ')`)
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(400)
   check(
@@ -3652,7 +3656,7 @@ async function unsavedCyclesScenario() {
     refused?.text === '1500 с чаевыми' && has(refused.note, 'Цена — число') && untouched === 1200,
     `${JSON.stringify(refused)}; в базе ${untouched}`,
   )
-  check('замечание под ценой не даёт прокрутки вбок на 320 px — Р-126', wide <= 0, `лишних ${wide} px`)
+  check('замечание под ценой не даёт прокрутки вбок на 320 px — Р-126', wide <= 0, `лишних ${wide} px; за краем: ${outside || 'ничего'}`)
 
   // Дата той же отметки встала бы на место строки вместе с набранной ценой.
   await openDate('10.02.2026')
