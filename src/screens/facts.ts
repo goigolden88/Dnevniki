@@ -23,15 +23,25 @@ import {
 } from '../shared/core/dates.ts'
 import type { Fact } from '../shared/core/headline.ts'
 import type { ContentEntry, CycleItem, Episode, Session } from '../app/model.ts'
-import { finishedInPeriod, watching } from '../modules/content/content.ts'
-import { reasonText } from '../modules/content/labels.ts'
+import { addedOn, finishedInPeriod, staleWatching, watching } from '../modules/content/content.ts'
+import { reasonText, sinceMonthText, statusLabel } from '../modules/content/labels.ts'
 import { suggestForToday } from '../modules/content/reasons.ts'
 import { releaseState, upcoming, type Dates } from '../modules/content/release.ts'
+import { triageQueue } from '../modules/content/triage.ts'
 import type { CycleState } from '../modules/cycles/cycles.ts'
 import { healthStats, openEpisodes, trainingTotals } from '../modules/health/health.ts'
 
-/** Кнопки фактов: по ним экран решает, что записать. */
-export type FactButton = 'recover' | 'mark' | 'start'
+/**
+ * Кнопки фактов: по ним экран решает, что записать. `touch` — «Смотрю» и
+ * «Жду»: правка без изменений.
+ */
+export type FactButton = 'recover' | 'mark' | 'start' | 'finish' | 'drop' | 'touch' | 'remove'
+
+/** Вопросы (Р-123) — ниже болезни, выше циклов: иначе за просроченным их никто не увидел бы. */
+const QUESTION_WEIGHT = 1.5
+
+/** О скольких зависших говорить разом. */
+const STALE_FACTS = 2
 
 /** Факт и запись, о которой он: по ней пишет кнопка, и её же возвращает «Отменить». */
 export type TodayFact = Fact & { entry?: ContentEntry; item?: CycleItem; episode?: Episode }
@@ -46,12 +56,17 @@ export type TodayData = {
   dates?: Dates
 }
 
-const button = (id: FactButton, label: string) => [{ id, label }]
+const answer = (id: FactButton, label: string) => ({ id, label })
+/** Отменять нечем: отсчёт сдвинут, прежнего времени правки не вернуть. */
+const touch = (label: string) => ({ ...answer('touch', label), final: true })
+const button = (id: FactButton, label: string) => [answer(id, label)]
 const entryLink = (entry: ContentEntry) => `/content?open=${entry.id}`
 
 export function todayFacts(data: TodayData, day: DateStr): TodayFact[] {
   return [
     ...illnesses(data, day),
+    ...stillWatching(data, day),
+    ...stillWaiting(data, day),
     ...overdue(data, day),
     ...premieres(data, day),
     ...newEpisodes(data, day),
@@ -78,6 +93,53 @@ function illnesses({ episodes }: TodayData, day: DateStr): TodayFact[] {
       episode,
     }
   })
+}
+
+/**
+ * «Ещё смотришь?» (Р-58) — отбор тот же, что у карточки. Чей вопрос сегодня,
+ * выбирает ядро: он один на блок и на день (Р-123).
+ */
+function stillWatching({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
+  return staleWatching(entries, day, dates)
+    .slice(0, STALE_FACTS)
+    .map(({ entry, days: quiet }) => ({
+      id: `stale:${entry.id}`,
+      kind: 'due',
+      weight: QUESTION_WEIGHT,
+      title: `«${entry.title}» не трогали ${days(quiet)}`,
+      num: String(quiet),
+      unit: plural(quiet, ['день', 'дня', 'дней']),
+      text: `без новостей: «${entry.title}»`,
+      link: entryLink(entry),
+      ask: 'Ещё смотришь?',
+      actions: [answer('finish', 'Досмотрел'), answer('drop', 'Бросил'), touch('Смотрю')],
+      entry,
+    }))
+}
+
+/**
+ * «Ещё ждёшь?» — первая, кого показал бы «Разобрать список» (Р-112), и только
+ * она: спрятана «Не сейчас» — следующая на её место не встаёт (Р-123). Мелко:
+ * очередь в сотню записей заняла бы крупную фразу на месяцы.
+ */
+function stillWaiting({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
+  const [entry] = triageQueue(entries, day, dates)
+  if (entry === undefined) return []
+  const added = addedOn(entry)
+  const where = added === null ? `В списке «${statusLabel('planned')}»` : `В списке ${sinceMonthText(added, day)}`
+  return [
+    {
+      id: `triage:${entry.id}`,
+      kind: 'due',
+      weight: QUESTION_WEIGHT,
+      small: true,
+      title: `${where}: «${entry.title}»`,
+      link: entryLink(entry),
+      ask: 'Ещё ждёшь?',
+      actions: [touch('Жду'), answer('remove', 'Убрать'), answer('start', 'Начал')],
+      entry,
+    },
+  ]
 }
 
 /** Срок прошёл или сегодня. Подходящее к сроку и отложенное — не факты. */

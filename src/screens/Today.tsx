@@ -64,6 +64,11 @@ export function Today() {
     if (button === 'recover' && episode) await health.closeEpisode(episode.id)
     if (button === 'mark' && item) await cycles.mark(item)
     if (button === 'start' && entry) await content.startEntry(entry.id)
+    // Ответы на вопрос дня (Р-123) — те же, что в карточке и в разборе списка.
+    if (button === 'finish' && entry) await content.finishEntry(entry.id)
+    if (button === 'drop' && entry) await content.dropEntry(entry.id)
+    if (button === 'touch' && entry) await content.touchEntry(entry.id)
+    if (button === 'remove' && entry) await content.removeEntry(entry.id)
   }
 
   async function undo({ episode, item, entry }: TodayFact, action: string) {
@@ -71,7 +76,9 @@ export function Today() {
     if (button === 'recover' && episode) await health.reopenEpisode(episode.id)
     // Повторная отметка снимает сегодняшнюю (Р-114).
     if (button === 'mark' && item) await cycles.mark(item)
-    if (button === 'start' && entry) await content.returnEntry(entry)
+    if ((button === 'start' || button === 'remove') && entry) await content.returnEntry(entry)
+    // Не `returnEntry`: прежнее окончание возвращает только эта (Р-104).
+    if ((button === 'finish' || button === 'drop') && entry) await content.reopenEntry(entry.id, entry)
   }
 
   // Сбой чтения базы скажет список циклов: читают они одну и ту же.
