@@ -114,10 +114,28 @@ describe('срез итогов — Р-91', () => {
 
   it('ничего не известно из названий, заметок, симптомов, комментариев и цен', () => {
     const data = filled()
-    const text = JSON.stringify(buildSummary(summary(data, DAY), data, DAY))
-    expect(text).not.toMatch(/секрет/)
-    expect(text).not.toContain('1234')
-    expect(text).not.toContain('tag-')
+    // То, что идёт в планы (Р-124), — с тем же «секретом» во всех остальных полях.
+    data.items.push({ id: 'item-2', updatedAt: T, name: 'Фильтр воды', cat: 'Дом-секрет', group: 'куст-секрет', intervalDays: 30, note: 'план-секрет' })
+    data.cycleEvents.push({ id: 'ev-2', updatedAt: T, itemId: 'item-2', date: '2026-09-20', price: 1234, note: 'план-секрет' })
+    data.content.push({
+      id: 'c5', updatedAt: T, type: 'film', title: 'Дюна', titleOrig: 'ориг-секрет', start: null, end: null, status: 'planned', score: 7, comment: 'коммент-секрет', release: { date: '2026-12' },
+    })
+    const { ahead, ...rest } = checkSummary(buildSummary(summary(data, DAY), data, DAY))
+    // Сами планы: кривой ядро выбросило бы молча. Просроченной «позиции-секрет» среди них нет.
+    expect(ahead).toEqual({
+      items: [
+        { key: 'cycle.item-2', name: 'Фильтр воды', when: '2026-10-20', link: '/cycle/item-2' },
+        { key: 'release.c5', name: 'Дюна', when: '2026-12', link: '/content' },
+      ],
+      rest: 0,
+    })
+    for (const text of [JSON.stringify(rest), JSON.stringify(ahead)]) {
+      expect(text).not.toMatch(/секрет/)
+      expect(text).not.toContain('1234')
+      expect(text).not.toContain('tag-')
+    }
+    // Название позиции — только в планах.
+    expect(JSON.stringify(rest)).not.toContain('Фильтр воды')
   })
 
   it('болезнь: дни по пересечению, наложения склеены, незакрытый — по день расчёта', () => {
