@@ -3281,6 +3281,56 @@ async function triageScenario() {
   )
 }
 
+// ─ Набранное и «Назад» (Р-125): общее для `unsavedScenario` и `unsavedCyclesScenario`
+
+const back = async () => {
+  await run('history.back()')
+  await sleep(600)
+}
+const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+const answer = async (label) => {
+  await act(`byText('dialog.leave button', ${JSON.stringify(label)})?.click()`)
+  await sleep(600)
+}
+const hash = () => run('location.hash')
+/** Шаг и пауза: перерисовка и защита от второго тапа (Р-104). */
+const step = async (body, ms = 600) => {
+  await act(body)
+  await sleep(ms)
+}
+const click = (tag, label) => step(`byText(${JSON.stringify(tag)}, ${JSON.stringify(label)}).click()`)
+
+/**
+ * Одна форма: набрать, «Назад» — вопрос, «Остаться» — всё на месте;
+ * записать, «Назад» — без вопроса и на прежний экран, ровно один.
+ * `field` — выражение поля, `text` — что в него набрать.
+ */
+const guards = async (name, at, { open, field, text, more = '', save }) => {
+  await go('/feed')
+  await go(at)
+  await open?.()
+  await step(`${more}
+    set(${field}, ${JSON.stringify(text)})`)
+  await back()
+  const question = await asked()
+  await answer('Остаться')
+  const stayed = { hash: await hash(), text: await run(`${field}?.value ?? null`), asked: await asked() }
+  await save()
+  await sleep(300)
+  await back()
+  const after = { asked: await asked(), hash: await hash() }
+  check(
+    `${name}: «Назад» спрашивает, «Остаться» — набранное на месте, записано — уходит молча — Р-125`,
+    question === true &&
+      stayed.hash === `#${at}` &&
+      stayed.text === text &&
+      stayed.asked === false &&
+      after.asked === false &&
+      after.hash === '#/feed',
+    `вопрос ${question}; ${JSON.stringify(stayed)}; после записи ${JSON.stringify(after)}`,
+  )
+}
+
 /**
  * Набранное не пропадает от «Назад» (Р-125): каждая форма «Контента» и
  * «Здоровья» спрашивает, пока не записано, и молчит после записи; вкладка,
@@ -3290,54 +3340,6 @@ async function triageScenario() {
 async function unsavedScenario() {
   const yesterday = localDay(new Date(Date.now() - 86_400_000))
   const nextYear = new Date().getFullYear() + 1
-
-  const back = async () => {
-    await run('history.back()')
-    await sleep(600)
-  }
-  const asked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
-  const answer = async (label) => {
-    await act(`byText('dialog.leave button', ${JSON.stringify(label)})?.click()`)
-    await sleep(600)
-  }
-  const hash = () => run('location.hash')
-  /** Шаг и пауза: перерисовка и защита от второго тапа (Р-104). */
-  const step = async (body, ms = 600) => {
-    await act(body)
-    await sleep(ms)
-  }
-  const click = (tag, label) => step(`byText(${JSON.stringify(tag)}, ${JSON.stringify(label)}).click()`)
-
-  /**
-   * Одна форма: набрать, «Назад» — вопрос, «Остаться» — всё на месте;
-   * записать, «Назад» — без вопроса и на прежний экран, ровно один.
-   * `field` — выражение поля, `text` — что в него набрать.
-   */
-  const guards = async (name, at, { open, field, text, more = '', save }) => {
-    await go('/feed')
-    await go(at)
-    await open?.()
-    await step(`${more}
-      set(${field}, ${JSON.stringify(text)})`)
-    await back()
-    const question = await asked()
-    await answer('Остаться')
-    const stayed = { hash: await hash(), text: await run(`${field}?.value ?? null`), asked: await asked() }
-    await save()
-    await sleep(300)
-    await back()
-    const after = { asked: await asked(), hash: await hash() }
-    check(
-      `${name}: «Назад» спрашивает, «Остаться» — набранное на месте, записано — уходит молча — Р-125`,
-      question === true &&
-        stayed.hash === `#${at}` &&
-        stayed.text === text &&
-        stayed.asked === false &&
-        after.asked === false &&
-        after.hash === '#/feed',
-      `вопрос ${question}; ${JSON.stringify(stayed)}; после записи ${JSON.stringify(after)}`,
-    )
-  }
 
   // ─ «Контент»
   await guards('новая запись', '/content', {
@@ -3558,6 +3560,264 @@ async function unsavedScenario() {
     deleted.asked === false && deleted.hash === '#/health' && deleted.episode === null,
     JSON.stringify(deleted),
   )
+}
+
+/**
+ * То же в циклах и названиях, и поля, которые пишутся по уходу с них (Р-126):
+ * верное «Назад» записывает и уходит без вопроса, непонятое остаётся в поле
+ * с замечанием и спрашивает.
+ */
+async function unsavedCyclesScenario() {
+  // Без окна уход с поля сам не случается, и верная цена от «Назад» не записалась бы.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  const nextYear = new Date().getFullYear() + 1
+
+  /** Набрать, стоя в поле. */
+  const type = (field, text) => step(`const typed = ${field}
+    typed.focus()
+    set(typed, ${JSON.stringify(text)})`)
+  const leaveField = () => step(`document.activeElement.blur()`)
+  /** Поле: что в нём и что сказано под ним. Не с «(» или «[»: шаг склеился бы с концом помощников. */
+  const seen = (field) => act(`const el = ${field}
+    if (!el) return null
+    return { text: el.value, note: el.parentElement.querySelector('.field__error')?.textContent ?? '' }`)
+
+  // ─ Формы с кнопкой
+  await guards('новая позиция', '/', {
+    open: () => click('button', 'Добавить позицию'),
+    field: fieldOf('Название'),
+    text: 'Проба заведённая',
+    more: `set(${fieldOf('Категория')}, 'Дом')
+      set(${fieldOf('Группа')}, 'Своя')`,
+    // Открытая снова помнит категорию и группу: не тронута — спрашивать не о чем.
+    save: async () => {
+      await click('form button', 'Добавить')
+      await click('button', 'Добавить позицию')
+    },
+  })
+  await guards('правка позиции', '/cycle/draft-1', {
+    field: fieldOf('Название'),
+    text: 'Проба записанная',
+    save: () => click('form button', 'Сохранить'),
+  })
+  const markPrice = `[...document.querySelectorAll('section')]
+    .find((el) => el.querySelector('h2')?.textContent === 'Отметка задним числом')?.querySelector('.price-input')`
+  await guards('отметка задним числом', '/cycle/draft-1', {
+    field: markPrice,
+    text: '300',
+    more: `set([...document.querySelectorAll('section')]
+      .find((el) => el.querySelector('h2')?.textContent === 'Отметка задним числом').querySelector('input[type=date]'), '2026-03-10')`,
+    save: () => click('button', 'Добавить'),
+  })
+  const openDate = (day) => step(`document.querySelector('[aria-label="Дата отметки ${day}"]').click()`)
+  const markDate = `document.querySelector('input[aria-label^="Новая дата отметки"]')`
+  await guards('дата отметки', '/cycle/draft-1', {
+    open: () => openDate('10.01.2026'),
+    field: markDate,
+    text: '2026-01-12',
+    save: () => click('form button', 'Сохранить'),
+  })
+  await guards('«Отложить» до даты', '/cycle/draft-1', {
+    open: () => click('button', 'Отложить'),
+    field: `document.querySelector('.pause input[type=date]')`,
+    text: `${nextYear}-06-01`,
+    save: () => step(`document.querySelector('.pause form button').click()`),
+  })
+  const newCategory = `document.querySelector('input[placeholder="Новая категория"]')`
+  await guards('новая категория', '/settings', {
+    open: () => unfold('Категории и названия'),
+    field: newCategory,
+    text: 'Проба категории',
+    save: () => step(`${newCategory}.closest('form').querySelector('button').click()`),
+  })
+
+  // ─ Цена отметки
+  const priceOf = async (id) => (await stored('cycleEvents', 'id', id))?.price
+  const cell = `document.querySelector('.stats .price-input')`
+  const openPrice = () => step(`document.querySelector('[aria-label="Цена отметки 10.02.2026"]').click()`)
+  await go('/feed')
+  await go('/cycle/draft-1')
+  await openPrice()
+  await type(cell, '1500 с чаевыми')
+  await leaveField()
+  const refused = await seen(cell)
+  const untouched = await priceOf('draft-mark-2')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 2, mobile: true })
+  await sleep(400)
+  const wide = await run(`document.documentElement.scrollWidth - 320`)
+  const outside = await act(`return [...document.querySelectorAll('#root *')]
+    .filter((el) => el.getBoundingClientRect().right > 320)
+    .map((el) => el.tagName.toLowerCase() + '.' + el.className + ' ' + Math.round(el.getBoundingClientRect().left) + '…' + Math.round(el.getBoundingClientRect().right))
+    .join(', ')`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(400)
+  check(
+    'непонятая цена отметки: поле открыто, сказано почему, в базе прежняя — Р-126',
+    refused?.text === '1500 с чаевыми' && has(refused.note, 'Цена — число') && untouched === 1200,
+    `${JSON.stringify(refused)}; в базе ${untouched}`,
+  )
+  check('замечание под ценой не даёт прокрутки вбок на 320 px — Р-126', wide <= 0, `лишних ${wide} px; за краем: ${outside || 'ничего'}`)
+
+  // Дата той же отметки встала бы на место строки вместе с набранной ценой.
+  await openDate('10.02.2026')
+  const rowAsked = await asked()
+  await answer('Остаться')
+  const rowKept = await seen(cell)
+  await back()
+  const priceAsked = await asked()
+  await answer('Остаться')
+  const priceKept = await seen(cell)
+  await back()
+  await answer('Уйти без сохранения')
+  const priceLeft = { hash: await hash(), price: await priceOf('draft-mark-2') }
+  check(
+    'непонятая цена: «Назад» и тап по дате этой отметки спрашивают, «Остаться» — текст цел, «Уйти» — цена прежняя — Р-126',
+    rowAsked === true &&
+      rowKept?.text === '1500 с чаевыми' &&
+      priceAsked === true &&
+      priceKept?.text === '1500 с чаевыми' &&
+      priceLeft.hash === '#/feed' &&
+      priceLeft.price === 1200,
+    `дата: ${rowAsked}, ${JSON.stringify(rowKept)}; «Назад»: ${priceAsked}, ${JSON.stringify(priceKept)}; ${JSON.stringify(priceLeft)}`,
+  )
+
+  /** Верное значение и сразу «Назад»: записалось само, экран сменился без ответа. */
+  const passes = async (name, at, open, field, text, read, expected) => {
+    await go('/feed')
+    await go(at)
+    await open()
+    await type(field, text)
+    await back()
+    const after = { asked: await asked(), hash: await hash(), value: await read() }
+    check(
+      `${name} и сразу «Назад» — записано, ушли без ответа на вопрос — Р-126`,
+      after.asked === false && after.hash === '#/feed' && after.value === expected,
+      JSON.stringify(after),
+    )
+  }
+  await passes('цена отметки', '/cycle/draft-1', openPrice, cell, '1500', () => priceOf('draft-mark-2'), 1500)
+
+  // ─ Дата другой отметки закрывает начатую
+  await go('/cycle/draft-1')
+  await openDate('12.01.2026')
+  await step(`set(${markDate}, '2026-01-20')`)
+  await openDate('10.02.2026')
+  const dateAsked = await asked()
+  await answer('Остаться')
+  const dateKept = await run(`${markDate}?.value`)
+  await openDate('10.02.2026')
+  await answer('Уйти без сохранения')
+  const dateOther = await run(`${markDate}?.value`)
+  // Набрано ниже, в другом поле: оно остаётся, спрашивать не о чем.
+  await step(`set(${markPrice}, '50')`)
+  await openDate('12.01.2026')
+  const dateQuiet = { asked: await asked(), date: await run(`${markDate}?.value`) }
+  await step(`set(${markPrice}, '')`)
+  check(
+    'дата другой отметки при начатой — вопрос, «Остаться» — цела, «Уйти» — открыта другая; не начата — без вопроса — Р-126',
+    dateAsked === true &&
+      dateKept === '2026-01-20' &&
+      dateOther === '2026-02-10' &&
+      dateQuiet.asked === false &&
+      dateQuiet.date === '2026-01-12',
+    `вопрос ${dateAsked}, ${dateKept}; потом ${dateOther}; ${JSON.stringify(dateQuiet)}`,
+  )
+
+  // ─ Быстрая кнопка
+  const card = async () => (await stored('templates', 'id', 'seed-quick')) ?? {}
+  const quickPrice = `document.querySelector('.quick__card:not(.category) .price-input')`
+  const openQuick = () => unfold('Быстрые кнопки')
+  await go('/feed')
+  await go('/settings')
+  await openQuick()
+  await type(quickPrice, 'семьсот')
+  await leaveField()
+  const quickRefused = await seen(quickPrice)
+  await back()
+  const quickAsked = await asked()
+  await answer('Остаться')
+  const quickKept = await seen(quickPrice)
+  // Та же цена другой записью: поле возвращает записанный вид.
+  await type(quickPrice, '7 00')
+  await leaveField()
+  const quickSame = await seen(quickPrice)
+  await back()
+  const quickAfter = { asked: await asked(), hash: await hash(), price: (await card()).preset?.marks?.[0]?.price }
+  check(
+    'цена в быстрой кнопке: непонятая — замечание и вопрос; та же другой записью — без вопроса — Р-126',
+    has(quickRefused?.note ?? '', 'Цена — число') &&
+      quickAsked === true &&
+      quickKept?.text === 'семьсот' &&
+      quickSame?.text === '700' &&
+      quickSame.note === '' &&
+      quickAfter.asked === false &&
+      quickAfter.hash === '#/feed' &&
+      quickAfter.price === 700,
+    `${JSON.stringify(quickRefused)}; вопрос ${quickAsked}, ${JSON.stringify(quickKept)}; ${JSON.stringify(quickSame)}; ${JSON.stringify(quickAfter)}`,
+  )
+  await passes('цена в быстрой кнопке', '/settings', openQuick, quickPrice, '800', async () => (await card()).preset?.marks?.[0]?.price, 800)
+  await passes(
+    'название кнопки',
+    '/settings',
+    openQuick,
+    `document.querySelector('.quick__card:not(.category) .field input')`,
+    'Всё сразу',
+    async () => (await card()).label,
+    'Всё сразу',
+  )
+
+  // ─ Название, которое уже есть, а слить отказались
+  const taken = async (what, name, other, still) => {
+    const field = `document.querySelector('input[aria-label="Название ${what} «${name}»"]')`
+    await go('/feed')
+    await go('/settings')
+    await unfold('Категории и названия')
+    await run(`window.smokeConfirm ??= window.confirm
+      window.smokeAsked = null
+      window.confirm = (text) => { window.smokeAsked = text; return false }`)
+    await type(field, other)
+    await leaveField()
+    const merge = await run('window.smokeAsked')
+    const kept = await seen(field)
+    await back()
+    const question = await asked()
+    await answer('Остаться')
+    const stayed = await seen(field)
+    await type(field, '')
+    await leaveField()
+    const restored = await seen(field)
+    await back()
+    const after = { asked: await asked(), hash: await hash(), still: await still() }
+    await run('window.confirm = window.smokeConfirm')
+    check(
+      `название ${what} занято, слить отказались: набранное с замечанием на месте, «Назад» спрашивает; стёр — прежнее, без вопроса — Р-126`,
+      has(merge ?? '', 'Слить') &&
+        kept?.text === other &&
+        has(kept.note, 'такое название уже есть') &&
+        question === true &&
+        stayed?.text === other &&
+        restored?.text === name &&
+        restored.note === '' &&
+        after.asked === false &&
+        after.hash === '#/feed' &&
+        after.still === true,
+      `«${merge}»; ${JSON.stringify(kept)}; вопрос ${question}, ${JSON.stringify(stayed)}; стёрто — ${JSON.stringify(restored)}; ${JSON.stringify(after)}`,
+    )
+  }
+  await taken('категории', 'Гигиена', 'Дом', async () => (await stored('categories', 'name', 'Гигиена')) !== null)
+  await taken('группы', 'Первая', 'Вторая', async () => (await stored('items', 'id', 'draft-1'))?.group === 'Первая')
+
+  // ─ Удаление позиции вместе с набранным
+  await go('/cycle/draft-gone')
+  await step(`set(${fieldOf('Название')}, 'уже не нужна')`)
+  await confirmed(`byText('button', 'Удалить')?.click()`)
+  const deleted = { asked: await asked(), hash: await hash(), item: await stored('items', 'id', 'draft-gone') }
+  check(
+    'позиция с начатой правкой удалена — без вопроса, открыто «Сейчас» — Р-126',
+    deleted.asked === false && deleted.hash === '#/' && deleted.item === null,
+    JSON.stringify(deleted),
+  )
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
 }
 
 /**
@@ -4891,8 +5151,28 @@ const typed = (today) => ({
   sessions: [{ id: 'typed-session', activity: 'seed-run', date: '2026-01-02', durationMin: 30, note: 'под дождём' }],
 })
 
+/** Для `unsavedCyclesScenario`: две группы в одной категории, позиция на удаление, кнопка с ценой. */
+const drafted = () => ({
+  items: [
+    { id: 'draft-1', name: 'Проба правки', cat: 'Гигиена', group: 'Первая', intervalDays: 30 },
+    { id: 'draft-2', name: 'Проба соседа', cat: 'Гигиена', group: 'Вторая', intervalDays: 30 },
+    { id: 'draft-gone', name: 'Проба удаления', cat: 'Гигиена', intervalDays: 45 },
+  ],
+  cycleEvents: [
+    { id: 'draft-mark-1', itemId: 'draft-1', date: '2026-01-10' },
+    { id: 'draft-mark-2', itemId: 'draft-1', date: '2026-02-10', price: 1200 },
+  ],
+  templates: [
+    {
+      id: 'seed-quick', label: '', kind: 'cycle', order: 0,
+      preset: { marks: [{ itemId: 'draft-1', price: 700 }, { itemId: 'draft-2' }] },
+    },
+  ],
+})
+
 const seedHabits = () => seed(habits)
 const seedTyped = () => seed(habits, typed)
+const seedDrafted = () => seed(habits, drafted)
 const seedWatched = () => seed(habits, watched)
 /** После `inputScenario`. Удаляется кнопкой: надгробие без живой записи копия не принимает. */
 const seedRemoved = async () => {
@@ -4929,6 +5209,8 @@ const PARTS = {
   question: [seedWished, questionScenario],
   // Отдельно: ходит по всем формам двух разделов — самый долгий из сценариев.
   unsaved: [seedTyped, unsavedScenario],
+  // Отдельно по той же причине: все формы циклов и названий.
+  cycles: [seedDrafted, unsavedCyclesScenario],
   tap: [seedWished, findScenario, tapScenario, offlineScenario],
   // Соседа в общую базу кладёт «Рядом», демо проверяет, что там его не видно.
   demo: [seedWished, nearbyScenario, demoScenario],

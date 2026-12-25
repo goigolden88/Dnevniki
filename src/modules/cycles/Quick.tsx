@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import type { TemplateMark, TemplateState } from './cycles.ts'
-import { formatMoney, parsePrice, templateButtonText, templateLabel } from './labels.ts'
+import { formatMoney, parsePrice, PRICE_NOTE, templateButtonText, templateLabel } from './labels.ts'
 import { useCycles } from './useCycles.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
+import { differs } from '../../shared/ui/leave.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
+import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 
 /**
@@ -168,6 +171,7 @@ function TemplateCard({
   const id = state.template.id
   const marks = marksOf(state)
   const [label, setLabel] = useState(state.template.label)
+  useUnsaved(differs(state.template.label, label))
 
   // Составное название показывается подсказкой в пустом поле: видно, как
   // кнопка называется сейчас, и понятно, что его можно заменить своим.
@@ -244,7 +248,10 @@ function TemplateCard({
   )
 }
 
-/** Цена позиции в кнопке. Опечатка не стирает цену — как у цены в истории. */
+/**
+ * Цена позиции в кнопке. Опечатка не стирает цену — как у цены в истории:
+ * набранное остаётся в поле с замечанием (Р-126).
+ */
 function MarkPrice({
   price,
   onCommit,
@@ -252,24 +259,36 @@ function MarkPrice({
   price: number | null
   onCommit: (price: number | null) => void
 }) {
-  const [text, setText] = useState(price === null ? '' : String(price))
+  const written = price === null ? '' : String(price)
+  const [text, setText] = useState(written)
+  /** Уходили с поля с непонятым вводом: замечание видно, пока он не поправлен. */
+  const [checked, setChecked] = useState(false)
+  useUnsaved(differs(written, text))
+
+  const parsed = parsePrice(text)
+  const bad = parsed === null && text.trim() !== ''
 
   function commit() {
-    const parsed = parsePrice(text)
-    if (parsed === null && text.trim() !== '') return
-    if (parsed === price) return
-    onCommit(parsed)
+    setChecked(bad)
+    if (bad) return
+    // Та же цена другой записью, «1 500» вместо «1500»: не правка, и поле
+    // показывает записанное — иначе оно числилось бы несохранённым вечно.
+    if (parsed === price) setText(written)
+    else onCommit(parsed)
   }
 
   return (
-    <input
-      className="price-input"
-      value={text}
-      inputMode="decimal"
-      placeholder="без цены"
-      aria-label={price === null ? 'Цена не задана' : `Цена ${formatMoney(price)}`}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={commit}
-    />
+    <>
+      <input
+        className="price-input"
+        value={text}
+        inputMode="decimal"
+        placeholder="без цены"
+        aria-label={price === null ? 'Цена не задана' : `Цена ${formatMoney(price)}`}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+      />
+      <FieldNote text={checked && bad && PRICE_NOTE} />
+    </>
   )
 }

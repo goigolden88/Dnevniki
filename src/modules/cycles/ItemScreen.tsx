@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   daysBetween,
@@ -10,7 +10,9 @@ import {
   type DateStr,
 } from '../../shared/core/dates.ts'
 import type { CycleEvent } from '../../app/model.ts'
+import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { changedFields } from '../../ui/edits.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { DATE_NOTE } from '../../ui/notes.ts'
@@ -227,6 +229,18 @@ function Divergence({
   )
 }
 
+/** Строка «Истории» говорит списку, набрано ли в ней незаписанное. */
+type TellStarted = (id: string, dirty: boolean) => void
+
+/** Правка в строке: ядру — ради «Назад», списку — ради тапа по дате, который её закроет. */
+function useStarted(id: string, dirty: boolean, tell: TellStarted): void {
+  useUnsaved(dirty)
+  useEffect(() => {
+    tell(id, dirty)
+    return () => tell(id, false)
+  }, [id, dirty, tell])
+}
+
 /**
  * История отметок, новые сверху. Рядом с каждой — промежуток до предыдущей:
  * ради этих чисел экран и открывают, в плоском списке дат они не видны.
@@ -251,6 +265,23 @@ function History({
 }) {
   /** Чья дата открыта на правку. */
   const [dating, setDating] = useState<string | null>(null)
+  /** Отметки, у которых набрана и не записана дата или цена. */
+  const started = useRef(new Set<string>())
+  const onStarted = useCallback<TellStarted>((id, dirty) => {
+    if (dirty) started.current.add(id)
+    else started.current.delete(id)
+  }, [])
+
+  /**
+   * Поле даты встаёт на место строки: закроются начатая дата другой отметки
+   * и цена этой. Набрано в них — сперва вопрос; о набранном в других полях
+   * экрана спрашивать незачем, они остаются.
+   */
+  function openDate(id: string) {
+    const closing = started.current.has(id) || (dating !== null && started.current.has(dating))
+    if (closing) askToLeave(() => setDating(id))
+    else setDating(id)
+  }
 
   if (marks.length === 0) {
     return (
@@ -280,7 +311,12 @@ function History({
               return (
                 <tr key={mark.id}>
                   <td colSpan={4}>
-                    <DateForm mark={mark} onSet={onSetDate} onDone={() => setDating(null)} />
+                    <DateForm
+                      mark={mark}
+                      onSet={onSetDate}
+                      onDone={() => setDating(null)}
+                      onStarted={onStarted}
+                    />
                   </td>
                 </tr>
               )
@@ -291,15 +327,15 @@ function History({
                   <button
                     type="button"
                     className="link-btn"
-                    onClick={() => setDating(mark.id)}
+                    onClick={() => openDate(mark.id)}
                     aria-label={`Дата отметки ${formatDateLoose(mark.date)}`}
                   >
                     {formatDateLoose(mark.date)}
                   </button>
                 </td>
-                <td className="num muted">{gap === null ? '' : `+${days(gap)}`}</td>
+                <td className="num num--wrap muted">{gap === null ? '' : `+${days(gap)}`}</td>
                 <td className="num">
-                  <PriceCell mark={mark} onSet={onSetPrice} />
+                  <PriceCell mark={mark} onSet={onSetPrice} onStarted={onStarted} />
                 </td>
                 <td className="num">
                   <button
@@ -328,18 +364,28 @@ function History({
  * Цена одной отметки: показывается текстом, правится на месте.
  *
  * Пустое поле убирает цену — другого способа стереть ошибочно введённую
- * сумму нет. Нечитаемый ввод не стирает ничего: отмена молчаливее, чем
- * запись нуля вместо «1 500 руб с копейками».
+ * сумму нет. Нечитаемый ввод не стирает ничего и остаётся в поле
+ * с замечанием (Р-126): закрытое поле выглядело бы записанным.
  */
 function PriceCell({
   mark,
   onSet,
+  onStarted,
 }: {
   mark: CycleEvent
   onSet: (id: string, price: number | null) => Promise<void>
+  onStarted: TellStarted
 }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
+  /** Уходили с поля с непонятым вводом: замечание видно, пока он не поправлен. */
+  const [checked, setChecked] = useState(false)
+
+  const written = mark.price === undefined ? '' : String(mark.price)
+  useStarted(mark.id, editing && differs(written, text), onStarted)
+
+  const parsed = parsePrice(text)
+  const bad = parsed === null && text.trim() !== ''
 
   if (!editing) {
     return (
@@ -347,7 +393,8 @@ function PriceCell({
         type="button"
         className={mark.price === undefined ? 'link-btn muted' : 'link-btn'}
         onClick={() => {
-          setText(mark.price === undefined ? '' : String(mark.price))
+          setText(written)
+          setChecked(false)
           setEditing(true)
         }}
         aria-label={`Цена отметки ${formatDateLoose(mark.date)}`}
@@ -358,29 +405,32 @@ function PriceCell({
   }
 
   function commit() {
-    setEditing(false)
-    const parsed = parsePrice(text)
     // Непустая строка, из которой не вышло числа, — это опечатка,
     // и стирать по ней существующую цену нельзя.
-    if (parsed === null && text.trim() !== '') return
+    setChecked(bad)
+    if (bad) return
+    setEditing(false)
     if (parsed === (mark.price ?? null)) return
     void onSet(mark.id, parsed)
   }
 
   return (
-    <input
-      className="price-input"
-      value={text}
-      autoFocus
-      inputMode="decimal"
-      placeholder="₽"
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-        if (e.key === 'Escape') setEditing(false)
-      }}
-    />
+    <>
+      <input
+        className="price-input"
+        value={text}
+        autoFocus
+        inputMode="decimal"
+        placeholder="₽"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') setEditing(false)
+        }}
+      />
+      <FieldNote text={checked && bad && PRICE_NOTE} />
+    </>
   )
 }
 
@@ -399,13 +449,18 @@ function DateForm({
   mark,
   onSet,
   onDone,
+  onStarted,
 }: {
   mark: CycleEvent
   onSet: (id: string, date: DateStr) => Promise<MoveResult>
   onDone: () => void
+  onStarted: TellStarted
 }) {
-  const [date, setDate] = useState(isDateStr(mark.date) ? mark.date : '')
+  /** Неточная дата в поле не встаёт: с пустым оно и открылось. */
+  const written = isDateStr(mark.date) ? mark.date : ''
+  const [date, setDate] = useState(written)
   const [taken, setTaken] = useState<string | null>(null)
+  useStarted(mark.id, differs(written, date), onStarted)
 
   /** Другая дата — прежнее «занято» к ней уже не относится. */
   function pick(day: string) {
@@ -470,6 +525,12 @@ function AddMark({
 }) {
   const [date, setDate] = useState(today())
   const [price, setPrice] = useState('')
+  /**
+   * Дата последней записанной отсюда отметки, до первой — та, с которой
+   * открылись. Записал за вчера — вчера в поле и осталось, и это не набранное.
+   */
+  const [written, setWritten] = useState(date)
+  useUnsaved(differs('', price) || differs(written, date))
   /** Нажимали «Добавить» с непонятым вводом: замечания видны, пока он не поправлен. */
   const [checked, setChecked] = useState(false)
   /** Чем кончилось прошлое «Добавить». К другой дате или цене уже не относится. */
@@ -504,6 +565,7 @@ function AddMark({
         else setNote(said)
         // Набрали другое, пока шла запись, — оно остаётся.
         if (action.kind === 'new' || action.kind === 'price') {
+          setWritten(date)
           setPrice((now) => (now === price ? '' : now))
         }
       } catch (error) {
@@ -578,10 +640,9 @@ function ItemForm({
 }) {
   const navigate = useNavigate()
   const [asking, setAsking] = useState(false)
-  const { form, touched, edit, saved } = useEdits({
-    ...draft,
-    intervalDays: draft.intervalDays === null ? '' : String(draft.intervalDays),
-  })
+  const record = { ...draft, intervalDays: draft.intervalDays === null ? '' : String(draft.intervalDays) }
+  const { form, touched, edit, saved } = useEdits(record)
+  useUnsaved(differs(record, form))
   const { busy, once } = useOnce()
   const [failure, setFailure] = useState('')
   const [checked, setChecked] = useState(false)
@@ -619,7 +680,8 @@ function ItemForm({
   }
 
   function remove(withMarks: boolean) {
-    void onRemove(withMarks).then(() => navigate('/'))
+    // Позицию удалили вместе с набранным: спрашивать о нём незачем.
+    void onRemove(withMarks).then(() => leaveQuietly(() => navigate('/')))
   }
 
   function ask() {

@@ -1,6 +1,8 @@
 import { useId, useState, type FormEvent } from 'react'
 import { today, type DateStr } from '../../shared/core/dates.ts'
+import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
+import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { pauseChoices, type CycleState } from './cycles.ts'
@@ -39,10 +41,14 @@ export function Pause({
   const { busy, once } = useOnce()
 
   const choices = pauseChoices(state)
+  const paused = state.status === 'paused'
+  /** Нынешняя дата отложенной: с неё поле и открывается. */
+  const written = paused ? (state.next ?? '') : ''
+  // Срока не стало — нет и поля: спрашивать не о чем.
+  useUnsaved(choices !== null && open && typed !== null && differs(written, typed))
   if (choices === null) return null
 
-  const paused = state.status === 'paused'
-  const date = typed ?? (paused ? (state.next ?? '') : '')
+  const date = typed ?? written
 
   function toggle(on: boolean) {
     setOpen(on)
