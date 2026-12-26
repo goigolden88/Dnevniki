@@ -44,11 +44,11 @@ export function oddDate(
   const what = `${label} — ${shown(value)}`
   if (!isDateStr(day)) return { text: `${what}: ${UNREADABLE}. Поправь дату.`, writable: false }
   if (Number(day.slice(0, 4)) < OLDEST_YEAR) {
-    return { text: `${what}: это раньше ${OLDEST_YEAR} года. Похоже на опечатку.`, writable: true }
+    return { text: `${what}: это раньше ${OLDEST_YEAR} года.`, writable: true }
   }
   // Месяц сравнивается месяцем: нынешний уже идёт.
   if (past && value > today.slice(0, value.length)) {
-    return { text: `${what}: этот день ещё не наступил. Похоже на опечатку.`, writable: true }
+    return { text: `${what}: этот день ещё не наступил.`, writable: true }
   }
   return null
 }

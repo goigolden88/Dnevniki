@@ -21,7 +21,10 @@ export function OddDate({
   if (odd.question === null) return children
   return (
     <div className="odd-date" role="alert">
-      <p>{odd.question.text}</p>
+      <p>
+        {odd.question.text}
+        {odd.question.writable && ' Похоже на опечатку.'}
+      </p>
       <div className="row row--wrap">
         <button type="button" className="btn btn--primary" onClick={odd.fix}>
           Поправить дату
