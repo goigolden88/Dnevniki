@@ -53,6 +53,11 @@
   white-space: normal;
 }
 
+/* Число со своей единицей — «324,1 км» — на две строки не рвётся. */
+.stats .whole {
+  white-space: nowrap;
+}
+
 /* Строка, которая по тапу открывает правку. */
 .stats .tap {
   cursor: pointer;

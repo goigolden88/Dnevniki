@@ -63,7 +63,9 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
           <tr className="tap" onClick={() => leaveRow(() => setEditing(session))}>
             <td>{formatDateLoose(session.date)}</td>
             <td>{names.get(session.activity) ?? '?'}</td>
-            <td className="num num--wrap muted">{amounts(session.durationMin ?? 0, session.distanceKm ?? 0)}</td>
+            <td className="num num--wrap muted">
+              <Amounts minutes={session.durationMin ?? 0} km={session.distanceKm ?? 0} />
+            </td>
             <td className="num">
               <button
                 type="button"
@@ -122,7 +124,9 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
                 <td className="num">
                   {total.sessions} {plural(total.sessions, ['раз', 'раза', 'раз'])}
                 </td>
-                <td className="num num--wrap muted">{amounts(total.minutes, total.km)}</td>
+                <td className="num num--wrap muted">
+                  <Amounts minutes={total.minutes} km={total.km} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -377,8 +381,13 @@ function SessionForm({
  * Минуты и километры в ячейке: на узком телефоне километры уходят под минуты,
  * а число от своей единицы не отрывается.
  */
-function amounts(minutes: number, km: number): string {
-  return sessionText(minutes, km).replace(/ (?=мин|км|·)/g, ' ')
+function Amounts({ minutes, km }: { minutes: number; km: number }) {
+  return [sessionText(minutes, 0), sessionText(0, km)].filter(Boolean).map((part, index) => (
+    <Fragment key={part}>
+      {index > 0 && ' · '}
+      <span className="whole">{part}</span>
+    </Fragment>
+  ))
 }
 
 /** Число записи в поле формы; нет числа — пустое поле. */
