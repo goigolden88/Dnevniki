@@ -21,7 +21,7 @@ import {
   toDateStr,
   type DateStr,
 } from '../shared/core/dates.ts'
-import type { Fact } from '../shared/core/headline.ts'
+import { chooseHeadline, type Fact } from '../shared/core/headline.ts'
 import type { ContentEntry, CycleItem, Episode, Session } from '../app/model.ts'
 import { addedOn, finishedInPeriod, staleWatching, watching } from '../modules/content/content.ts'
 import { reasonText, sinceMonthText, statusLabel } from '../modules/content/labels.ts'
@@ -61,7 +61,9 @@ const answer = (id: FactButton, label: string) => ({ id, label })
 const touch = (label: string) => ({ ...answer('touch', label), final: true })
 const button = (id: FactButton, label: string) => [answer(id, label)]
 const entryLink = (entry: ContentEntry) => `/content?open=${entry.id}`
+const triageId = (entry: ContentEntry) => `triage:${entry.id}`
 
+/** Всё, что верно сегодня. Запись здесь бывает и в вопросе, и в предложении — без повторов в `headlineFacts`. */
 export function todayFacts(data: TodayData, day: DateStr): TodayFact[] {
   return [
     ...illnesses(data, day),
@@ -73,6 +75,35 @@ export function todayFacts(data: TodayData, day: DateStr): TodayFact[] {
     ...suggestion(data, day),
     ...spares(data, day),
   ]
+}
+
+/**
+ * id факта, чей вопрос сегодня, — выбирает его ядро (Р-123). Заданный остаётся
+ * вопросом дня и после ответа. `saved` — память показа, `headline` в `settings`.
+ */
+export function questionOfDay(
+  facts: readonly TodayFact[],
+  day: DateStr,
+  saved: unknown,
+  lastEntry: DateStr | null = null,
+): string | null {
+  const { ask, state } = chooseHeadline(facts, day, saved, { lastEntry })
+  return ask ?? (state.asked?.day === day ? state.asked.id : null)
+}
+
+/**
+ * Факты для «Заголовка», где одна запись названа один раз (Р-129): о которой
+ * вопрос дня, ту не предлагают — берётся следующая подходящая. А строка о
+ * первой из разбора, о которой сегодня не спрашивают, уступает предложению.
+ */
+export function headlineFacts(data: TodayData, day: DateStr, question: string | null): TodayFact[] {
+  const entries = data.entries.filter((entry) => triageId(entry) !== question)
+  const [offer] = suggestion({ ...data, entries }, day)
+  const twin = offer?.entry && triageId(offer.entry)
+  return todayFacts(data, day).flatMap((fact) => {
+    if (fact.kind === 'insight') return offer ?? []
+    return fact.id === twin ? [] : fact
+  })
 }
 
 /** Болезнь не закрыта — со второго дня: в первый о ней и так помнят. */
@@ -129,7 +160,7 @@ function stillWaiting({ entries, dates }: TodayData, day: DateStr): TodayFact[] 
   const where = added === null ? `В списке «${statusLabel('planned')}»` : `В списке ${sinceMonthText(added, day)}`
   return [
     {
-      id: `triage:${entry.id}`,
+      id: triageId(entry),
       kind: 'due',
       weight: QUESTION_WEIGHT,
       small: true,

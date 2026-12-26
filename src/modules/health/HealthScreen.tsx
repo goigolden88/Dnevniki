@@ -12,8 +12,10 @@ import { changedFields } from '../../ui/edits.ts'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
-import { DATE_NOTE } from '../../ui/notes.ts'
+import { dateNote, oddDate, oneQuestion } from '../../ui/oddDate.ts'
+import { OddDate } from '../../ui/OddDate.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { useOddDate } from '../../ui/useOddDate.ts'
 import { episodeDatesProblem, type EpisodeState } from './health.ts'
 import { episodeText, NOTES, sourceText, symptomNames } from './labels.ts'
 import { Measures } from './Measures.tsx'
@@ -233,6 +235,10 @@ export function EpisodeForm({
   /** Нажимали «Сохранить» с кривыми датами: замечание видно, пока их не поправят. */
   const [checked, setChecked] = useState(false)
   const problem = episodeDatesProblem(form, touched)
+  /** Начало уже случилось, конец вписывают и заранее: о будущем конце не спрашивать (Р-129). */
+  const oddStart = start === record.start ? null : oddDate('Начало', start, today(), { past: true })
+  const oddEnd = end === record.end ? null : oddDate('Окончание', end, today())
+  const odd = useOddDate(oneQuestion(oddStart, oddEnd))
 
   /**
    * Одна запись за раз (Я-49 ядра): второй тап, пока идёт первый, ничего
@@ -243,12 +249,14 @@ export function EpisodeForm({
     save(false)
   }
 
-  function save(revive: boolean) {
+  /** `sure` — о необычной дате уже ответили «записать как есть». */
+  function save(revive: boolean, sure = false) {
     setChecked(problem !== null)
     if (problem !== null) return
 
     const title = form.title.trim()
     if (!title) return
+    if (!sure && odd.asks(revive)) return
 
     const note = form.note.trim()
     const next: EpisodeDraft = { title, source, start, end, symptoms, ...(note ? { note } : {}) }
@@ -312,19 +320,21 @@ export function EpisodeForm({
         <span>Начало</span>
         <div className="row">
           <input
+            ref={oddStart ? odd.field : undefined}
             type="date"
             value={start}
             onChange={(event) => edit({ start: event.target.value })}
           />
           <TodayButton value={start} onPick={(day) => edit({ start: day })} />
         </div>
-        <FieldNote text={checked && problem === 'no-start' && DATE_NOTE} />
+        <FieldNote text={checked && problem === 'no-start' && dateNote(start)} />
       </div>
 
       <div className="field">
         <span>Окончание</span>
         <div className="row row--wrap">
           <input
+            ref={oddStart ? undefined : odd.field}
             type="date"
             value={end ?? ''}
             onChange={(event) => edit({ end: event.target.value || null })}
@@ -360,16 +370,18 @@ export function EpisodeForm({
         />
       </label>
 
-      <div className="form__actions">
-        {onCancel && (
-          <button type="button" className="btn" onClick={onCancel}>
-            Отмена
+      <OddDate odd={odd} busy={busy} onWrite={(revive) => save(revive, true)}>
+        <div className="form__actions">
+          {onCancel && (
+            <button type="button" className="btn" onClick={onCancel}>
+              Отмена
+            </button>
+          )}
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {submitLabel}
           </button>
-        )}
-        <button type="submit" className="btn btn--primary" disabled={busy}>
-          {submitLabel}
-        </button>
-      </div>
+        </div>
+      </OddDate>
       {failure && (
         <p className="error" role="alert">
           {failure}

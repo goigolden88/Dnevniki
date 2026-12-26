@@ -23,8 +23,10 @@ import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
-import { DATE_NOTE } from '../../ui/notes.ts'
+import { dateNote, oddDate } from '../../ui/oddDate.ts'
+import { OddDate } from '../../ui/OddDate.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { useOddDate } from '../../ui/useOddDate.ts'
 import type { Health, MeasureDraft } from './useHealth.ts'
 
 /**
@@ -321,15 +323,22 @@ function MeasureForm({
   const read = readTyped(typed, opened, paired)
   const { first, other, badDate } = read
   const noted = checked === metric
+  const odd = useOddDate(date === opened?.date ? null : oddDate('Дата', date, today(), { past: true }))
 
   function submit(event: FormEvent) {
     event.preventDefault()
+    write(false)
+  }
+
+  /** `sure` — о необычной дате уже ответили «записать как есть» (Р-129). */
+  function write(revive: boolean, sure = false) {
     const draft = draftFrom(metric, typed, read)
     setChecked(draft === null ? metric : null)
     if (draft === null) return
+    if (!sure && odd.asks(revive)) return
 
     if (opened) {
-      save(opened, draft, false)
+      save(opened, draft, revive)
       return
     }
     void health.addMeasure(draft)
@@ -361,15 +370,9 @@ function MeasureForm({
     })
   }
 
-  function revive() {
-    const draft = draftFrom(metric, typed, read)
-    setChecked(draft === null ? metric : null)
-    if (opened && draft) save(opened, draft, true)
-  }
-
   const fields = (
     <>
-      <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+      <input ref={odd.field} type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       <TodayButton value={date} onPick={setDate} />
       <input
         className="price-input"
@@ -393,7 +396,7 @@ function MeasureForm({
   const badValue = first === null || first === 'bad'
   const notes = (
     <>
-      <FieldNote text={noted && badDate && DATE_NOTE} />
+      <FieldNote text={noted && badDate && dateNote(date)} />
       <FieldNote text={noted && badValue && (paired ? NOTES.upper : NOTES.value)} />
       <FieldNote text={noted && other === 'bad' && NOTES.lower} />
     </>
@@ -403,9 +406,11 @@ function MeasureForm({
     return (
       <form className="row row--wrap" onSubmit={submit}>
         {fields}
-        <button type="submit" className="btn">
-          Записать
-        </button>
+        <OddDate odd={odd} onWrite={(revive) => write(revive, true)}>
+          <button type="submit" className="btn">
+            Записать
+          </button>
+        </OddDate>
         {notes}
       </form>
     )
@@ -423,14 +428,16 @@ function MeasureForm({
         <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
 
-      <div className="form__actions">
-        <button type="button" className="btn" onClick={onDone}>
-          Отмена
-        </button>
-        <button type="submit" className="btn btn--primary" disabled={busy}>
-          Сохранить
-        </button>
-      </div>
+      <OddDate odd={odd} busy={busy} onWrite={(revive) => write(revive, true)}>
+        <div className="form__actions">
+          <button type="button" className="btn" onClick={onDone}>
+            Отмена
+          </button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            Сохранить
+          </button>
+        </div>
+      </OddDate>
       {failure && (
         <p className="error" role="alert">
           {failure}
@@ -440,7 +447,7 @@ function MeasureForm({
       <EditedNote
         result={result}
         names={measureFieldNames(paired)}
-        onRevive={revive}
+        onRevive={() => write(true)}
         onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone?.())}
       />
     </form>
