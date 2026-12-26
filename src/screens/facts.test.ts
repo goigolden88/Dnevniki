@@ -8,7 +8,7 @@ import { addDays, monthPeriod, periodDays, type DateStr } from '../shared/core/d
 import { ASK_LATER_DAYS, chooseHeadline, putOff } from '../shared/core/headline.ts'
 import { ulid } from '../shared/core/id.ts'
 import { demo } from './demo.ts'
-import { lastEntryDay, todayFacts, type TodayFact } from './facts.ts'
+import { headlineFacts, lastEntryDay, questionOfDay, todayFacts, type TodayFact } from './facts.ts'
 
 const DAY = '2026-12-22'
 const at = '2026-12-01T08:00:00.000Z'
@@ -396,6 +396,65 @@ describe('один вопрос в день', () => {
   it('«Ещё ждёшь?» крупно не становится, пока есть что сказать', () => {
     const { lead } = chooseHeadline(facts(DAY, [planned]), DAY, null)
     expect(lead?.id).not.toBe(`triage:${planned.id}`)
+  })
+})
+
+describe('одна запись — один раз (Р-129)', () => {
+  const first = quiet('2026-05-10', { title: 'Сад камней' })
+  const second = quiet('2026-06-10', { title: 'Тихая гавань' })
+  const third = quiet('2026-07-10', { title: 'Долгий свет' })
+  const tomorrow = addDays(DAY, 1)
+
+  /** День так, как его видит экран: вопрос выбран по памяти показа, факты — без повторов. */
+  function shown(entries: ContentEntry[], day: DateStr, saved: unknown, pinned?: string | null) {
+    const data = { episodes: [], sessions: [], cycles: [], entries }
+    const question = pinned ?? questionOfDay(todayFacts(data, day), day, saved)
+    const { lead, rows, ask, state } = chooseHeadline(headlineFacts(data, day, question), day, saved)
+    return { question, ids: [lead, ...rows].flatMap((fact) => fact?.id ?? []), ask, state }
+  }
+
+  it('вопрос и предложение про одну запись — предлагается следующая', () => {
+    expect(ids(DAY, { entries: [first, second] })).toEqual([`triage:${first.id}`, `suggest:${first.id}`])
+    const now = shown([first, second], DAY, null)
+    expect(now.ids).toEqual([`suggest:${second.id}`, `triage:${first.id}`])
+    expect(now.ask).toBe(`triage:${first.id}`)
+  })
+
+  it('единственная запись — остаётся вопрос, предложения нет', () => {
+    const now = shown([first], DAY, null)
+    expect(now.ids).toEqual([`triage:${first.id}`])
+    expect(now.ask).toBe(`triage:${first.id}`)
+  })
+
+  it('про разные — оба на месте', () => {
+    // Свежая вторая часть понравившегося: разбор о ней ещё не спрашивает, а предложить есть почему.
+    const seen = entry({ title: 'Дюна', status: 'done', start: '2026-01', score: 9 })
+    const sequel = quiet(addDays(DAY, -3), { title: 'Дюна 2' })
+    const entries = [seen, sequel, first]
+    expect(ids(DAY, { entries })).toEqual([`triage:${first.id}`, `suggest:${sequel.id}`])
+    expect(shown(entries, DAY, null).ids).toEqual([`suggest:${sequel.id}`, `triage:${first.id}`])
+  })
+
+  it('ответили «Жду» или «Убрать» — предложение до завтра то же, а новая первая из разбора его не повторяет', () => {
+    const { question, state } = shown([first, second, third], DAY, null)
+    const touched = { ...first, updatedAt: `${DAY}T09:00:00.000Z` }
+    for (const after of [[touched, second, third], [second, third]]) {
+      // На том же экране вопрос помнит он сам, после возврата — память показа.
+      for (const pinned of [question, undefined]) {
+        const now = shown(after, DAY, state, pinned)
+        expect(now.ids).toEqual([`suggest:${second.id}`])
+        expect(now.ask).toBeNull()
+      }
+    }
+  })
+
+  it('«Не сейчас» — сегодня запись не предлагается; назавтра вопроса нет, и предложить её можно', () => {
+    const { state } = shown([first, second], DAY, null)
+    const saved = putOff(state, DAY, `triage:${first.id}`, true)
+    expect(shown([first, second], DAY, saved).ids).toEqual([`suggest:${second.id}`])
+    const next = shown([first, second], tomorrow, saved)
+    expect(next.question).toBeNull()
+    expect(next.ids).toEqual([`suggest:${first.id}`])
   })
 })
 

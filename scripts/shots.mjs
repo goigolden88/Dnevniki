@@ -134,6 +134,25 @@ const SCREENS = [
        press('Записать', document.querySelector('[placeholder="низ"]').closest('form'))`,
     ],
   },
+  // Необычная дата (Р-129): вопрос на месте кнопок — в ряду измерения и в форме болезни, где он о двух датах.
+  {
+    name: 'health-odd-date',
+    route: '/health',
+    steps: [
+      `press('Завести эпизод')`,
+      `const measure = [...document.querySelectorAll('form.row')].find((el) => el.querySelector('.price-input'))
+       set(measure.querySelector('input[type=date]'), '2062-12-22')
+       set(measure.querySelector('.price-input'), '77,4')
+       const episode = document.querySelector('form.form')
+       set(episode.querySelector('input'), 'ОРВИ')
+       const [start, end] = episode.querySelectorAll('input[type=date]')
+       set(start, '1206-12-01')
+       set(end, '1206-12-05')`,
+      `press('Записать')`,
+      `press('Завести')`,
+    ],
+    expected: '.row > .odd-date',
+  },
   { name: 'health-new', route: '/health', form: 'Завести эпизод' },
   { name: 'health', route: '/health' },
   { name: 'health-summary', route: '/health/summary' },
@@ -487,11 +506,6 @@ const KNOWN = [
   { screen: 'today-closed', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'today-rated', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
   { screen: 'season-today', widths: [320], element: 'a.watch__title «Звёздный почтальон»' },
-  // «Тренировки»: таблица шире телефона.
-  { screen: 'health', widths: [320], element: 'страница' },
-  { screen: 'health', widths: [320], element: 'td.muted «Новый круг вокруг парка»' },
-  { screen: 'health', widths: [320], element: 'button.link-btn «×»' },
-  { screen: 'health', widths: [320], element: 'a.tab «Лента»' },
   // «Быстрые кнопки»: названия вещей наезжают на цену.
   { screen: 'settings', widths: [320], element: 'span.quick__item «Смена постельного белья»' },
   { screen: 'settings', widths: [320], element: 'span.quick__item «Картридж, первая ступень»' },
@@ -723,14 +737,14 @@ function measure(width) {
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
   // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117),
   // всё, что в «Отложить» (Р-118), строки «Заголовка» и меню «⋯» (Р-122),
-  // ответ об удалённой записи (Р-128).
+  // ответ об удалённой записи (Р-128), вопрос о необычной дате (Р-129).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
     '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
     '.pause button, .pause input, .pause__links button, ' +
-    '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn'
+    '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn, .odd-date .btn'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height

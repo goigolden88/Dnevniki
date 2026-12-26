@@ -29,7 +29,7 @@ export function searchShows(query: string): Promise<Answer<Show[]>> {
 /**
  * Держать даты свежими, пока приложение открыто: при запуске, по возврату из
  * фона — установленное приложение неделями не перезапускается — и когда
- * синхронизация привезла записи с другого устройства. Лишних запросов это
+ * записи пришли мимо экрана: синхронизацией или из файла. Лишних запросов это
  * не даёт: чаще положенного о сериале не спрашивают.
  */
 export function startFound(): () => void {
@@ -38,7 +38,7 @@ export function startFound(): () => void {
   }
   document.addEventListener('visibilitychange', onVisible)
   const unsubscribe = db.onChange((event) => {
-    if (event.origin === 'remote' && event.store === 'content') void foundDates.refresh()
+    if (event.origin !== 'local' && event.store === 'content') void foundDates.refresh()
   })
   void foundDates.open()
   return () => {

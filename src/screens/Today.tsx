@@ -18,7 +18,8 @@ import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { Headline } from '../shared/screens/Headline.tsx'
 import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
 import { kindLabel, memories, MEMORY_ORDER } from '../registry.ts'
-import { lastEntryDay, todayFacts, type FactButton, type TodayFact } from './facts.ts'
+import { headlineFacts, lastEntryDay, todayFacts, type FactButton, type TodayFact } from './facts.ts'
+import { useQuestionOfDay } from './useQuestionOfDay.ts'
 
 /** Меню «⋯» (Р-122). Точка о синхронизации — на кнопке и у «Настроек», рисует её ядро. */
 const MENU: readonly TopBarItem[] = [
@@ -44,19 +45,27 @@ export function Today() {
   const episodes = health.episodes.map((state) => state.episode)
   // Половины фактов не бывает: заголовок выбрался бы из неё и простоял до
   // завтра. День циклов в полночь расходится с `day` на отрисовку — тоже ждём.
-  const facts =
+  const data =
     ready && cycles.day === day
-      ? todayFacts(
-          {
-            episodes,
-            sessions: health.sessions,
-            cycles: cycles.states,
-            entries: content.entries,
-            dates: content.dates,
-          },
-          day,
-        )
+      ? {
+          episodes,
+          sessions: health.sessions,
+          cycles: cycles.states,
+          entries: content.entries,
+          dates: content.dates,
+        }
       : null
+  const lastEntry = lastEntryDay(
+    episodes,
+    health.measures,
+    health.sessions,
+    content.entries,
+    cycles.items,
+    cycles.events,
+  )
+  // Одна запись — один раз (Р-129): о которой вопрос, ту «Заголовок» не предлагает.
+  const question = useQuestionOfDay(data && todayFacts(data, day), day, lastEntry)
+  const facts = data && question !== undefined ? headlineFacts(data, day, question) : null
 
   /** Кнопки пишут то же, что в карточках. Не записалось — факт остаётся, причина — под фразой. */
   async function act({ episode, item, entry }: TodayFact, action: string) {
@@ -98,14 +107,7 @@ export function Today() {
       <Headline
         facts={facts}
         day={day}
-        lastEntry={lastEntryDay(
-          episodes,
-          health.measures,
-          health.sessions,
-          content.entries,
-          cycles.items,
-          cycles.events,
-        )}
+        lastEntry={lastEntry}
         onAct={act}
         onUndo={undo}
       />

@@ -38,7 +38,7 @@ async function openWindow(): Promise<Window> {
     }),
     // То же, что у хука `useCycles` на открытом экране.
     db.onChange(({ store, origin }) => {
-      if (origin === 'remote' && ['items', 'cycleEvents', 'templates', 'categories'].includes(store)) void readCycles()
+      if (origin !== 'local' && ['items', 'cycleEvents', 'templates', 'categories'].includes(store)) void readCycles()
     }),
     startFound(),
   ]
@@ -163,5 +163,20 @@ describe.each([2, 3])('окон — %i: ответ на запись сосед�
     await settle()
     expect(asked).toHaveLength(count - 1)
     expect(told).toEqual(['content', 'content'])
+  })
+
+  it('загрузка из файла: окна перечитывают сами, даты спрашивает и своё — раз, и дальше тихо', async () => {
+    const [first, second] = windows as [Window, Window]
+    await first.readCycles()
+    await settle()
+    await first.db.merge('items', [filter], 'imported')
+    await first.db.merge('content', [series], 'imported')
+    await settle()
+
+    expect((await second.readCycles()).items).toEqual([filter])
+    expect(asked).toHaveLength(count)
+    expect(told).toEqual(['categories', 'items', 'content'])
+    expect(windows.slice(1).flatMap((each) => each.wrote)).toEqual([])
+    await expectQuiet()
   })
 })

@@ -4519,10 +4519,243 @@ async function questionScenario() {
     `${JSON.stringify(last)}; «${done}»; разбор: ${opener}`,
   )
 
-  const later = new Date().toISOString()
-  await restore('question-gone.json', {
-    content: [stale, first, second].map((each) => ({ ...each, updatedAt: later, deleted: true })),
+  // ─ «Смотрю» пусто: вопрос и предложение взяли бы одну и ту же запись, давнюю
+  const buried = (list) => list.map((each) =>({ ...each, updatedAt: new Date().toISOString(), deleted: true }))
+  const oldest = kept(80, 14, { title: 'Самая давняя' })
+  const next = kept(70, 15, { title: 'Следующая за ней' })
+  await restore('offer.json', { content: [...buried([stale, first, second]), oldest, next] })
+  await newDay()
+  const facts = () => act(`return [...document.querySelectorAll('.headline [data-fact]')].map((el) => el.dataset.fact)`)
+  const [offered, about] = [await facts(), await asked()]
+  await press(`triage:${oldest.id}`, 'Жду')
+  const [answered, thanks] = [await facts(), await text(`triage:${oldest.id}`)]
+  await go('/settings')
+  await go('/')
+  const again = await facts()
+  check(
+    'о давней записи вопрос, а предлагается следующая; ответ и возврат на экран предложения не меняют — Р-129',
+    JSON.stringify(offered) === JSON.stringify([`suggest:${next.id}`, `triage:${oldest.id}`]) &&
+      about?.id === `triage:${oldest.id}` &&
+      has(thanks ?? '', 'Готово') &&
+      JSON.stringify(answered) === JSON.stringify(offered) &&
+      JSON.stringify(again) === JSON.stringify([`suggest:${next.id}`]),
+    `${offered}; вопрос ${about?.id}; после «Жду» — ${answered}, «${thanks}»; после возврата — ${again}`,
+  )
+
+  await restore('question-gone.json', { content: buried([oldest, next]) })
+}
+
+/**
+ * Копия, загруженная при открытых «Настройках» (#136): категории, быстрые
+ * кнопки и названия здоровья видят записи сразу, без ухода с экрана;
+ * «Удалить» предлагает перенос, а переименование уводит позиции с собой.
+ */
+async function restoredScenario() {
+  // Без окна уход с поля сам не случается.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await go('/settings')
+  await unfold('Быстрые кнопки')
+  await unfold('Категории и названия')
+  await unfold('Циклы')
+  await unfold('Здоровье')
+
+  const row = (name) => `[...document.querySelectorAll('li.category')].find((el) => el.querySelector('input').value === '${name}')`
+  const seen = () =>
+    act(`return {
+      positions: ${row('Проба копии')}?.querySelector('.muted').textContent.replace(/\\u00A0/g, ' ') ?? null,
+      quick: [...document.querySelectorAll('.quick__card:not(.category)')].filter((el) => el.textContent.includes('Позиция копии 1')).length,
+      symptom: document.querySelector('[aria-label="Название «озноб из копии»"]')?.closest('.row').textContent.replace(/\\u00A0/g, ' ') ?? null,
+    }`)
+  const before = await seen()
+  const at = new Date().toISOString()
+  await restore('restored.json', {
+    categories: [{ id: 'cat:проба копии', updatedAt: at, name: 'Проба копии', order: 90 }],
+    items: [1, 2, 3, 4, 5].map((n) => ({
+      id: `restored-${n}`, updatedAt: at, name: `Позиция копии ${n}`, cat: 'Проба копии', intervalDays: null,
+    })),
+    templates: [
+      { id: 'restored-quick', updatedAt: at, label: '', kind: 'cycle', preset: { marks: [{ itemId: 'restored-1' }] }, order: 90 },
+    ],
+    tags: [{ id: 'restored-chill', updatedAt: at, name: 'озноб из копии', scope: 'symptom' }],
+    episodes: [
+      { id: 'restored-ill', updatedAt: at, title: 'Болезнь из копии', source: 'self', start: '2026-02-10', end: '2026-02-12', symptoms: ['restored-chill'] },
+    ],
   })
+  const after = await seen()
+  check(
+    'копия загружена при открытых «Настройках» — позиции, быстрая кнопка и симптом видны сразу — #136',
+    before?.positions === null &&
+      before.quick === 0 &&
+      before.symptom === null &&
+      after?.positions === '5 позиций' &&
+      after.quick === 1 &&
+      has(after.symptom ?? '', '1 эпизод'),
+    `${JSON.stringify(before)} → ${JSON.stringify(after)}`,
+  )
+
+  // Спроси он «Удалить категорию?», в безголовом браузере ответить было бы некому.
+  await step(`const el = ${row('Проба копии')}
+    window.smokeAsked = null
+    window.smokeConfirm ??= window.confirm
+    window.confirm = (text) => { window.smokeAsked = text; return false };
+    [...el.querySelectorAll('button')].find((each) => each.textContent.trim() === 'Удалить').click()`)
+  await run('window.confirm = window.smokeConfirm')
+  const removing = { asked: await run('window.smokeAsked'), text: await act(`return ${row('Проба копии')}?.innerText ?? ''`) }
+  check(
+    '«Удалить» у категории с позициями из копии предлагает перенос — #136',
+    removing.asked === null && has(removing.text, 'Позиции перенести в') && has(removing.text, 'Перенести и удалить'),
+    JSON.stringify(removing),
+  )
+
+  await step(`const el = ${row('Проба копии')}.querySelector('input')
+    el.focus()
+    set(el, 'Копия с новым именем')`)
+  await step(`document.activeElement.blur()`)
+  const moved = (await storedAll('items')).filter((each) => each.id.startsWith('restored-')).map((each) => each.cat)
+  const count = await act(`return ${row('Копия с новым именем')}?.querySelector('.muted').textContent ?? null`)
+  check(
+    'переименование категории из копии уводит с собой все её позиции — #136',
+    moved.length === 5 && moved.every((cat) => cat === 'Копия с новым именем') && has(count ?? '', '5 позиций'),
+    `${JSON.stringify(moved)}; ${count}`,
+  )
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
+}
+
+/**
+ * Необычная дата (Р-129): форма спрашивает до записи, «Поправить дату»
+ * оставляет набранное, «Записать как есть» пишет. Заодно — «Тренировки» на
+ * 320 px: минуты с километрами целиком и без прокрутки вбок.
+ */
+async function oddDateScenario() {
+  const question = () => run(`document.querySelector('.odd-date p')?.textContent ?? null`)
+  const field = (name) => run(`${fieldOf(name)}?.value ?? null`)
+  const press = (label) => click('.odd-date button', label)
+  const own = async (store, key, value) => (await storedAll(store)).filter((each) => each[key] === value)
+
+  // ─ Измерение за 2062 год
+  await go('/feed')
+  await go('/health')
+  const form = `[...document.querySelectorAll('form.row')].find((el) => el.querySelector('.price-input'))`
+  const typed = () => act(`const el = ${form}
+    return { date: el.querySelector('input[type=date]').value, value: el.querySelector('.price-input').value }`)
+  await step(`const el = ${form}
+    set(el.querySelector('input[type=date]'), '2062-12-24')
+    set(el.querySelector('.price-input'), '70,7')`)
+  const submit = () => step(`const el = ${form}
+    el.querySelector('button[type=submit]').click()`)
+  await submit()
+  const asked = await question()
+  const early = (await own('measures', 'value', 70.7)).length
+  await press('Поправить дату')
+  const [left, kept] = [await question(), await typed()]
+  check(
+    'измерение за 2062 год — вопрос до записи; «Поправить дату» оставляет набранное — Р-129',
+    has(asked ?? '', '24.12.2062') && early === 0 && left === null && kept?.date === '2062-12-24' && kept.value === '70,7',
+    `«${asked}»; записано ${early}; осталось ${JSON.stringify(kept)}`,
+  )
+
+  await step(`const el = ${form}
+    set(el.querySelector('input[type=date]'), '${localDay()}')`)
+  await submit()
+  const usual = { asked: await question(), dates: (await own('measures', 'value', 70.7)).map((each) => each.date) }
+  check(
+    'дату поправили — записано без вопроса — Р-129',
+    usual.asked === null && JSON.stringify(usual.dates) === JSON.stringify([localDay()]),
+    JSON.stringify(usual),
+  )
+
+  // ─ Болезнь за 1206 год и всё-таки записать
+  await click('button', 'Завести эпизод')
+  await step(`set(${fieldOf('Что за эпизод')}, 'Проба года')
+    set(${fieldOf('Начало')}, '1206-12-01')
+    set(${fieldOf('Окончание')}, '1206-12-05')`)
+  await click('form button', 'Завести')
+  const old = await question()
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const narrow = await act(`const boxes = [...document.querySelectorAll('.odd-date button')].map((el) => el.getBoundingClientRect())
+    return { count: boxes.length, right: Math.max(...boxes.map((box) => box.right)), low: Math.min(...boxes.map((box) => box.height)) }`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  await press('Записать как есть')
+  const [ill] = await own('episodes', 'title', 'Проба года')
+  check(
+    'болезнь за 1206 год — один вопрос; «Записать как есть» пишет; на 320 px кнопки под палец — Р-129',
+    has(old ?? '', 'Начало — 01.12.1206') &&
+      ill?.start === '1206-12-01' &&
+      narrow?.count === 2 &&
+      narrow.right <= 320 &&
+      narrow.low >= 44,
+    `«${old}»; ${JSON.stringify(ill)}; ${JSON.stringify(narrow)}`,
+  )
+
+  // ─ Тренировка: год двумя цифрами не прочитать — не вопрос, а замечание; завтра — вопрос
+  const kind = `document.querySelector('input[placeholder="бег, зал, растяжка"]')`
+  await click('button', 'Записать тренировку')
+  await step(`set(${kind}, 'проба даты')
+    set(${kind}.closest('form').querySelector('input[type=date]'), '0026-12-24')`)
+  const save = () => step(`${kind}.closest('form').querySelector('button[type=submit]').click()`)
+  await save()
+  const note = await run(`${kind}.closest('form').querySelector('.field__error')?.textContent ?? null`)
+  await step(`set(${kind}.closest('form').querySelector('input[type=date]'), '${localDay(new Date(Date.now() + 86_400_000))}')`)
+  await save()
+  const ahead = await question()
+  await press('Поправить дату')
+  await step(`const buttons = [...${kind}.closest('form').querySelectorAll('button')]
+    buttons.find((el) => el.textContent.trim() === 'Отмена').click()`)
+  check(
+    'тренировка: год 0026 — замечание под датой, завтрашний день — вопрос — Р-129',
+    has(note ?? '', '24.12.0026') && has(ahead ?? '', 'ещё не наступил') && (await own('tags', 'name', 'проба даты')).length === 0,
+    `«${note}»; «${ahead}»`,
+  )
+
+  // ─ Контент: месяц 1999 года — вопрос, будущий — нет
+  await go('/content')
+  await click('button', 'Добавить запись')
+  await click('form button.chip', 'смотрю')
+  await step(`set(${fieldOf('Название')}, 'Проба месяца')
+    set(${fieldOf('Начало')}, '1999-05')`)
+  await click('form button', 'Добавить')
+  const month = await question()
+  await press('Поправить дату')
+  const title = await field('Название')
+  const nextYear = `${new Date().getFullYear() + 1}-05`
+  await step(`set(${fieldOf('Начало')}, '${nextYear}')`)
+  await click('form button', 'Добавить')
+  const [entry] = await own('content', 'title', 'Проба месяца')
+  check(
+    'контент: май 1999 — вопрос, набранное цело; будущий месяц пишется без вопроса — Р-129',
+    has(month ?? '', 'Начало — май 1999') && title === 'Проба месяца' && entry?.start === nextYear,
+    `«${month}»; «${title}»; ${JSON.stringify(entry)}`,
+  )
+
+  // ─ «Тренировки» на 320 px
+  const at = new Date().toISOString()
+  await restore('narrow.json', {
+    tags: [{ id: 'narrow-bike', updatedAt: at, name: 'велосипед', scope: 'activity' }],
+    sessions: Array.from({ length: 12 }, (_, i) => ({
+      id: `narrow-${i}`, updatedAt: at, activity: 'narrow-bike', date: `2026-03-${10 + i}`,
+      durationMin: i === 0 ? 2701 : 21, distanceKm: i === 0 ? 291.1 : 3,
+    })),
+  })
+  await go('/health')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  await unfold('Тренировки')
+  await unfold('Последние записи')
+  const table = await act(`const row = [...document.querySelectorAll('.stats tr')].find((el) => el.textContent.includes('2932'))
+    return {
+      text: row?.textContent.replace(/\\u00A0/g, ' ') ?? null,
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: Math.max(...[...document.querySelectorAll('.stats td, .stats button')].map((el) => el.getBoundingClientRect().right)),
+    }`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check(
+    '320 px: в «Тренировках» минуты и километры целиком, без прокрутки вбок — #136',
+    has(table?.text ?? '', '2932 мин · 324,1 км') && table.scroll === 0 && table.right <= 320,
+    JSON.stringify(table),
+  )
 }
 
 /**
@@ -5778,7 +6011,7 @@ const PARTS = {
   watching: [seedSettled, closedScenario, scoreScenario, suggestScenario],
   release: [seedWished, releaseScenario, triageScenario, pauseScenario, cardScenario],
   // Отдельно: ему нужен пустой разбор, а разбор списка оставляет записи, если споткнулся.
-  question: [seedWished, questionScenario],
+  question: [seedWished, questionScenario, restoredScenario, oddDateScenario],
   // Отдельно: ходит по всем формам двух разделов — самый долгий из сценариев.
   unsaved: [seedTyped, unsavedScenario, twoWindowsScenario],
   // Отдельно по той же причине: все формы циклов и названий.

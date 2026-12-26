@@ -178,11 +178,11 @@ export function useHealth(): Health {
 
     void load()
 
-    // Чужие записи приезжают прямо в базу, мимо этого состояния: без
-    // перечитывания эпизод, заведённый на телефоне, появился бы здесь
-    // только после перезапуска приложения.
+    // Чужие записи и загруженные из файла приезжают прямо в базу, мимо этого
+    // состояния: без перечитывания эпизод, заведённый на телефоне, появился бы
+    // здесь только после перезапуска приложения. Своя правка (`local`) тут уже есть.
     const unsubscribe = db.onChange((event) => {
-      if (event.origin !== 'remote') return
+      if (event.origin === 'local') return
       if (!WATCHED.includes(event.store as (typeof WATCHED)[number])) return
       void load()
     })

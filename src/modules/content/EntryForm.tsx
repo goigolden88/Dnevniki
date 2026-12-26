@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type Ref } from 'react'
 import { duplicateText, formatScore, kindText, SCORE_NOTE, statusLabel, TYPES } from './labels.ts'
 import {
   datesAsked,
@@ -14,8 +14,12 @@ import {
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
+import { oddDate, oneQuestion } from '../../ui/oddDate.ts'
+import { OddDate } from '../../ui/OddDate.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
+import { useOddDate } from '../../ui/useOddDate.ts'
+import { today } from '../../shared/core/dates.ts'
 import type { Edited } from '../../shared/core/edited.ts'
 import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
@@ -43,11 +47,14 @@ export function PrecisionDate({
   value,
   onChange,
   dayFirst = false,
+  field,
 }: {
   label: string
   value: string | null
   onChange: (value: string | null) => void
   dayFirst?: boolean
+  /** Само поле — форме, которая поставит в него курсор. */
+  field?: Ref<HTMLInputElement>
 }) {
   // Точность выводится из самого значения, отдельного поля нет — ровно
   // по той причине, по которой его нет и в модели: забыть невозможно.
@@ -73,6 +80,7 @@ export function PrecisionDate({
       <span>{label}</span>
       <div className="row row--wrap">
         <input
+          ref={field}
           type={precise ? 'date' : 'month'}
           value={precise ? (value ?? '') : (value ?? '').slice(0, 7)}
           onChange={(event) => pick(event.target.value || null)}
@@ -154,6 +162,10 @@ export function EntryForm({
   const similar = onOpen ? similarTitles(entries, title, selfId) : []
 
   const asked = datesAsked(status)
+  // О будущем не спрашивается: премьеру вписывают и заранее (Р-129).
+  const oddStart = asked.start && start !== record.start ? oddDate('Начало', start, today()) : null
+  const oddEnd = asked.end && end !== record.end ? oddDate('Окончание', end, today()) : null
+  const odd = useOddDate(oneQuestion(oddStart, oddEnd))
 
   /**
    * Смена статуса чинит дату, а не оставляет её в противоречии: начатое без
@@ -188,12 +200,14 @@ export function EntryForm({
     save(false)
   }
 
-  function save(revive: boolean) {
+  /** `sure` — о необычной дате уже ответили «записать как есть». */
+  function save(revive: boolean, sure = false) {
     setChecked(badScore)
     if (badScore) return
 
     const clean = title.trim()
     if (!clean) return
+    if (!sure && odd.asks(revive)) return
 
     const titleOrig = form.titleOrig.trim()
     const comment = form.comment.trim()
@@ -310,13 +324,19 @@ export function EntryForm({
       </div>
 
       {asked.start && (
-        <PrecisionDate label="Начало" value={start} onChange={(value) => edit({ start: value })} />
+        <PrecisionDate
+          label="Начало"
+          value={start}
+          onChange={(value) => edit({ start: value })}
+          field={oddStart ? odd.field : undefined}
+        />
       )}
       {asked.end && (
         <PrecisionDate
           label="Окончание, если помнишь"
           value={end}
           onChange={(value) => edit({ end: value })}
+          field={oddStart ? undefined : odd.field}
         />
       )}
 
@@ -341,16 +361,18 @@ export function EntryForm({
         />
       </label>
 
-      <div className="form__actions">
-        {onCancel && (
-          <button type="button" className="btn" onClick={onCancel}>
-            Отмена
+      <OddDate odd={odd} busy={busy} onWrite={(revive) => save(revive, true)}>
+        <div className="form__actions">
+          {onCancel && (
+            <button type="button" className="btn" onClick={onCancel}>
+              Отмена
+            </button>
+          )}
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {submitLabel}
           </button>
-        )}
-        <button type="submit" className="btn btn--primary" disabled={busy}>
-          {submitLabel}
-        </button>
-      </div>
+        </div>
+      </OddDate>
       {failure && (
         <p className="error" role="alert">
           {failure}

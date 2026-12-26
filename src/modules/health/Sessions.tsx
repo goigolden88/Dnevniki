@@ -13,8 +13,10 @@ import { differs } from '../../shared/ui/leave.ts'
 import { notSaved, useOnce } from '../../shared/ui/once.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
-import { DATE_NOTE } from '../../ui/notes.ts'
+import { dateNote, oddDate } from '../../ui/oddDate.ts'
+import { OddDate } from '../../ui/OddDate.tsx'
 import { TodayButton } from '../../ui/TodayButton.tsx'
+import { useOddDate } from '../../ui/useOddDate.ts'
 
 /**
  * Тренировки: свод по видам и ввод.
@@ -61,8 +63,8 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
           <tr className="tap" onClick={() => leaveRow(() => setEditing(session))}>
             <td>{formatDateLoose(session.date)}</td>
             <td>{names.get(session.activity) ?? '?'}</td>
-            <td className="num muted">
-              {sessionText(session.durationMin ?? 0, session.distanceKm ?? 0)}
+            <td className="num num--wrap muted">
+              <Amounts minutes={session.durationMin ?? 0} km={session.distanceKm ?? 0} />
             </td>
             <td className="num">
               <button
@@ -122,7 +124,9 @@ export function Sessions({ health, focusId }: { health: Health; focusId: string 
                 <td className="num">
                   {total.sessions} {plural(total.sessions, ['раз', 'раза', 'раз'])}
                 </td>
-                <td className="num muted">{sessionText(total.minutes, total.km)}</td>
+                <td className="num num--wrap muted">
+                  <Amounts minutes={total.minutes} km={total.km} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -237,21 +241,23 @@ function SessionForm({
 
   const read = readTyped(typed, opened)
   const { durationMin, distanceKm, badDate } = read
+  const odd = useOddDate(date === opened?.date ? null : oddDate('Дата', date, today(), { past: true }))
 
   /**
    * Одна запись за раз (Я-49 ядра). Флаг стоит и на заведении вида: вид
    * ищется по тегам экрана, и второй тап до перерисовки завёл бы второй
    * «Бег». Форма закрывается после записи, а не до неё; сбой оставляет
    * её открытой с введённым и строкой под ней. `revive` — человек ответил
-   * «вернуть» об удалённой.
+   * «вернуть» об удалённой, `sure` — «записать как есть» о необычной дате (Р-129).
    */
-  function save(revive: boolean) {
+  function save(revive: boolean, sure = false) {
     const draft = draftFrom(typed, read)
     setChecked(draft === null)
     if (draft === null) return
 
     const name = activity.trim()
     if (!name) return
+    if (!sure && odd.asks(revive)) return
 
     void once(async () => {
       setFailure('')
@@ -318,7 +324,7 @@ function SessionForm({
       </label>
 
       <div className="row row--wrap">
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+        <input ref={odd.field} type="date" value={date} onChange={(event) => setDate(event.target.value)} />
         <TodayButton value={date} onPick={setDate} />
         <input
           className="price-input"
@@ -334,7 +340,7 @@ function SessionForm({
           placeholder="км"
           onChange={(event) => setKm(event.target.value)}
         />
-        <FieldNote text={checked && badDate && DATE_NOTE} />
+        <FieldNote text={checked && badDate && dateNote(date)} />
         <FieldNote text={checked && durationMin === 'bad' && NOTES.minutes} />
         <FieldNote text={checked && distanceKm === 'bad' && NOTES.km} />
       </div>
@@ -345,14 +351,16 @@ function SessionForm({
         <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
 
-      <div className="form__actions">
-        <button type="button" className="btn" onClick={onDone}>
-          Отмена
-        </button>
-        <button type="submit" className="btn btn--primary" disabled={busy}>
-          {opened ? 'Сохранить' : 'Записать'}
-        </button>
-      </div>
+      <OddDate odd={odd} busy={busy} onWrite={(revive) => save(revive, true)}>
+        <div className="form__actions">
+          <button type="button" className="btn" onClick={onDone}>
+            Отмена
+          </button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>
+            {opened ? 'Сохранить' : 'Записать'}
+          </button>
+        </div>
+      </OddDate>
       {failure && (
         <p className="error" role="alert">
           {failure}
@@ -367,6 +375,19 @@ function SessionForm({
       />
     </form>
   )
+}
+
+/**
+ * Минуты и километры в ячейке: на узком телефоне километры уходят под минуты,
+ * а число от своей единицы не отрывается.
+ */
+function Amounts({ minutes, km }: { minutes: number; km: number }) {
+  return [sessionText(minutes, 0), sessionText(0, km)].filter(Boolean).map((part, index) => (
+    <Fragment key={part}>
+      {index > 0 && ' · '}
+      <span className="whole">{part}</span>
+    </Fragment>
+  ))
 }
 
 /** Число записи в поле формы; нет числа — пустое поле. */
