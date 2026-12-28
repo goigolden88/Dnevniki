@@ -1223,3 +1223,15 @@
   font-weight: 600;
   margin: 4px 0 8px;
 }
+
+/* Узкий телефон: «понедельник, 28 сентября» в шапке «Сейчас» — в одну строку
+   с названием (Р-122), а не под ним. */
+@media (max-width: 340px) {
+  .topbar__title {
+    column-gap: 6px;
+  }
+
+  .topbar__title .muted {
+    font-size: 12.5px;
+  }
+}
