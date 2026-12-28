@@ -11,12 +11,22 @@ import {
   similarTitles,
   startForStatus,
 } from './content.ts'
+import {
+  afterPick,
+  editsOneDate,
+  isWatchedFilm,
+  newEntryFields,
+  oneDateEnd,
+  withOneDate,
+  type OwnChoice,
+} from './form.ts'
+import { ScoreRow } from './ScoreRow.tsx'
 import { currentMonth, type EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { oddDate, oneQuestion } from '../../ui/oddDate.ts'
 import { OddDate } from '../../ui/OddDate.tsx'
-import { TodayButton } from '../../ui/TodayButton.tsx'
+import { TodayButton, YesterdayButton } from '../../ui/TodayButton.tsx'
 import { useEdits } from '../../ui/useEdits.ts'
 import { useOddDate } from '../../ui/useOddDate.ts'
 import { today } from '../../shared/core/dates.ts'
@@ -40,19 +50,22 @@ const STATUSES: ContentEntry['status'][] = ['planned', 'active', 'done', 'droppe
  * `YYYY-MM-DD`. Ни то ни другое дополнительного разбора не требует.
  *
  * `dayFirst` — пустое поле спрашивает сразу день: у даты выхода (Р-109) он
- * обычно объявлен, а месяц — запасной случай.
+ * обычно объявлен, а месяц — запасной случай. `yesterday` — рядом с «сегодня»
+ * ещё и «вчера»: у просмотренного фильма (Р-130).
  */
 export function PrecisionDate({
   label,
   value,
   onChange,
   dayFirst = false,
+  yesterday = false,
   field,
 }: {
   label: string
   value: string | null
   onChange: (value: string | null) => void
   dayFirst?: boolean
+  yesterday?: boolean
   /** Само поле — форме, которая поставит в него курсор. */
   field?: Ref<HTMLInputElement>
 }) {
@@ -88,6 +101,7 @@ export function PrecisionDate({
         {/* «Сегодня» ставит день, а не месяц (Р-51): месяц по умолчанию нужен
             там, где день забыт, а сегодняшний день известен наверняка. */}
         <TodayButton value={value} onPick={onChange} />
+        {yesterday && <YesterdayButton value={value} onPick={onChange} />}
         <button type="button" className="btn" onClick={toggle}>
           {precise ? 'Только месяц' : 'Уточнить день'}
         </button>
@@ -103,6 +117,9 @@ export function PrecisionDate({
  * по определению (Р-21), и поле для неё не показывается вовсе. Дата
  * окончания спрашивается только у законченного — и остаётся
  * необязательной: у всех перенесённых записей её нет, и это нормально (Р-42).
+ *
+ * У просмотренного фильма дата одна — «Когда посмотрел», а у нового под ней
+ * ещё и ряд оценок (Р-130). Правило — в `form.ts`.
  *
  * Помнит только поменянные поля (`useEdits`): остальные показывают запись,
  * какая она сейчас, — синхронизация меняет её под открытой формой.
@@ -144,8 +161,14 @@ export function EntryForm({
     comment: draft.comment ?? '',
   }
   const written = { ...record, score: draft.score === null ? '' : formatScore(draft.score) }
-  const { form, touched, edit, saved } = useEdits(written)
+  const { form: edited, touched, edit, saved } = useEdits(written)
+  const isNew = selfId === undefined
+  // У новой записи статус и даты не хранятся, а считаются: своё помнится
+  // отдельно — тап по уже выбранному чипу тоже выбор (Р-130).
+  const [own, setOwn] = useState<OwnChoice>(() => ({ day: today() }))
+  const form = isNew ? { ...edited, ...newEntryFields(edited.type, own) } : edited
   const { type, title, status, start, end } = form
+  const oneDate = isNew ? isWatchedFilm(type, status) && start === end : editsOneDate(record, form)
   const dirty = differs(written, form)
   useUnsaved(dirty)
   const { busy, once } = useOnce()
@@ -155,6 +178,8 @@ export function EntryForm({
   const [checked, setChecked] = useState(false)
   // Нетронутая оценка не проверяется: кривая из файла не запирает форму.
   const badScore = touched.includes('score') && scoreRejected(form.score)
+  // Непонятое, набранное до «Фильма», остаётся на виду: ряд его не показал бы.
+  const scoreRow = isNew && isWatchedFilm(type, status) && !scoreRejected(form.score)
 
   // Предупреждение, а не запрет: сохранить можно и с ним.
   const duplicate = duplicateText(sameTitle(entries, title, selfId))
@@ -163,18 +188,36 @@ export function EntryForm({
 
   const asked = datesAsked(status)
   // О будущем не спрашивается: премьеру вписывают и заранее (Р-129).
-  const oddStart = asked.start && start !== record.start ? oddDate('Начало', start, today()) : null
-  const oddEnd = asked.end && end !== record.end ? oddDate('Окончание', end, today()) : null
+  const startLabel = oneDate ? 'Когда посмотрел' : 'Начало'
+  const oddStart = asked.start && start !== record.start ? oddDate(startLabel, start, today()) : null
+  const oddEnd = asked.end && !oneDate && end !== record.end ? oddDate('Окончание', end, today()) : null
   const odd = useOddDate(oneQuestion(oddStart, oddEnd))
 
   /**
    * Смена статуса чинит дату, а не оставляет её в противоречии: начатое без
    * даты потеряет год и уедет в `undated.json` (Р-34). Дату, которая у записи
-   * уже есть, она не трогает — статус можно вернуть обратно.
+   * уже есть, она не трогает — статус можно вернуть обратно. У новой записи
+   * остаётся и вписанная.
    */
   function pickStatus(next: ContentEntry['status']) {
-    const recorded = selfId === undefined ? null : record.start
-    edit({ status: next, start: startForStatus(next, start, recorded, currentMonth()) })
+    if (isNew) return setOwn((now) => afterPick(now, today(), next))
+    const usual = isWatchedFilm(type, next) ? today() : currentMonth()
+    edit({ status: next, start: startForStatus(next, start, record.start, usual) })
+  }
+
+  function pickType(next: ContentEntry['type']) {
+    edit({ type: next })
+    if (isNew) setOwn((now) => afterPick(now, today()))
+  }
+
+  function editStart(value: string | null) {
+    if (isNew) setOwn((now) => (oneDate ? withOneDate(now, value) : { ...now, start: value }))
+    else edit(oneDate ? { start: value, end: oneDateEnd(record, value) } : { start: value })
+  }
+
+  function editEnd(value: string | null) {
+    if (isNew) setOwn((now) => ({ ...now, end: value }))
+    else edit({ end: value })
   }
 
   /**
@@ -186,7 +229,7 @@ export function EntryForm({
     if (!onOpen) return
     const leave = () => onOpen(id)
     if (!dirty) return leave()
-    const onlyTitle = selfId === undefined && !differs({ ...written, title }, form)
+    const onlyTitle = isNew &&!differs({ ...written, title }, form)
     if (onlyTitle) leaveQuietly(leave)
     else askToLeave(leave)
   }
@@ -211,11 +254,13 @@ export function EntryForm({
 
     const titleOrig = form.titleOrig.trim()
     const comment = form.comment.trim()
+    // «Просмотрено» могли выбрать здесь же: дата подставлена, а окончания ещё нет.
+    const closing = oneDate && !isNew ? oneDateEnd(record, start) : end
     const after = {
       type,
       title: clean,
       start: asked.start ? start : null,
-      end: asked.end ? end : null,
+      end: asked.end ? closing : null,
       status,
       score: parseScore(form.score),
     }
@@ -224,7 +269,7 @@ export function EntryForm({
       ...(titleOrig ? { titleOrig } : {}),
       ...(comment ? { comment } : {}),
     }
-    const changed = entryChanges(record, { ...after, titleOrig, comment }, touched)
+    const changed = entryChanges(record, { ...after, titleOrig, comment }, oneDate ? [...touched, 'end'] : touched)
     void once(async () => {
       setFailure('')
       setResult(null)
@@ -249,7 +294,7 @@ export function EntryForm({
               type="button"
               className={each.key === type ? 'chip chip--on' : 'chip'}
               aria-pressed={each.key === type}
-              onClick={() => edit({ type: each.key })}
+              onClick={() => pickType(each.key)}
             >
               {each.label}
             </button>
@@ -325,32 +370,43 @@ export function EntryForm({
 
       {asked.start && (
         <PrecisionDate
-          label="Начало"
+          label={startLabel}
           value={start}
-          onChange={(value) => edit({ start: value })}
+          onChange={editStart}
+          yesterday={oneDate}
           field={oddStart ? odd.field : undefined}
         />
       )}
-      {asked.end && (
+      {asked.end && !oneDate && (
         <PrecisionDate
           label="Окончание, если помнишь"
           value={end}
-          onChange={(value) => edit({ end: value })}
+          onChange={editEnd}
           field={oddStart ? undefined : odd.field}
         />
       )}
 
-      <label className="field">
-        <span>Оценка</span>
-        <input
-          className="score-input"
-          value={form.score}
-          inputMode="decimal"
-          placeholder={`${SCORE_MIN}–${SCORE_MAX}, можно с десятыми`}
-          onChange={(event) => edit({ score: event.target.value })}
-        />
-        <FieldNote text={checked && badScore && SCORE_NOTE} />
-      </label>
+      {scoreRow ? (
+        <div className="field">
+          <span>Оценка, если хочешь</span>
+          <ScoreRow
+            score={parseScore(form.score)}
+            onPick={(score) => edit({ score: score === null ? '' : formatScore(score) })}
+          />
+        </div>
+      ) : (
+        <label className="field">
+          <span>Оценка</span>
+          <input
+            className="score-input"
+            value={form.score}
+            inputMode="decimal"
+            placeholder={`${SCORE_MIN}–${SCORE_MAX}, можно с десятыми`}
+            onChange={(event) => edit({ score: event.target.value })}
+          />
+          <FieldNote text={checked && badScore && SCORE_NOTE} />
+        </label>
+      )}
 
       <label className="field">
         <span>Комментарий</span>
