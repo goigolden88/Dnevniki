@@ -1332,6 +1332,149 @@ async function contentScenario() {
     card?.querySelector('.btn--danger')?.click()`)
 }
 
+/**
+ * Фильм — одно событие (Р-130): новый — сразу «просмотрено» с днём и рядом
+ * оценок; выбранный руками статус и вписанная дата смену типа переживают;
+ * в «Правке» дата одна, и нетронутая запись не меняется.
+ */
+async function filmScenario() {
+  const day = localDay()
+  const yesterday = localDay(new Date(Date.now() - 86_400_000))
+  const month = day.slice(0, 7)
+  /** Что стоит в форме: статус, подписи дат, их значения, есть ли ряд оценок. */
+  const form = () =>
+    act(`const fields = [...document.querySelectorAll('form .field')]
+      const dates = fields.filter((el) => el.querySelector('input[type=date], input[type=month]'))
+      return {
+        status: ['к просмотру', 'смотрю', 'просмотрено', 'брошено']
+          .find((label) => byText('form .chip', label)?.classList.contains('chip--on')),
+        dates: dates.map((el) => el.querySelector('span').textContent + ' ' + el.querySelector('input').value).join('; '),
+        row: document.querySelector('form .score-row') !== null,
+      }`)
+  const same = (seen, status, dates, row) => seen?.status === status && seen.dates === dates && seen.row === row
+
+  // ─ Четыре касания и название
+  await go('/content')
+  await click('button', 'Добавить запись')
+  await click('form .chip', 'Фильм')
+  const film = await form()
+  const chips = await act(`return [...document.querySelectorAll('form .row button')].map((el) => el.textContent.trim()).join(', ')`)
+  check(
+    'новый фильм — «просмотрено», одна дата с сегодняшним днём и ряд оценок — Р-130',
+    same(film, 'просмотрено', `Когда посмотрел ${day}`, true) && chips === 'сегодня, вчера, Только месяц',
+    `${JSON.stringify(film)}; кнопки у даты: ${chips}`,
+  )
+  await step(`set(${fieldOf('Название')}, 'Проба фильма')`)
+  await click('form .score-row button', '8')
+  await click('form button', 'Добавить')
+  const added = await stored('content', 'title', 'Проба фильма')
+  check(
+    'новый фильм с оценкой — записан одним заходом: начало и окончание — сегодня — Р-130',
+    added?.type === 'film' && added.status === 'done' && added.start === day && added.end === day && added.score === 8,
+    JSON.stringify(added),
+  )
+  check('и он в «Записях»', has(await screen(), 'Проба фильма'))
+
+  // ─ «Вчера» и без оценки
+  await click('button', 'Добавить запись')
+  await click('form .chip', 'Фильм')
+  await click('form button', 'вчера')
+  await step(`set(${fieldOf('Название')}, 'Проба вчера')`)
+  await click('form button', 'Добавить')
+  const late = await stored('content', 'title', 'Проба вчера')
+  const unrated = await screen()
+  check(
+    '«вчера» и без оценки — день вчерашний, запись в «Без оценки» — Р-130',
+    late?.start === yesterday && late.end === yesterday && late.score === null && has(unrated, 'Без оценки'),
+    JSON.stringify(late),
+  )
+
+  // ─ Своё смена типа не перебивает, подставленное — меняет
+  await click('button', 'Добавить запись')
+  await click('form .chip', 'Фильм')
+  await click('form .chip', 'Сериал')
+  const back = await form()
+  await click('form .chip', 'Фильм')
+  await step(`set(${fieldOf('Когда посмотрел')}, '${yesterday}')`)
+  await click('form .chip', 'Сериал')
+  const typed = await form()
+  await click('form .chip', 'к просмотру')
+  await click('form .chip', 'Фильм')
+  const planned = await form()
+  await click('form .chip', 'просмотрено')
+  const again = await form()
+  await click('form .chip', 'смотрю')
+  const begun = await form()
+  await click('form button', 'Отмена')
+  check(
+    'тип и статус туда и обратно: своё остаётся, подставленное меняется — Р-130',
+    same(back, 'смотрю', `Начало ${month}`, false) &&
+      same(typed, 'смотрю', `Начало ${yesterday}`, false) &&
+      same(planned, 'к просмотру', '', false) &&
+      same(again, 'просмотрено', `Когда посмотрел ${yesterday}`, true) &&
+      same(begun, 'смотрю', `Начало ${yesterday}`, false),
+    JSON.stringify({ back, typed, planned, again, begun }),
+  )
+
+  // ─ «Правка»: старый фильм с одним месяцем
+  const old = { type: 'film', status: 'done', score: 7, updatedAt: '2025-04-01T10:00:00.000Z' }
+  await restore('films.json', {
+    content: [
+      { id: 'film-old', title: 'Старый фильм', start: '2025-03', end: null, ...old },
+      { id: 'film-long', title: 'Долгий фильм', start: '2025-03', end: '2025-04', ...old },
+    ],
+  })
+  const edit = async (id) => {
+    await go('/feed')
+    await go(`/content?open=${id}`)
+    await click('.cycle--focus button', 'Правка')
+  }
+  await edit('film-long')
+  const two = await form()
+  await click('form button', 'Отмена')
+  await edit('film-old')
+  const one = await form()
+  await click('form button', 'Сохранить')
+  const kept = await stored('content', 'id', 'film-old')
+  check(
+    '«Правка» фильма: одна дата, у разных начала и окончания — две; сохранил нетронутое — запись прежняя — Р-130',
+    same(one, 'просмотрено', 'Когда посмотрел 2025-03', false) &&
+      same(two, 'просмотрено', 'Начало 2025-03; Окончание, если помнишь 2025-04', false) &&
+      kept?.start === '2025-03' && kept.end === null && kept.updatedAt === old.updatedAt,
+    `${JSON.stringify({ one, two })}; ${JSON.stringify(kept)}`,
+  )
+  await edit('film-old')
+  await step(`set(${fieldOf('Когда посмотрел')}, '2025-02')`)
+  await click('form button', 'Сохранить')
+  const moved = await stored('content', 'id', 'film-old')
+  check(
+    'поправил дату старого фильма — она и начало, и окончание — Р-130',
+    moved?.start === '2025-02' && moved.end === '2025-02' && moved.score === 7,
+    JSON.stringify(moved),
+  )
+
+  // ─ 320 px
+  await go('/feed')
+  await go('/content')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  await click('button', 'Добавить запись')
+  await click('form .chip', 'Фильм')
+  await click('form .score-row button', '8')
+  const narrow = await act(`return {
+    scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    right: Math.max(...[...document.querySelectorAll('form, form *')].map((el) => el.getBoundingClientRect().right)),
+  }`)
+  await click('form button', 'Отмена')
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  check(
+    '320 px: форма фильма и ряд оценок не вылезают за край — Р-130',
+    narrow?.scroll === 0 && narrow.right <= 320,
+    JSON.stringify(narrow),
+  )
+}
+
 /** Обычный путь, ввод: позиции и «Здоровье» не теряют введённое, удаление позиции, лента всех трёх модулей. */
 async function inputScenario() {
   const todayValue = localDay()
@@ -6004,7 +6147,7 @@ const seedWished = () => seed(habits, watched, settled, wished)
 const PARTS = {
   // Пустая база: приветствие, циклы, «Здоровье».
   base: [listen, scenario],
-  content: [seedHabits, contentScenario],
+  content: [seedHabits, contentScenario, filmScenario],
   input: [seedWatched, inputScenario],
   settings: [seedRemoved, settingsScenario, namesScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.

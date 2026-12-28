@@ -179,6 +179,19 @@ const SCREENS = [
     ],
   },
   { name: 'content', route: '/content' },
+  // Новый фильм (Р-130): одна дата с «сегодня» и «вчера», под ней ряд оценок.
+  {
+    name: 'content-film',
+    route: '/content',
+    steps: [
+      `press('Добавить запись')`,
+      `const form = document.querySelector('form')
+       press('Фильм', form)
+       set(form.querySelector('input'), 'Бумажный змей')`,
+      `press('8', document.querySelector('form'))`,
+    ],
+    expected: 'form .score-row .chip--on',
+  },
   // «Что посмотреть» (Р-108): под предложениями с причиной — случайные.
   {
     name: 'content-suggest',
@@ -311,6 +324,21 @@ const SCREENS = [
       `press('Без оценки')`,
     ],
     expected: '.score-row',
+  },
+  // «Правка» просмотренного фильма (Р-130): тоже одна дата. Фильм заводится здесь же.
+  {
+    name: 'content-film-edit',
+    route: '/content',
+    steps: [
+      `press('Добавить запись')`,
+      `const form = document.querySelector('form')
+       press('Фильм', form)
+       set(form.querySelector('input'), 'Бумажный змей')`,
+      `press('Добавить', document.querySelector('form'))`,
+      `press('Бумажный змей')`,
+      `press('Правка')`,
+    ],
+    expected: 'form .chip--today + .chip--today',
   },
   // «Сейчас» с пустым «смотрю»: строка «Что посмотреть» (Р-108). Последним:
   // оба «смотрю» демо здесь досматриваются, и остальные экраны их лишились бы.
@@ -737,14 +765,15 @@ function measure(width) {
   // карточки и всё, что в «Когда выходит» (Р-109), кнопки разбора (Р-112),
   // «Отметить» и названия в строке «Скоро» (Р-114), строки «Рядом» (Р-117),
   // всё, что в «Отложить» (Р-118), строки «Заголовка» и меню «⋯» (Р-122),
-  // ответ об удалённой записи (Р-128), вопрос о необычной дате (Р-129).
+  // ответ об удалённой записи (Р-128), вопрос о необычной дате (Р-129),
+  // «сегодня» и «вчера» в форме (Р-130).
   // Спрятанное — остальной экран под разбором — высоты не имеет.
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
     '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
     '.pause button, .pause input, .pause__links button, ' +
-    '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn, .odd-date .btn'
+    '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn, .odd-date .btn, .form .chip--today'
   for (const el of document.querySelectorAll(fingers)) {
     if (!el.checkVisibility()) continue
     const short = 44 - el.getBoundingClientRect().height
