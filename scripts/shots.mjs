@@ -457,7 +457,49 @@ const SCREENS = [
     ],
     expected: 'form [role="alert"] .btn',
   },
+  // Фильм во фразе сверху и в «Ещё ждёшь?» (Р-132): в демо такого нет, поэтому
+  // весь прежний контент демо-базы здесь удаляется, — после них снимать нечего.
+  {
+    name: 'today-film',
+    route: '/feed',
+    steps: [onlyFilms(), `location.hash = '/'`],
+    expected: '.headline__lead + .headline__detail + .headline__acts .btn--primary',
+  },
+  {
+    name: 'today-film-done',
+    route: '/',
+    steps: [`press('Посмотрел', document.querySelector('.headline'))`],
+    expected: '.headline__lead--done',
+  },
 ]
+
+/**
+ * Шаг: вместо всего контента — два давних фильма «к просмотру», об одном спросят,
+ * другой предложат. День внесения берётся из `id`, и он нужен старый. Память
+ * «Заголовка» — будто вчера крупно было «пора»: сегодня очередь предложения.
+ */
+function onlyFilms() {
+  const films = [
+    { id: '01M10000000000000000000001', updatedAt: '2026-08-25T09:00:00.000Z', title: 'Долгая переправа' },
+    { id: '01M30000000000000000000002', updatedAt: '2026-09-19T09:00:00.000Z', title: 'Последний маяк' },
+  ].map((each) => ({ ...each, type: 'film', start: null, end: null, status: 'planned', score: null }))
+  return `return new Promise((done, fail) => {
+    const request = indexedDB.open('dnevniki-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(['content', 'settings'], 'readwrite')
+      const rows = tx.objectStore('content')
+      rows.getAll().onsuccess = ({ target }) => {
+        const films = ${JSON.stringify(films)}
+        const gone = target.result.map((each) => ({ ...each, deleted: true }))
+        for (const each of [...gone, ...films]) rows.put(each)
+      }
+      tx.objectStore('settings').put({ key: 'headline', value: { day: '2026-12-21', lead: 'cycle:x', kind: 'due' } })
+      tx.onabort = () => fail(tx.error)
+      tx.oncomplete = () => { request.result.close(); done() }
+    }
+  })`
+}
 
 /** Шаг: другое окно удалило запись — надгробие в базе и весть по каналу ядра (Я-66). */
 function removedElsewhere(store, which) {
