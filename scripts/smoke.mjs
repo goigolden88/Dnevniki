@@ -5737,9 +5737,21 @@ async function askScenario() {
   await sleep(500)
   const head = await act(`const row = document.querySelector('.topbar')
     const parts = [row.querySelector('h1'), row.querySelector('.topbar__title .muted'), ...row.querySelectorAll('.gear')]
-    const tops = parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
+    const middles = () => parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
+    const tops = middles()
+    // Самая длинная дата года: иначе итог зависел бы от дня прогона.
+    const weekday = parts[1].querySelector('.topbar__weekday')
+    const text = [weekday.firstChild, parts[1].lastChild]
+    const now = [weekday.dataset.short, ...text.map((node) => node.nodeValue)]
+    weekday.dataset.short = 'пн'
+    text[0].nodeValue = 'понедельник'
+    text[1].nodeValue = '28 сентября'
+    const longest = middles()
+    weekday.dataset.short = now[0]
+    text.forEach((node, at) => { node.nodeValue = now[at + 1] })
     return {
       count: parts.length,
+      longest,
       day: parts[1].textContent,
       tops,
       right: Math.max(...parts.map((el) => el.getBoundingClientRect().right)),
@@ -5751,6 +5763,7 @@ async function askScenario() {
     head?.count === 3 &&
       /^[а-я]+, \d{1,2} [а-я]+$/.test(head.day) &&
       Math.max(...head.tops) - Math.min(...head.tops) <= 4 &&
+      Math.max(...head.longest) - Math.min(...head.longest) <= 4 &&
       head.right <= head.width &&
       head.scroll === 0,
     JSON.stringify(head),
