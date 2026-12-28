@@ -5597,11 +5597,15 @@ async function askScenario() {
     const middles = () => parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
     const tops = middles()
     // Самая длинная дата года: иначе итог зависел бы от дня прогона.
-    const text = parts[1].firstChild
-    const today = text.nodeValue
-    text.nodeValue = 'понедельник, 28 сентября'
+    const weekday = parts[1].querySelector('.topbar__weekday')
+    const text = [weekday.firstChild, parts[1].lastChild]
+    const now = [weekday.dataset.short, ...text.map((node) => node.nodeValue)]
+    weekday.dataset.short = 'пн'
+    text[0].nodeValue = 'понедельник'
+    text[1].nodeValue = '28 сентября'
     const longest = middles()
-    text.nodeValue = today
+    weekday.dataset.short = now[0]
+    text.forEach((node, at) => { node.nodeValue = now[at + 1] })
     return {
       count: parts.length,
       longest,
