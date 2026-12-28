@@ -1,4 +1,9 @@
-import { today, type DateStr } from '../shared/core/dates.ts'
+import { addDays, today, type DateStr } from '../shared/core/dates.ts'
+
+type Props = {
+  value: string | null
+  onPick: (day: DateStr) => void
+}
 
 /**
  * Чип «сегодня» рядом с полем даты (Р-51).
@@ -10,14 +15,16 @@ import { today, type DateStr } from '../shared/core/dates.ts'
  * Лежит в `ui`, потому что им пользуются все модули. Про сами модули
  * ничего не знает: на входе строка, на выходе строка.
  */
-export function TodayButton({
-  value,
-  onPick,
-}: {
-  value: string | null
-  onPick: (day: DateStr) => void
-}) {
-  const day = today()
+export function TodayButton(props: Props) {
+  return <DayButton {...props} day={today()} label="сегодня" />
+}
+
+/** «Вчера» — где вечером чаще всего вносят вчерашнее: у просмотренного фильма (Р-130). */
+export function YesterdayButton(props: Props) {
+  return <DayButton {...props} day={addDays(today(), -1)} label="вчера" />
+}
+
+function DayButton({ value, onPick, day, label }: Props & { day: DateStr; label: string }) {
   const on = value === day
 
   return (
@@ -27,7 +34,7 @@ export function TodayButton({
       aria-pressed={on}
       onClick={() => onPick(day)}
     >
-      сегодня
+      {label}
     </button>
   )
 }
