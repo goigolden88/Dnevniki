@@ -391,7 +391,7 @@ describe('кто показывает и что поле переживает', 
     for (const status of ['done', 'dropped'] as const) {
       const closed = editedEntry(before, finishPatch(before, status, DAY))
       expect(closed.release).toEqual(weekly)
-      expect(editedEntry(closed, reopenPatch({ end: null, score: null }, closed))).toEqual(before)
+      expect(editedEntry(closed, reopenPatch(before, closed))).toEqual(before)
     }
     const planned = entry(weekly, { status: 'planned', start: null })
     expect(editedEntry(planned, startPatch(planned, DAY)).release).toEqual(weekly)

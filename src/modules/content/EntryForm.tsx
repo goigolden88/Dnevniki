@@ -9,7 +9,6 @@ import {
   scoreRejected,
   sameTitle,
   similarTitles,
-  startForStatus,
 } from './content.ts'
 import {
   afterPick,
@@ -17,11 +16,12 @@ import {
   isWatchedFilm,
   newEntryFields,
   oneDateEnd,
+  pickedDates,
   withOneDate,
   type OwnChoice,
 } from './form.ts'
 import { ScoreRow } from './ScoreRow.tsx'
-import { currentMonth, type EntryDraft } from './useContent.ts'
+import type { EntryDraft } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { oddDate, oneQuestion } from '../../ui/oddDate.ts'
@@ -164,7 +164,8 @@ export function EntryForm({
   const { form: edited, touched, edit, saved } = useEdits(written)
   const isNew = selfId === undefined
   // У новой записи статус и даты не хранятся, а считаются: своё помнится
-  // отдельно — тап по уже выбранному чипу тоже выбор (Р-130).
+  // отдельно — тап по уже выбранному чипу тоже выбор (Р-130). В «Правке» оно
+  // отличает вписанную дату от подставленной (Р-131).
   const [own, setOwn] = useState<OwnChoice>(() => ({ day: today() }))
   const form = isNew ? { ...edited, ...newEntryFields(edited.type, own) } : edited
   const { type, title, status, start, end } = form
@@ -197,12 +198,12 @@ export function EntryForm({
    * Смена статуса чинит дату, а не оставляет её в противоречии: начатое без
    * даты потеряет год и уедет в `undated.json` (Р-34). Дату, которая у записи
    * уже есть, она не трогает — статус можно вернуть обратно. У новой записи
-   * остаётся и вписанная.
+   * и у фильма из «к просмотру» остаётся и вписанная (Р-131).
    */
   function pickStatus(next: ContentEntry['status']) {
-    if (isNew) return setOwn((now) => afterPick(now, today(), next))
-    const usual = isWatchedFilm(type, next) ? today() : currentMonth()
-    edit({ status: next, start: startForStatus(next, start, record.start, usual) })
+    const picked = afterPick(own, today(), next)
+    setOwn(picked)
+    if (!isNew) edit({ status: next, ...pickedDates(record, form, next, picked) })
   }
 
   function pickType(next: ContentEntry['type']) {
@@ -211,13 +212,13 @@ export function EntryForm({
   }
 
   function editStart(value: string | null) {
-    if (isNew) setOwn((now) => (oneDate ? withOneDate(now, value) : { ...now, start: value }))
-    else edit(oneDate ? { start: value, end: oneDateEnd(record, value) } : { start: value })
+    setOwn((now) => (oneDate ? withOneDate(now, value) : { ...now, start: value }))
+    if (!isNew) edit(oneDate ? { start: value, end: oneDateEnd(record, value) } : { start: value })
   }
 
   function editEnd(value: string | null) {
-    if (isNew) setOwn((now) => ({ ...now, end: value }))
-    else edit({ end: value })
+    setOwn((now) => ({ ...now, end: value }))
+    if (!isNew) edit({ end: value })
   }
 
   /**

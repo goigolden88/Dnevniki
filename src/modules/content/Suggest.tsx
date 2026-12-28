@@ -8,6 +8,7 @@ import { RANDOM_TEXT, reasonText, statusLabel, TYPES } from './labels.ts'
 import { suggestByReason } from './reasons.ts'
 import { isUnreleased } from './release.ts'
 import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
+import type { ClosedAt, ClosedList } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 
@@ -63,12 +64,22 @@ function useOpenHere(content: Content): { open: ReadonlySet<string>; cards: Cont
  * тап по ним делает то же самое.
  *
  * Хранятся номера, а не сами записи: начал смотреть, удалил или вписал дату
- * впереди — запись уходит из набора сразу, без нового нажатия.
+ * впереди — запись уходит из набора сразу, без нового нажатия. Фильм после
+ * «Посмотрел» стоит с рядом оценок, пока не ушли с экрана (Р-131).
  *
  * Не вышедшее не предлагается (Р-115). Записи для причин — на момент, а
  * найденные даты — нынешние: читаются они позже записей.
  */
-export function Suggest({ content }: { content: Content }) {
+export function Suggest({
+  content,
+  placed,
+  closedHere,
+}: {
+  content: Content
+  /** `content.placed`, где фильм, закрытый здесь, ещё «к просмотру» (Р-131). */
+  placed: readonly ContentEntry[]
+  closedHere: ClosedList
+}) {
   const moment = useMoment(content)
   const [type, setType] = useState<EntryType | null>(null)
   const [ids, setIds] = useState<string[]>([])
@@ -80,8 +91,10 @@ export function Suggest({ content }: { content: Content }) {
     return suggestByReason(moment.entries, moment.day, type, known)
   }, [moment, type, dates, open])
 
-  const planned = content.placed.filter((entry) => entry.status === 'planned')
+  const planned = placed.filter((entry) => entry.status === 'planned')
   if (planned.length === 0) return null
+  // Закрытый здесь стоит, но в счёт списка уже не идёт.
+  const waiting = planned.filter((entry) => !closedHere.wishes.has(entry.id))
 
   /** По записи, какая она сейчас: в `placed` правимая — какой была. */
   const isAhead = (entry: ContentEntry) =>
@@ -95,12 +108,29 @@ export function Suggest({ content }: { content: Content }) {
     return now === undefined ? [] : [{ entry: now, reason: reasonText(reason, moment.day) }]
   })
   const random = ids.flatMap((id) => find(id) ?? [])
-  const left = planned.filter((entry) => type === null || entry.type === type)
+  const left = waiting.filter((entry) => type === null || entry.type === type)
+
+  /** Карточка в одном из двух списков: закрытая здесь стоит на месте с «Отменить» (Р-131). */
+  const card = (entry: ContentEntry, at: ClosedAt, reason?: string) => (
+    <EntryCard
+      key={entry.id}
+      entry={entry}
+      content={cards}
+      closed={closedHere.closedAt(at, entry.id)}
+      onClose={(each, place) => closedHere.hold(each, place, at)}
+      onRate={(each, score) => closedHere.holdScore(each.id, score)}
+      {...(reason === undefined ? {} : { reason })}
+    />
+  )
 
   const draw = (of: EntryType | null, previous: readonly string[]) => {
     // Отбор — до `suggestPlanned`: она общая со срезом, а тот выбирает из всего списка.
-    const pool = content.entries.filter((entry) => (of === null || entry.type === of) && !isAhead(entry))
-    setIds(suggestPlanned(pool, previous).map((entry) => entry.id))
+    const fits = (entry: ContentEntry) => of === null || entry.type === of
+    const pool = content.entries.filter((entry) => fits(entry) && !isAhead(entry))
+    // Закрытый здесь стоит с «Отменить» и рядом оценок и после нового набора.
+    const stays = random.filter((entry) => fits(entry) && closedHere.closedAt('random', entry.id) !== undefined)
+    const shown = previous.filter((id) => !closedHere.wishes.has(id))
+    setIds([...stays, ...suggestPlanned(pool, shown)].map((entry) => entry.id))
   }
   const pick = (next: EntryType | null) => {
     if (next === type) return
@@ -110,7 +140,7 @@ export function Suggest({ content }: { content: Content }) {
   }
 
   return (
-    <Fold id="content:suggest" title="Что посмотреть" summary={planned.length}>
+    <Fold id="content:suggest" title="Что посмотреть" summary={waiting.length}>
       <div className="suggest">
         {types.length > 1 && (
           <div className="chips">
@@ -130,14 +160,16 @@ export function Suggest({ content }: { content: Content }) {
 
         {reasons.length > 0 && (
           <ul className="cycles">
-            {reasons.map(({ entry, reason }) => (
-              <EntryCard key={entry.id} entry={entry} content={cards} reason={reason} />
-            ))}
+            {reasons.map(({ entry, reason }) => card(entry, 'offers', reason))}
           </ul>
         )}
 
         {left.length === 0 ? (
-          <p className="muted">Этого типа в «{statusLabel('planned')}» больше нет.</p>
+          <p className="muted">
+            {type === null
+              ? `В «${statusLabel('planned')}» больше ничего нет.`
+              : `Этого типа в «${statusLabel('planned')}» больше нет.`}
+          </p>
         ) : left.every(isAhead) ? (
           <p className="muted">Всё из этого списка ещё не вышло.</p>
         ) : (
@@ -148,9 +180,7 @@ export function Suggest({ content }: { content: Content }) {
 
         {random.length > 0 && (
           <ul className="cycles">
-            {random.map((entry) => (
-              <EntryCard key={entry.id} entry={entry} content={cards} />
-            ))}
+            {random.map((entry) => card(entry, 'random'))}
           </ul>
         )}
       </div>

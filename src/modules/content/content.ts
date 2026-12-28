@@ -327,46 +327,57 @@ export function staleWatching(entries: readonly ContentEntry[], today: DateStr, 
   return stale.sort((a, b) => b.days - a.days)
 }
 
-// ─── «Досмотрел» и «Бросил» (Р-103) ────────────────────────────────────────
+// ─── «Досмотрел», «Посмотрел» и «Бросил» (Р-103, Р-131) ────────────────────
+
+/** Фильм из «к просмотру»: у него «Посмотрел» вместо «Начал» (Р-131). */
+export function isPlannedFilm(entry: Pick<ContentEntry, 'type' | 'status'>): boolean {
+  return entry.type === 'film' && entry.status === 'planned'
+}
 
 /**
- * Что записать по тапу «Досмотрел» (`done`) или «Бросил» (`dropped`).
+ * Что записать по тапу «Досмотрел» и «Посмотрел» (`done`) или «Бросил» (`dropped`).
  *
  * Окончание — день тапа: он известен наверняка (Р-51). Кроме «Досмотрел»
  * у давно зависшей в «смотрю» (`END_UNKNOWN_DAYS`): досмотрено когда-то за эти
  * месяцы, и сегодняшний день был бы выдумкой (Р-25) — `end` в правку не
  * входит, прежний остаётся.
  * Бросить — решение, и принято оно сегодня, сколько бы запись ни висела.
+ *
+ * «Посмотрел» — из «к просмотру»: начала у намерения нет (Р-119), и без него
+ * законченное потеряло бы год (Р-34), — день тапа пишется и началом.
  */
 export function finishPatch(
   entry: ContentEntry,
   status: 'done' | 'dropped',
   today: DateStr,
   dates?: Dates,
-): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'end'>> {
+): Pick<ContentEntry, 'status'> & Partial<Pick<ContentEntry, 'start' | 'end'>> {
+  if (status === 'done' && entry.status === 'planned') return { status, start: today, end: today }
   if (status === 'done' && staleDays(entry, today, END_UNKNOWN_DAYS, dates) !== null) return { status }
   return { status, end: today }
 }
 
-/** Какой запись была до «Досмотрел» и «Бросил» — это возвращает «Отменить». */
-export type BeforeTap = {
-  end: ContentEntry['end']
-  score: ContentEntry['score']
+/** Какой запись была до «Досмотрел», «Посмотрел» и «Бросил» — это возвращает «Отменить». */
+export type BeforeTap = Pick<ContentEntry, 'status' | 'start' | 'end' | 'score'> & {
   /** Что поставили рядом оценок в строке с «Отменить». Нет — ряд не трогали. */
   rated?: ContentEntry['score']
 }
 
 /**
  * Что записать по «Отменить» (Р-104): снова «смотрю» и окончание, какое
- * было до тапа. Комментарий и оценка, появившиеся после тапа — руками или
+ * было до тапа; закрыли из «к просмотру» — снова оно, и с прежним началом
+ * (Р-131). Комментарий и оценка, появившиеся после тапа — руками или
  * синхронизацией, — остаются. Кроме оценки, поставленной в этой же строке
  * (Р-107): её возвращает к прежней, если с тех пор её не поменяли где-то ещё.
  */
 export function reopenPatch(
   before: BeforeTap,
   now: Pick<ContentEntry, 'score'>,
-): Pick<ContentEntry, 'status' | 'end'> & Partial<Pick<ContentEntry, 'score'>> {
-  const back = { status: 'active', end: before.end } as const
+): Pick<ContentEntry, 'status' | 'end'> & Partial<Pick<ContentEntry, 'start' | 'score'>> {
+  const back =
+    before.status === 'planned'
+      ? ({ status: 'planned', start: before.start, end: before.end } as const)
+      : ({ status: 'active', end: before.end } as const)
   const own = before.rated !== undefined && before.rated === now.score
   return own ? { ...back, score: before.score } : back
 }

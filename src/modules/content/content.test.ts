@@ -11,6 +11,7 @@ import {
   freshUnrated,
   groupByMonth,
   hasUndated,
+  isPlannedFilm,
   keepAvailable,
   lastSign,
   monthRanges,
@@ -513,10 +514,7 @@ describe('«Отменить» — Р-104', () => {
   const TODAY = '2026-09-11'
   const undo = (before: ContentEntry, now: ContentEntry, rated?: { score: number | null }) => ({
     ...now,
-    ...reopenPatch(
-      { end: before.end, score: before.score, ...(rated === undefined ? {} : { rated: rated.score }) },
-      now,
-    ),
+    ...reopenPatch({ ...before, ...(rated === undefined ? {} : { rated: rated.score }) }, now),
   })
 
   it('возвращает «смотрю» и пустое окончание', () => {
@@ -557,6 +555,44 @@ describe('«Отменить» — Р-104', () => {
     const before = entry({ status: 'active', start: '2026-09', score: null })
     const synced = { ...before, ...finishPatch(before, 'done', TODAY), score: 9 }
     expect(undo(before, synced, { score: 8 })).toEqual({ ...synced, status: 'active', end: null })
+  })
+
+  // ─ «Посмотрел» у фильма из «к просмотру» — Р-131
+  const wish = entry({ type: 'film', status: 'planned', start: null, end: null, score: null })
+  const seen = (before: ContentEntry) => ({ ...before, ...finishPatch(before, 'done', TODAY) })
+
+  it('«Посмотрел» — «просмотрено», начало и окончание — сегодня, какая бы дата ни лежала', () => {
+    for (const start of [null, '2026-05', '2020-01-14', 'весной']) {
+      expect(seen({ ...wish, start })).toEqual({ ...wish, status: 'done', start: TODAY, end: TODAY })
+    }
+  })
+
+  it('«Посмотрел» предлагается только фильму и только из «к просмотру»', () => {
+    expect(isPlannedFilm(wish)).toBe(true)
+    for (const type of ['anime', 'series', 'game', 'book', 'course'] as const) {
+      expect(isPlannedFilm({ ...wish, type })).toBe(false)
+    }
+    for (const status of ['active', 'done', 'dropped'] as const) {
+      expect(isPlannedFilm({ ...wish, status })).toBe(false)
+    }
+  })
+
+  it('после «Посмотрел» возвращает «к просмотру», прежние даты и оценку; комментарий остаётся', () => {
+    for (const over of [{}, { start: '2026-05', end: '2026-06', score: 6 }]) {
+      const before = { ...wish, ...over }
+      expect(undo(before, seen(before))).toEqual(before)
+      expect(undo(before, { ...seen(before), score: 8.5, comment: 'приехал' }, { score: 8.5 })).toEqual({
+        ...before,
+        comment: 'приехал',
+      })
+    }
+  })
+
+  it('закрытый из «к просмотру» стоит среди «к просмотру», а в «Смотрю сейчас» и «Без оценки» не попадает', () => {
+    const held = placedEntries([seen(wish)], new Map([[wish.id, wish]]))
+    expect(held).toEqual([wish])
+    expect(watchingWith(held, new Set([wish.id]))).toEqual([])
+    expect(unrated(held)).toEqual([])
   })
 })
 
@@ -646,7 +682,7 @@ describe('правка записи', () => {
   it('кнопки присылают статус и даты — текст, ссылки и внешний номер на месте', () => {
     const closed = editedEntry(before, finishPatch(before, 'dropped', '2026-09-11'))
     expect(closed).toEqual({ ...before, status: 'dropped', end: '2026-09-11' })
-    expect(editedEntry(closed, reopenPatch({ end: null, score: before.score }, closed))).toEqual(before)
+    expect(editedEntry(closed, reopenPatch(before, closed))).toEqual(before)
     expect(editedEntry(before, {})).toEqual(before)
   })
 })

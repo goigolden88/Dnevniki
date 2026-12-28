@@ -2659,7 +2659,8 @@ async function scoreScenario() {
   const old = '2026-03-15T10:00:00.000Z'
   await restore('scores.json', {
     content: [
-      { id: 'rate-new', title: 'Проба оценки', ...base, status: 'planned', start: null, comment: 'цел' },
+      // Не фильм: у того вместо «Начал» — «Посмотрел» (Р-131).
+      { id: 'rate-new', title: 'Проба оценки', ...base, type: 'series', status: 'planned', start: null, comment: 'цел' },
       { id: 'rate-twice', title: 'Проба двойного', ...base, status: 'active', start: now.slice(0, 7) },
       { id: 'rate-stale', title: 'Проба зависшей', ...base, status: 'active', start: '2026-01', updatedAt: old },
       { id: 'rate-held', title: 'Проба места', ...base, status: 'active', start: now.slice(0, 7) },
@@ -2806,12 +2807,14 @@ async function scoreScenario() {
 async function suggestScenario() {
   const base = { type: 'film', end: null, score: null, updatedAt: new Date().toISOString() }
   const planned = { ...base, status: 'planned', start: null }
+  // Не фильмы: у тех вместо «Начал» — «Посмотрел» (Р-131).
+  const series = { type: 'series' }
   await restore('suggest.json', {
     content: [
-      { id: 'why-1', title: 'Проба серии', ...base, status: 'done', start: '2026-02', score: 9 },
-      { id: 'why-2', title: 'Проба серии: Часть вторая', ...planned },
-      { id: 'why-3', title: 'Другая проба', ...base, status: 'done', start: '2026-01', score: 8 },
-      { id: 'why-4', title: 'Другая проба 2', ...planned },
+      { id: 'why-1', title: 'Проба серии', ...base, ...series, status: 'done', start: '2026-02', score: 9 },
+      { id: 'why-2', title: 'Проба серии: Часть вторая', ...planned, ...series },
+      { id: 'why-3', title: 'Другая проба', ...base, ...series, status: 'done', start: '2026-01', score: 8 },
+      { id: 'why-4', title: 'Другая проба 2', ...planned, ...series },
       { id: 'why-5', title: 'Книга наугад', ...planned, type: 'book' },
       { id: 'why-6', title: 'Фильм наугад', ...planned },
       { id: 'why-7', title: 'Ещё фильм наугад', ...planned },
@@ -3004,6 +3007,220 @@ async function suggestScenario() {
   // Следующим сценариям эти записи не нужны: «Выходит» и порядок списка у них свои.
   const later = new Date().toISOString()
   await restore('ahead-gone.json', { content: ahead.map((each) => ({ ...each, updatedAt: later, deleted: true })) })
+}
+
+/**
+ * «Посмотрел» у фильма из «к просмотру» (Р-131): в «Записях» и «Что посмотреть»
+ * карточка стоит на месте с рядом оценок и «Отменить», которая возвращает
+ * прежнее; второй тап вдогонку не считается; на «Сейчас» — то же в «Что
+ * посмотреть», а из «Выходит» строка уходит. В «Правке» дата не зависит от
+ * порядка нажатий.
+ *
+ * Ждёт пустого «смотрю» — и оставляет его таким же.
+ */
+async function seenScenario() {
+  const day = localDay()
+  const base = { type: 'film', end: null, score: null, updatedAt: new Date().toISOString() }
+  const planned = { ...base, status: 'planned', start: null }
+  await restore('seen.json', {
+    content: [
+      { id: 'seen-1', title: 'Проба кино', ...base, status: 'done', start: '2026-02', score: 9 },
+      { id: 'seen-2', title: 'Проба кино 2', ...planned },
+      // Дата, оставшаяся от прежнего импорта, и своя оценка: вернуть надо их.
+      { id: 'seen-3', title: 'Проба архива', ...planned, start: '2026-05', score: 6, comment: 'цел' },
+      { id: 'seen-4', title: 'Проба проката', ...planned, release: { date: localDay(new Date(Date.now() - 86_400_000)) } },
+      { id: 'seen-5', title: 'Проба порядка', ...planned },
+      { id: 'seen-6', title: 'Проба многосерийного', ...planned, type: 'series' },
+    ],
+  })
+  const saved = (id) => stored('content', 'id', id)
+  const is = (entry, status, start, end, score) =>
+    entry?.status === status && entry.start === start && entry.end === end && entry.score === score
+
+  /** Строка или карточка записи внутри блока. */
+  const row = (block, title) => `[...([...document.querySelectorAll('section')]
+    .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(block)})
+    ?.querySelectorAll('li') ?? [])]
+    .find((li) => li.querySelector('.watch__title, .cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  /** Кнопки строки, её место на экране и есть ли ряд оценок. Null — строки нет. */
+  const look = (block, title) =>
+    act(`const li = ${row(block, title)}
+      return li === undefined ? null : {
+        top: Math.round(li.getBoundingClientRect().top),
+        mark: [...li.querySelectorAll('.mark')].map((el) => el.textContent.trim()).join(', '),
+        row: li.querySelector('.score-row') !== null,
+        text: li.innerText.replace(/\\s+/g, ' '),
+      }`)
+  /** Тапы в одну точку; второй — через 120 мс. */
+  const tap = async (block, title, label, times = 1) => {
+    await act(`const button = [...(${row(block, title)}?.querySelectorAll('button') ?? [])]
+        .find((el) => el.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`нет кнопки «${label}» у «${title}»`)})
+      button.scrollIntoView({ block: 'center' })
+      const box = button.getBoundingClientRect()
+      const press = () => document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.click()
+      press()
+      if (${times} === 1) return
+      return new Promise((done) => setTimeout(() => { press(); done() }, 120))`)
+    await sleep(700)
+  }
+  const tab = async (label) => {
+    await act(`byText('button.chip', ${JSON.stringify(label)}).click()`)
+    await sleep(500)
+  }
+
+  // ─ «Записи», на 320 px: два тапа подряд, оценка, «Отменить»
+  await go('/content')
+  await tab('к просмотру')
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await sleep(500)
+  const archive = ['Записи', 'Проба архива']
+  // К той же кнопке прокрутит и тап: место до и после сравнимо.
+  await act(`const li = ${row(...archive)}
+    li.querySelector('.mark').scrollIntoView({ block: 'center' })`)
+  const before = await look(...archive)
+  const other = await look('Записи', 'Проба многосерийного')
+  await tap(...archive, 'Посмотрел', 2)
+  const twice = await saved('seen-3')
+  const held = await look(...archive)
+  check(
+    '«Посмотрел» у фильма, «Начал» у сериала; двойной тап — «просмотрено» сегодня, оценка прежняя — Р-131',
+    before?.mark === 'Посмотрел' && other?.mark === 'Начал' && is(twice, 'done', day, day, 6),
+    `${before?.mark}; ${other?.mark}; ${JSON.stringify(twice)}`,
+  )
+  const narrow = await act(`const li = ${row(...archive)}
+    return {
+      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      right: Math.max(...[li, ...li.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)),
+    }`)
+  check(
+    'карточка стоит на месте с «Отменить» и рядом оценок, на 320 px за край не вылезает — Р-131',
+    held?.mark === 'Отменить' &&
+      held.row &&
+      held.top === before?.top &&
+      has(held.text, 'Досмотрено сегодня') &&
+      narrow?.scroll === 0 &&
+      narrow.right <= 320,
+    `было ${before?.top}; ${JSON.stringify(held)}; ${JSON.stringify(narrow)}`,
+  )
+  await tap(...archive, '8')
+  const rated = await saved('seen-3')
+  await tap(...archive, 'Отменить')
+  const undone = await saved('seen-3')
+  const back = await look(...archive)
+  check(
+    '«8» → «Отменить» — снова «к просмотру», прежние дата, оценка и комментарий — Р-131',
+    is(rated, 'done', day, day, 8) &&
+      is(undone, 'planned', '2026-05', null, 6) &&
+      undone.comment === 'цел' &&
+      back?.mark === 'Посмотрел' &&
+      !back.row,
+    `${rated?.score}; ${JSON.stringify(undone)}; ${JSON.stringify(back)}`,
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  // ─ «Правка» закрытой: «Отмена» формы карточку с места не уводит
+  await tap(...archive, 'Посмотрел')
+  await tap(...archive, 'Проба архива')
+  await tap(...archive, 'Правка')
+  await act(`byText('form button', 'Отмена').click()`)
+  await sleep(700)
+  const edited = await look(...archive)
+  await tab('просмотрено')
+  const inDone = await look(...archive)
+  await go('/feed')
+  await go('/content')
+  await tab('к просмотру')
+  const gone = await look(...archive)
+  check(
+    'после «Правки» стоит с «Отменить»; видна и в «просмотрено»; ушёл и вернулся — в «к просмотру» нет — Р-131',
+    edited?.mark === 'Отменить' && edited.row && inDone !== null && gone === null,
+    JSON.stringify({ edited, inDone, gone }),
+  )
+
+  // ─ «Что посмотреть» на «Контенте»: ряд — только там, где нажали
+  const offer = 'Проба кино 2'
+  const count = () =>
+    act(`return Number([...document.querySelectorAll('section')]
+      .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === 'Что посмотреть')
+      ?.querySelector('.fold__summary')?.textContent.replace(/\\D/g, ''))`)
+  const waited = await count()
+  await tap('Что посмотреть', offer, 'Посмотрел')
+  await tap('Что посмотреть', offer, '9')
+  const offered = await look('Что посмотреть', offer)
+  const twin = await look('Записи', offer)
+  const seen = await saved('seen-2')
+  const left = await count()
+  await tap('Что посмотреть', offer, 'Отменить')
+  const returned = await look('Что посмотреть', offer)
+  check(
+    '«Что посмотреть»: «Посмотрел» → «9» → «Отменить» на месте, в числе его нет, в «Записях» — без второго ряда — Р-131',
+    is(seen, 'done', day, day, 9) &&
+      offered?.mark === 'Отменить' &&
+      offered.row &&
+      twin?.mark === '' &&
+      !twin.row &&
+      left === waited - 1 &&
+      returned?.mark === 'Посмотрел' &&
+      is(await saved('seen-2'), 'planned', null, null, null),
+    `${JSON.stringify(seen)}; ${JSON.stringify({ offered, twin, returned })}; число ${waited} → ${left}`,
+  )
+
+  // ─ «Сейчас»
+  await go('/')
+  const first = await look('Что посмотреть', offer)
+  await tap('Что посмотреть', offer, 'Посмотрел')
+  const stands = await look('Что посмотреть', offer)
+  await tap('Что посмотреть', offer, 'Отменить')
+  const again = await look('Что посмотреть', offer)
+  const out = await look('Выходит', 'Проба проката')
+  await tap('Выходит', 'Проба проката', 'Посмотрел')
+  const left2 = await look('Выходит', 'Проба проката')
+  const watched = await saved('seen-4')
+  check(
+    '«Сейчас»: предложенный фильм стоит с «Отменить» и рядом оценок, из «Выходит» строка уходит — Р-131',
+    first?.mark === 'Посмотрел' &&
+      stands?.mark === 'Отменить' &&
+      stands.row &&
+      again?.mark === 'Посмотрел' &&
+      out?.mark === 'Посмотрел' &&
+      left2 === null &&
+      is(watched, 'done', day, day, null),
+    `${JSON.stringify({ first, stands, again, out, left2 })}; ${JSON.stringify(watched)}`,
+  )
+  await go('/content')
+  await unfold('Без оценки')
+  check('и он — в «Без оценки» — Р-131', (await look('Без оценки', 'Проба проката'))?.row === true)
+
+  // ─ «Правка»: порядок нажатий даты не меняет
+  const edit = async () => {
+    await go('/feed')
+    await go('/content?open=seen-5')
+    await click('.cycle--focus button', 'Правка')
+  }
+  const dates = () =>
+    act(`return [...document.querySelectorAll('form .field')]
+      .filter((el) => el.querySelector('input[type=date], input[type=month]'))
+      .map((el) => el.querySelector('span').textContent + ' ' + el.querySelector('input').value).join('; ')`)
+  await edit()
+  await click('form .chip', 'смотрю')
+  await click('form .chip', 'просмотрено')
+  const late = await dates()
+  const typedDay = localDay(new Date(Date.now() - 5 * 86_400_000))
+  await step(`set(${fieldOf('Когда посмотрел')}, '${typedDay}')`)
+  await click('form .chip', 'к просмотру')
+  await click('form .chip', 'просмотрено')
+  const kept = await dates()
+  await click('form button', 'Сохранить')
+  const written = await saved('seen-5')
+  check(
+    '«Правка»: «смотрю» → «просмотрено» — сегодня; вписанная дата переживает «к просмотру» и пишется в оба поля — Р-131',
+    late === `Когда посмотрел ${day}` &&
+      kept === `Когда посмотрел ${typedDay}` &&
+      is(written, 'done', typedDay, typedDay, null),
+    `${late}; ${kept}; ${JSON.stringify(written)}`,
+  )
 }
 
 /**
@@ -6164,7 +6381,7 @@ const PARTS = {
   input: [seedWatched, inputScenario],
   settings: [seedRemoved, settingsScenario, namesScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
-  watching: [seedSettled, closedScenario, scoreScenario, suggestScenario],
+  watching: [seedSettled, closedScenario, scoreScenario, suggestScenario, seenScenario],
   release: [seedWished, releaseScenario, triageScenario, pauseScenario, cardScenario],
   // Отдельно: ему нужен пустой разбор, а разбор списка оставляет записи, если споткнулся.
   question: [seedWished, questionScenario, restoredScenario, oddDateScenario],

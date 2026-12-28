@@ -17,6 +17,7 @@ import { entriesText, monthHeading, periodText, statusLabel, TYPES } from './lab
 import { EntryCard } from './EntryCard.tsx'
 import { sortPlanned } from './release.ts'
 import { triageQueue } from './triage.ts'
+import type { ClosedList } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
@@ -98,6 +99,8 @@ function useDemoBarHeight(): number {
  */
 export function Archive({
   entries,
+  planned,
+  closedHere,
   content,
   focus = null,
   jump = null,
@@ -106,6 +109,9 @@ export function Archive({
   initial = 'done',
 }: {
   entries: ContentEntry[]
+  /** Они же для «к просмотру»: фильм, закрытый здесь, ещё стоит среди них (Р-131). */
+  planned: ContentEntry[]
+  closedHere: ClosedList
   content: Content
   /** Запись, к которой пришли из ленты (Р-56). Активная живёт выше, не здесь. */
   focus?: ContentEntry | null
@@ -176,11 +182,10 @@ export function Archive({
 
   // Месяцы считаются по статусу и году, но не по типу: иначе ряд чипов
   // перестраивался бы под пальцем при каждом переключении соседнего фильтра.
-  const inStatusEntries = entries.filter((entry) => entry.status === status)
+  const inStatusEntries = (status === 'planned' ? planned : entries).filter((entry) => entry.status === status)
   const months = monthsOf(inStatusEntries, period.year === ALL_YEARS ? null : period.year)
 
-  const found = filterEntries(entries, {
-    status,
+  const found = filterEntries(inStatusEntries, {
     type,
     query,
     year: dated && period.year !== ALL_YEARS ? period.year : null,
@@ -414,6 +419,9 @@ export function Archive({
                     entry={entry}
                     content={content}
                     focused={entry.id === target?.id}
+                    closed={closedHere.closedAt('archive', entry.id)}
+                    onClose={(each, place) => closedHere.hold(each, place, 'archive')}
+                    onRate={(each, score) => closedHere.holdScore(each.id, score)}
                   />
                 ))}
               </ul>
