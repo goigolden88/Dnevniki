@@ -45,7 +45,7 @@ const ZONE = 'Europe/Moscow'
  * адрес. Экран одной записи адреса заранее не знает: `link` — начало адреса
  * ссылки, `from` — экран, на котором берётся первая такая. `tap` — кнопка,
  * которую нажать, открыв экран: первая с такой надписью; `then` — что нажать
- * следом. `form` — кнопка,
+ * следом, `first` — чип, который нажать до неё. `form` — кнопка,
  * которая раскрывает форму: в кадре форма, в базу ничего не пишется. `fill` —
  * шаги ввода, который не поймут: в кадре замечания под полями, в базу тоже
  * ничего. `steps` — такие же шаги, но к виду без замечаний: что должно
@@ -262,6 +262,8 @@ const SCREENS = [
     expected: '.month-group .release-line',
   },
   { name: 'content-closed', route: '/content', tap: 'Досмотрел' },
+  // Фильм из «к просмотру» после «Посмотрел» и оценки, рядом — сериал с «Начал» (Р-131).
+  { name: 'content-seen', route: '/content', first: 'к просмотру', tap: 'Посмотрел', then: ['8'] },
   { name: 'feed', route: '/feed' },
   { name: 'settings', route: '/settings' },
   { name: 'help', route: '/help' },
@@ -994,7 +996,8 @@ async function visit(screen) {
     await onPage(unfoldToday)
     await settle()
   }
-  // «Досмотрел» оставляет на месте записи «Отменить».
+  if (screen.first) await press(screen.first, '.month-group .mark')
+  // «Досмотрел» и «Посмотрел» оставляют на месте записи «Отменить».
   if (screen.tap) await press(screen.tap, '.after-tap')
   for (const label of screen.then ?? []) {
     // Тап раньше чем через полсекунды приложение не считает (Р-104).
