@@ -9,7 +9,7 @@
  */
 
 import type { DateStr } from '../../shared/core/dates.ts'
-import type { EntryFields, EntryStatus, EntryType } from './content.ts'
+import { startForStatus, type EntryFields, type EntryStatus, type EntryType } from './content.ts'
 
 type Dates = Pick<EntryFields, 'start' | 'end'>
 
@@ -59,6 +59,32 @@ export function withOneDate(own: OwnChoice, value: string | null): OwnChoice {
 }
 
 // ─── Правка ────────────────────────────────────────────────────────────────
+
+/**
+ * Даты в «Правке» после выбора статуса. `own` — вписанное в этой форме сам.
+ *
+ * У фильма из «к просмотру» своих дат нет, и считаются они, как у нового
+ * (Р-131): вписанное остаётся, подставленное меняется вместе со статусом —
+ * от порядка нажатий дата не зависит. Единственная дата идёт одним началом:
+ * окончание к ней допишет сохранение (`oneDateEnd`).
+ *
+ * У остального — `startForStatus`, а окончание остаётся каким было.
+ */
+export function pickedDates(
+  record: Pick<EntryFields, 'start' | 'end' | 'status'>,
+  form: Pick<EntryFields, 'type' | 'start'>,
+  status: EntryStatus,
+  own: OwnChoice,
+): Partial<Dates> {
+  const { day } = own
+  const watched = isWatchedFilm(form.type, status)
+  if (form.type !== 'film' || record.status !== 'planned' || record.start !== null) {
+    return { start: startForStatus(status, form.start, record.start, watched ? day : day.slice(0, 7)) }
+  }
+  if (status === 'planned') return { start: null, end: record.end }
+  const { start, end } = newEntryFields('film', { ...own, status })
+  return { start, end: watched && start === end ? record.end : end }
+}
 
 /**
  * Одна ли дата у записи в «Правке»: просмотренный фильм, у которого начало

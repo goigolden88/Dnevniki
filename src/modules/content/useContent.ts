@@ -82,12 +82,13 @@ export type Content = {
   startEntry: (id: string) => Promise<void>
   /**
    * Досмотрел: окончание — сегодня, кроме зависшей в «смотрю» (Р-103).
+   * «Посмотрел» у фильма из «к просмотру» — она же: и начало — сегодня (Р-131).
    * Оценка ставится следом, `rateEntry`: в момент нажатия её ещё нет.
    */
   finishEntry: (id: string) => Promise<void>
   /** Бросил, сегодня (Р-103). Это результат, а не пауза (Р-42). */
   dropEntry: (id: string) => Promise<void>
-  /** «Отменить» после «Досмотрел» и «Бросил» (Р-104); `before` — запись до тапа. */
+  /** «Отменить» после «Досмотрел», «Посмотрел» и «Бросил» (Р-104, Р-131); `before` — запись до тапа. */
   reopenEntry: (id: string, before: BeforeTap) => Promise<void>
   /** Оценка из ряда кнопок (Р-107): пишется только она. Null — убрать. */
   rateEntry: (id: string, score: ContentEntry['score']) => Promise<void>

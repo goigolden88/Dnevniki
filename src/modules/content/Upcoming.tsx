@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { today } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { isPlannedFilm } from './content.ts'
 import { entryText, releaseText } from './labels.ts'
 import { upcoming } from './release.ts'
 import type { Content } from './useContent.ts'
@@ -14,7 +15,8 @@ import type { Content } from './useContent.ts'
  *
  * Строки те же, что в «Смотрю сейчас», под которым он стоит: «Начал» уводит
  * запись туда. Поэтому `content` у них общий — свой экземпляр об этой правке
- * не узнал бы.
+ * не узнал бы. У фильма — «Посмотрел»: строка уходит, оценка — в «Без оценки»
+ * на «Контенте» (Р-131).
  */
 export function Upcoming({ content }: { content: Content }) {
   const day = today()
@@ -40,9 +42,13 @@ export function Upcoming({ content }: { content: Content }) {
                 <button
                   type="button"
                   className="mark"
-                  onClick={() => guardTap(() => void content.startEntry(entry.id))}
+                  onClick={() =>
+                    guardTap(
+                      () => void (isPlannedFilm(entry) ? content.finishEntry(entry.id) : content.startEntry(entry.id)),
+                    )
+                  }
                 >
-                  Начал
+                  {isPlannedFilm(entry) ? 'Посмотрел' : 'Начал'}
                 </button>
               )}
             </div>

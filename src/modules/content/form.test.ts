@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { entryChanges, type EntryFields } from './content.ts'
-import { afterPick, editsOneDate, newEntryFields, oneDateEnd, withOneDate, type OwnChoice } from './form.ts'
+import { entryChanges, type EntryFields, type EntryStatus } from './content.ts'
+import {
+  afterPick,
+  editsOneDate,
+  newEntryFields,
+  oneDateEnd,
+  pickedDates,
+  withOneDate,
+  type OwnChoice,
+} from './form.ts'
 
 const DAY = '2026-12-28'
 const MONTH = '2026-12'
@@ -116,5 +124,65 @@ describe('правка фильма: одна дата или две (Р-130)', 
   it('поправили дату — она и начало, и окончание', () => {
     expect(written(film(), '2025-03-14')).toEqual({ start: '2025-03-14', end: '2025-03-14' })
     expect(written(film({ start: DAY, end: DAY }), '2026-12-27')).toEqual({ start: '2026-12-27', end: '2026-12-27' })
+  })
+})
+
+describe('правка фильма из «к просмотру»: дата не зависит от порядка нажатий (Р-131)', () => {
+  const wish: EntryFields = { type: 'film', title: 'Проба', start: null, end: null, status: 'planned', score: null }
+
+  type Step = { status: EntryStatus } | { date: string }
+
+  /** Проходит нажатия, как форма, и отдаёт, что она запишет. */
+  const written = (record: EntryFields, ...steps: Step[]) => {
+    let own: OwnChoice = { day: DAY }
+    let form = record
+    for (const step of steps) {
+      if ('status' in step) {
+        own = afterPick(own, DAY, step.status)
+        form = { ...form, status: step.status, ...pickedDates(record, form, step.status, own) }
+      } else if (editsOneDate(record, form)) {
+        own = withOneDate(own, step.date)
+        form = { ...form, start: step.date, end: oneDateEnd(record, step.date) }
+      } else {
+        own = { ...own, start: step.date }
+        form = { ...form, start: step.date }
+      }
+    }
+    const end = editsOneDate(record, form) ? oneDateEnd(record, form.start) : form.end
+    return entryChanges(record, { ...form, end }, ['status', 'start', 'end'])
+  }
+  const status = (each: EntryStatus): Step => ({ status: each })
+  const today = { status: 'done', start: DAY, end: DAY }
+
+  it('«просмотрено» сразу и после «смотрю» или «брошено» — сегодня', () => {
+    expect(written(wish, status('done'))).toEqual(today)
+    expect(written(wish, status('active'), status('done'))).toEqual(today)
+    expect(written(wish, status('dropped'), status('done'))).toEqual(today)
+    expect(written(wish, status('done'), status('active'), status('done'))).toEqual(today)
+  })
+
+  it('вписанная дата переживает «к просмотру» и пишется и началом, и окончанием', () => {
+    const date = '2026-12-20'
+    const both = { status: 'done', start: date, end: date }
+    expect(written(wish, status('done'), { date }, status('planned'), status('done'))).toEqual(both)
+    expect(written(wish, status('active'), { date }, status('planned'), status('done'))).toEqual(both)
+    expect(written(wish, status('active'), { date: MONTH }, status('done'))).toEqual({ ...both, start: MONTH, end: MONTH })
+  })
+
+  it('выбрал и вернул «к просмотру» — менять нечего; «смотрю» — месяц, как было', () => {
+    expect(written(wish, status('done'), { date: '2026-12-20' }, status('planned'))).toEqual({})
+    expect(written(wish, status('done'), status('active'))).toEqual({ status: 'active', start: MONTH })
+  })
+
+  it('фильм, который уже «смотрю», и сериал — без перемены', () => {
+    const begun: EntryFields = { ...wish, status: 'active', start: '2026-11' }
+    expect(written(begun, status('done'))).toEqual({ status: 'done' })
+    expect(written(begun, status('planned'), status('done'))).toEqual({ status: 'done' })
+    const series: EntryFields = { ...wish, type: 'series' }
+    expect(written(series, status('done'))).toEqual({ status: 'done', start: MONTH })
+    expect(written(series, status('active'), { date: '2026-12-20' }, status('planned'), status('done'))).toEqual({
+      status: 'done',
+      start: MONTH,
+    })
   })
 })

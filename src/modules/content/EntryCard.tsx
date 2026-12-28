@@ -4,7 +4,7 @@ import { UnsavedInside } from '../../shared/ui/useUnsaved.ts'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { useUnsavedHere } from '../../ui/useUnsavedHere.ts'
 import { AfterTap } from './AfterTap.tsx'
-import { isFinished, scoreOf, staleAfter, staleDays } from './content.ts'
+import { isFinished, isPlannedFilm, scoreOf, staleAfter, staleDays } from './content.ts'
 import { entryText, releaseText, staleText, statusLabel } from './labels.ts'
 import { EntryEdit } from './EntryEdit.tsx'
 import { FindDate } from './FindDate.tsx'
@@ -26,6 +26,9 @@ function actionFor(
   if (entry.status === 'active') {
     return { label: 'Досмотрел', run: finish }
   }
+  if (isPlannedFilm(entry)) {
+    return { label: 'Посмотрел', run: finish }
+  }
   if (entry.status === 'planned') {
     return { label: 'Начал', run: () => void content.startEntry(entry.id) }
   }
@@ -42,11 +45,10 @@ function actionFor(
  * Набраны и не записаны дата или число серий — тап, который убрал бы их
  * с экрана (название, «Когда выходит», «Правка»), сперва спрашивает (Р-127).
  *
- * `closed` и `onClose` даёт только «Смотрю сейчас»: там карточка после
- * «Досмотрел» и «Бросил» стоит на месте с «Отменить» (Р-104) и рядом оценок.
- * `rating` — тот же ряд — только «Без оценки» (Р-107). В «Записях» и «Что
- * посмотреть» нет ни того ни другого — и карточка обычная. `reason` — почему
- * запись предложена — только у «Что посмотреть» (Р-108).
+ * `closed` и `onClose` — карточка после «Досмотрел», «Бросил» и «Посмотрел»
+ * стоит на месте с «Отменить» (Р-104) и рядом оценок. Их нет только у «Без
+ * оценки»; там тот же ряд даёт `rating` (Р-107). `reason` — почему запись
+ * предложена — только у «Что посмотреть» (Р-108).
  */
 export function EntryCard({
   entry: placed,
@@ -64,7 +66,7 @@ export function EntryCard({
   focused?: boolean
   /** Запись закрыта на этом экране: какой была до тапа. */
   closed?: ClosedHere | undefined
-  /** Перед «Досмотрел» и «Бросил»: запись и место под её названием. */
+  /** Перед «Досмотрел», «Посмотрел» и «Бросил»: запись и место под её названием. */
   onClose?: (entry: ContentEntry, place: HTMLElement | null) => void
   /** Ряд оценок прямо в карточке, без «Правки» (Р-107). */
   rating?: boolean

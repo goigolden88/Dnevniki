@@ -3,24 +3,25 @@ import { today } from '../../shared/core/dates.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import { AfterTap } from './AfterTap.tsx'
-import { isFinished, staleAfter, staleDays,watching, watchingWith } from './content.ts'
+import { isFinished, isPlannedFilm, staleAfter, staleDays, watching, watchingWith } from './content.ts'
 import { entryText, reasonText, releaseText, staleText } from './labels.ts'
 import { suggestForToday } from './reasons.ts'
 import { releaseState } from './release.ts'
-import { useClosedHere } from './useClosedHere.ts'
+import { useClosedHere, type ClosedList } from './useClosedHere.ts'
 import type { Content } from './useContent.ts'
 
 /**
  * «Что посмотреть» на месте пустого «Смотрю сейчас» (Р-108): одна запись,
- * первая из предложенных на «Контенте», с причиной и «Начал». Стоящая ниже,
- * в «Выходит», здесь не повторяется (Р-115). Предложить с причиной нечего —
- * блока нет.
+ * первая из предложенных на «Контенте», с причиной и «Начал», а у фильма —
+ * «Посмотрел» (Р-131). Стоящая ниже, в «Выходит», здесь не повторяется
+ * (Р-115). Предложить с причиной нечего — блока нет.
  */
-function SuggestLine({ content }: { content: Content }) {
+function SuggestLine({ content, hold }: { content: Content; hold: ClosedList['hold'] }) {
   const day = today()
   const first = suggestForToday(content.entries, day, content.dates)
   if (first === null) return null
   const { entry, reason } = first
+  const film = isPlannedFilm(entry)
 
   return (
     <Fold id="today:suggest" title="Что посмотреть" summary={1} folded>
@@ -36,9 +37,16 @@ function SuggestLine({ content }: { content: Content }) {
             <button
               type="button"
               className="mark"
-              onClick={() => guardTap(() => void content.startEntry(entry.id))}
+              onClick={(event) => {
+                const row = event.currentTarget.parentElement
+                guardTap(() => {
+                  if (!film) return void content.startEntry(entry.id)
+                  hold(entry, row)
+                  void content.finishEntry(entry.id)
+                })
+              }}
             >
-              Начал
+              {film ? 'Посмотрел' : 'Начал'}
             </button>
           </div>
         </li>
@@ -64,23 +72,30 @@ function SuggestLine({ content }: { content: Content }) {
  *
  * Досмотренная строка стоит на месте с «Отменить» и рядом оценок под ней,
  * пока не ушли с экрана (Р-104, Р-107). В числе у заголовка её уже нет, но последняя держит блок —
- * и предложения рядом с ней нет.
+ * и предложения рядом с ней нет. Фильм, закрытый прямо из предложения, стоит
+ * так же, и блок пока остаётся «Что посмотреть»: сменись он — строка с
+ * «Отменить» спряталась бы в свёрнутое (Р-131).
  */
 export function Watching({ content }: { content: Content }) {
-  const { closed, hold, holdScore } = useClosedHere(content.entries)
+  const { closed, wishes, hold, holdScore } = useClosedHere(content.entries)
 
   const shown = watchingWith(content.entries, closed)
-  if (shown.length === 0) return <SuggestLine content={content} />
+  if (shown.length === 0) return <SuggestLine content={content} hold={hold} />
   const day = today()
+  const offered = shown.every((entry) => wishes.has(entry.id))
+  const block = offered
+    ? { id: 'today:suggest', title: 'Что посмотреть' }
+    : { id: 'today:watching', title: 'Смотрю сейчас' }
 
   return (
-    <Fold id="today:watching" title="Смотрю сейчас" summary={watching(content.entries).length} folded>
+    <Fold key={block.id} {...block} summary={watching(content.entries).length} folded>
       <ul className="watch">
         {shown.map((entry) => {
           // Название ведёт к самой записи, а не просто на вкладку (Р-56).
           // У зависшей там же ответы на «Ещё смотришь?» (Р-58).
+          // Предложенная стояла с названием целиком — такой и остаётся.
           const title = (
-            <Link className="watch__title" to={`/content?open=${entry.id}`}>
+            <Link className={wishes.has(entry.id) ? 'watch__title watch__title--full' : 'watch__title'} to={`/content?open=${entry.id}`}>
               {entry.title}
             </Link>
           )

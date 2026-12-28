@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Fold } from '../../shared/ui/Fold.tsx'
-import { unrated, unratedWith, watching, watchingWith } from './content.ts'
+import { placedEntries, unrated, unratedWith, watching, watchingWith } from './content.ts'
 import { Archive, type MonthJump } from './Archive.tsx'
 import { ContentStats } from './ContentStats.tsx'
 import { EntryCard } from './EntryCard.tsx'
@@ -38,7 +38,8 @@ export function ContentScreen() {
   // его периодом и сбрасывают сюда null — следующий тап снова новость.
   const [jump, setJump] = useState<MonthJump | null>(null)
   // Списки карточек — по `placed`: запись с открытой формой стоит, где стояла.
-  const { closed, hold, holdScore } = useClosedHere(content.placed)
+  const closedHere = useClosedHere(content.placed, content.entries)
+  const { closed, wishes, hold, holdScore } = closedHere
   const { rated, keep } = useRatedHere()
   // Цель перехода, закрытая здесь же, в «Смотрю сейчас»: её карточка стоит
   // на месте (Р-104). Без этого та же запись в «Записях» стала бы целью,
@@ -67,8 +68,10 @@ export function ContentScreen() {
     return <p className="error">База не открылась: {content.error}</p>
   }
 
-  const shown = watchingWith(content.placed, closed)
-  const rate = unratedWith(content.placed, rated, closed)
+  // Фильм, закрытый здесь же из «к просмотру», стоит, где стоял, — среди них (Р-131).
+  const placed = placedEntries(content.placed, wishes)
+  const shown = watchingWith(placed, closed)
+  const rate = unratedWith(placed, rated, closed)
   // Удалили её в другом окне, а «Правка» открыта — она ещё цель: «Записи»
   // завелись бы заново, и набранное пропало (Р-128).
   const focus = content.entryOf(focusId ?? '') ?? content.placed.find((entry) => entry.id === focusId) ?? null
@@ -145,7 +148,7 @@ export function ContentScreen() {
           </Fold>
         )}
 
-        <Suggest content={content} />
+        <Suggest content={content} placed={placed} closedHere={closedHere} />
 
         <NewEntry content={content} />
 
@@ -159,6 +162,8 @@ export function ContentScreen() {
         <Archive
           key={focus?.id ?? ''}
           entries={content.placed}
+          planned={placed}
+          closedHere={closedHere}
           content={content}
           focus={focus?.id === met ? null : focus}
           jump={jump}
