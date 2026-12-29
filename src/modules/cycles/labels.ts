@@ -171,6 +171,14 @@ export function soonLine(
   })
 }
 
+/** Строка под полем лупы (Р-134): сколько нашлось; поле пустое — по чему она ищет. */
+export function foundText(query: string, count: number): string {
+  const typed = query.trim()
+  if (typed === '') return 'Позиция, категория или группа'
+  if (count === 0) return `Не нашлось: „${typed}“`
+  return `Нашлось: ${count} ${plural(count, ['позиция', 'позиции', 'позиций'])}`
+}
+
 /** Откуда взялся интервал. Пусто, если интервала нет. */
 export function intervalText(state: CycleState): string {
   if (state.interval === null) return ''

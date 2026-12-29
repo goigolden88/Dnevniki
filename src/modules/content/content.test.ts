@@ -11,6 +11,7 @@ import {
   freshUnrated,
   groupByMonth,
   hasUndated,
+  isBack,
   isPlannedFilm,
   keepAvailable,
   lastSign,
@@ -555,6 +556,37 @@ describe('«Смотрю сейчас» с закрытыми здесь — Р-
   it('без закрытых — то же, что watching', () => {
     const list = put({ status: 'done' })
     expect(watchingWith(list, new Set())).toEqual(watching(list))
+  })
+})
+
+describe('isBack — забыть ли закрытую здесь', () => {
+  const [active, planned, done, dropped] = (['active', 'planned', 'done', 'dropped'] as const).map((status) =>
+    entry({ status }),
+  ) as [ContentEntry, ContentEntry, ContentEntry, ContentEntry]
+
+  it('закрыта — помнить, снова «смотрю» — забыть', () => {
+    expect(isBack(active, done, done)).toBe(false)
+    expect(isBack(active, active, active)).toBe(true)
+  })
+
+  it('в карточке лупы открыли «Правку»: стоит по прежней «смотрю», но закрыта — помнить, Р-134', () => {
+    expect(isBack(active, active, done)).toBe(false)
+    expect(isBack(active, active, dropped)).toBe(false)
+  })
+
+  it('«Правка» открыта в закрытой, а «смотрю» вернули с другого устройства — помнить, пока форма стоит', () => {
+    expect(isBack(active, done, active)).toBe(false)
+  })
+
+  it('из «к просмотру»: вернулась туда — забыть, хотя карточка стоит по другой', () => {
+    expect(isBack(planned, planned, done)).toBe(false)
+    expect(isBack(planned, done, planned)).toBe(true)
+    expect(isBack(planned, active, active)).toBe(true)
+  })
+
+  it('записи больше нет — помнить незачем только у стоящей «смотрю»', () => {
+    expect(isBack(active, active, undefined)).toBe(true)
+    expect(isBack(active, undefined, undefined)).toBe(false)
   })
 })
 

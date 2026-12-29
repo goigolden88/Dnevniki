@@ -506,6 +506,7 @@ async function scenario() {
   )
 
   // ─ Циклы
+  check('позиций нет — лупы на «Сейчас» нет — Р-134', (await run(`document.querySelector('.search-open')`)) === null)
   await act(`byText('button', 'Добавить позицию')?.click()`)
   await sleep(300)
   await act(`
@@ -3666,6 +3667,7 @@ async function searchScenario() {
     { id: 'find-wish', ...base, title: 'Большой ёлочный бал', start: null, status: 'planned', score: null },
     { id: 'find-old', ...base, title: 'Ёлочный базар', start: `${year - 2}-11`, status: 'dropped' },
     { id: 'find-last', ...base, title: 'Ёлочный детектив', titleOrig: 'The Fir Case', start: `${year - 1}-05` },
+    { id: 'find-now', ...base, type: 'series', title: 'Сосновый сериал', start: `${year}-01`, status: 'active', score: null },
   ]
   const rest = Array.from({ length: 117 }, (_, i) => ({
     ...base,
@@ -3823,6 +3825,24 @@ async function searchScenario() {
       undone.start === null,
     `${short(renamed)}; ${short(watched)}; ${JSON.stringify(undone)}`,
   )
+
+  // «Правку» открыли и закрыли — строка «Отменить» и ряд оценок остаются (Р-134).
+  await type('сосновый')
+  await tap('Сосновый сериал', 'Досмотрел')
+  await tap('Сосновый сериал', 'Сосновый сериал')
+  await tap('Сосновый сериал', 'Правка')
+  const form = await run(`document.querySelector('.search-over form') !== null`)
+  await step(`byText('.search-over form button', 'Отмена').click()`)
+  const closedCard = await act(`const card = ${card('Сосновый сериал')}
+    return { undo: card?.querySelector('.after-tap .mark')?.textContent ?? '', scores: card?.querySelector('.score-row') !== null }`)
+  await tap('Сосновый сериал', 'Отменить')
+  const again = await stored('content', 'id', 'find-now')
+  check(
+    'найденная: «Досмотрел», открыл и закрыл «Правку» — «Отменить» и ряд оценок на месте — Р-134',
+    form === true && closedCard?.undo === 'Отменить' && closedCard.scores && again?.status === 'active' && again.end === null,
+    `форма ${form}; ${JSON.stringify(closedCard)}; ${JSON.stringify(again)}`,
+  )
+  await type('ёлочный')
 
   await tap('Ёлочный детектив', 'Ёлочный детектив')
   await tap('Ёлочный детектив', 'Правка')
@@ -4828,6 +4848,130 @@ async function namesScenario() {
     JSON.stringify(merged),
   )
   await send('Emulation.setFocusEmulationEnabled', { enabled: false })
+}
+
+/**
+ * Лупа «Сейчас» (Р-134): находит позицию из свёрнутого блока, отложенную и
+ * архивную; отмеченная стоит на месте и при другом запросе, отметка снимается;
+ * «Закрыть» возвращает прокрутку, раскрытые блоки и набранное в форме.
+ */
+async function cycleSearchScenario() {
+  const updatedAt = new Date().toISOString()
+  const day = (shift) => {
+    const date = new Date()
+    date.setDate(date.getDate() + shift)
+    return localDay(date)
+  }
+  const item = (id, name, over) => ({ id, updatedAt, name, cat: 'Гигиена', intervalDays: null, ...over })
+  const mark = (itemId, shift) => ({ id: `${itemId}-mark`, updatedAt, itemId, date: day(shift) })
+  await restore('look.json', {
+    items: [
+      // Отметь её — срок уйдёт дальше соседнего: на месте она, только если его держат.
+      item('look-late', 'Ёршик просроченный', { intervalDays: 400 }),
+      item('look-calm', 'Ёршик новый', { intervalDays: 365 }),
+      item('look-paused', 'Насадка', { group: 'Ёршики для кухни', intervalDays: 10, pausedUntil: day(20) }),
+      item('look-undated', 'Старый ёршик'),
+      item('look-gone', 'Ёршик выброшенный', { intervalDays: 30, archived: true }),
+    ],
+    cycleEvents: [
+      mark('look-late', -430), mark('look-calm', -10), mark('look-paused', -40), mark('look-undated', -5), mark('look-gone', -300),
+    ],
+  })
+
+  const type = (text) => step(`set(document.querySelector('.search-over .search'), ${JSON.stringify(text)})`, 400)
+  const seen = () =>
+    act(`const root = document.querySelector('.search-over')
+      if (!root) return null
+      return {
+        said: root.querySelector('[role="status"]').textContent,
+        names: [...root.querySelectorAll('.cycle__name')].map((el) => el.textContent.trim()).join(),
+        buttons: [...root.querySelectorAll('.mark')].map((el) => el.textContent.trim()).join(),
+        archived: [...root.querySelectorAll('.cycle__cat')].map((el) => el.textContent.includes('в архиве')).join(),
+      }`)
+  /** Кнопка отметки в карточке `name` внутри `root`; карточки нет — undefined. */
+  const button = (root, name) => `[...document.querySelectorAll('${root} li.cycle')]
+    .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === '${name}')?.querySelector('.mark')`
+  const marks = async (id) =>
+    (await storedAll('cycleEvents')).filter((each) => each.itemId === id && each.date === day(0)).length
+  /** Что под поиском должно вернуться: прокрутка, блоки, набранное. */
+  const under = () =>
+    act(`return JSON.stringify({
+      y: Math.round(window.scrollY),
+      folds: [...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim() + ' ' + el.getAttribute('aria-expanded')),
+      name: document.querySelector('form input')?.value ?? null,
+    })`)
+
+  await go('/feed')
+  await go('/')
+  await act(`const ok = byText('.fold__btn', 'В норме')
+    if (ok.getAttribute('aria-expanded') === 'true') ok.click()`)
+  await click('button', 'Добавить позицию')
+  await step(`set(document.querySelector('form input'), 'Набрано до поиска')`)
+  await step('window.scrollTo(0, 150)')
+  const before = await under()
+  const folded = await act(`return ${button('', 'Ёршик новый')} === undefined`)
+
+  const opened = await act(`document.querySelector('.search-open').click()
+    const field = document.querySelector('.search-over .search')
+    return { focused: document.activeElement === field, name: field.getAttribute('aria-label') }`)
+  await sleep(600)
+  const empty = await seen()
+  await type('  ЕРШИК ')
+  const all = await seen()
+  const order = 'Ёршик просроченный,Ёршик новый,Насадка,Старый ёршик,Ёршик выброшенный'
+  check(
+    'лупа «Сейчас»: позиция из свёрнутого блока, отложенная, без срока и архивная — последней; пустое поле — подсказка — Р-134',
+    folded === true &&
+      opened?.focused === true &&
+      opened.name === 'Поиск по циклам' &&
+      empty?.names === '' &&
+      empty.said === 'Позиция, категория или группа' &&
+      all?.names === order &&
+      all.archived === 'false,false,false,false,true' &&
+      all.said === 'Нашлось: 5 позиций',
+    `${JSON.stringify(opened)}; ${JSON.stringify(empty)}; ${JSON.stringify(all)}`,
+  )
+
+  const tap = (name) => step(`const mark = ${button('.search-over', name)}
+    mark.click()`)
+  await tap('Ёршик новый')
+  const calm = { ...(await seen()), marks: await marks('look-calm') }
+  await tap('Ёршик новый')
+  const calmBack = { ...(await seen()), marks: await marks('look-calm') }
+  await tap('Ёршик просроченный')
+  await type('ёрш')
+  const late = { ...(await seen()), marks: await marks('look-late') }
+  check(
+    'в найденной: «Отметить», отменить; отмеченная стоит на месте и при другом запросе — Р-134',
+    calm.names === order &&
+      calm.buttons === 'Отметить,Отмечено,Отметить,Отметить,Отметить' &&
+      calm.marks === 1 &&
+      calmBack.names === order &&
+      !calmBack.buttons.includes('Отмечено') &&
+      calmBack.marks === 0 &&
+      late.names === order &&
+      late.buttons.startsWith('Отмечено') &&
+      late.marks === 1,
+    `${JSON.stringify(calm)}; ${JSON.stringify(calmBack)}; ${JSON.stringify(late)}`,
+  )
+
+  await type('такого нет')
+  const none = await seen()
+  await step(`byText('.search-over__bar button', 'Закрыть').click()`)
+  const after = await under()
+  const held = await act(`return ${button('', 'Ёршик просроченный')}?.textContent ?? 'карточки нет'`)
+  check(
+    '«Закрыть» возвращает место, блоки и набранное в форме; отмеченная и в блоке на месте — Р-134',
+    none?.said === 'Не нашлось: „такого нет“' &&
+      none.names === '' &&
+      (await seen()) === null &&
+      JSON.parse(before).y === 150 &&
+      JSON.parse(before).name === 'Набрано до поиска' &&
+      after === before &&
+      held === 'Отмечено',
+    `${none?.said}; было ${before}; стало ${after}; в блоке «${held}»`,
+  )
+  await click('form button', 'Отмена')
 }
 
 /**
@@ -6259,46 +6403,65 @@ async function memoriesScenario() {
  * «Спросить ИИ» (Я-50 «FamilyCore») — в демо, где записи есть: строка меню
  * «⋯» ведёт на `#/ai`; там оба вопроса, чипы периода и пять
  * чипов разделов, «Собираю записи…» сменяется размером текста, «Скопировать»
- * активна. Период и разделы встают под вопрос сами (Р-117). На ширине 320 px
- * «Сейчас», день и «⋯» — в одну строку, других значков в шапке нет (Р-122).
+ * активна. Период и разделы встают под вопрос сами (Р-117). На узких телефонах,
+ * обычным и крупным шрифтом, «Сейчас», день, лупа и «⋯» — в одну строку,
+ * других значков в шапке нет (Р-122, Р-134).
  */
 async function askScenario() {
   await go('/')
-  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
-  await sleep(500)
-  const head = await act(`const row = document.querySelector('.topbar')
-    const parts = [row.querySelector('h1'), row.querySelector('.topbar__title .muted'), ...row.querySelectorAll('.gear')]
-    const middles = () => parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
-    const tops = middles()
-    // Самая длинная дата года: иначе итог зависел бы от дня прогона.
-    const weekday = parts[1].querySelector('.topbar__weekday')
-    const text = [weekday.firstChild, parts[1].lastChild]
-    const now = [weekday.dataset.short, ...text.map((node) => node.nodeValue)]
-    weekday.dataset.short = 'пн'
-    text[0].nodeValue = 'понедельник'
-    text[1].nodeValue = '28 сентября'
-    const longest = middles()
-    weekday.dataset.short = now[0]
-    text.forEach((node, at) => { node.nodeValue = now[at + 1] })
-    return {
-      count: parts.length,
-      longest,
-      day: parts[1].textContent,
-      tops,
-      right: Math.max(...parts.map((el) => el.getBoundingClientRect().right)),
-      width: innerWidth,
-      scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    }`)
-  check(
-    '320 px: «Сейчас», день и одна кнопка «⋯» — в одну строку, без прокрутки вбок — Р-122',
-    head?.count === 3 &&
-      /^[а-я]+, \d{1,2} [а-я]+$/.test(head.day) &&
-      Math.max(...head.tops) - Math.min(...head.tops) <= 4 &&
-      Math.max(...head.longest) - Math.min(...head.longest) <= 4 &&
-      head.right <= head.width &&
-      head.scroll === 0,
-    JSON.stringify(head),
-  )
+  for (const [width, times] of [[320, 1], [360, 1], [390, 1], [481, 1], [320, 1.3], [360, 1.3]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 1, mobile: true })
+    await sleep(500)
+    const head = await act(`const row = document.querySelector('.topbar')
+      const day = [...row.querySelectorAll('.topbar__title .muted, .topbar__day')].find((el) => el.checkVisibility())
+      const parts = [row.querySelector('h1'), day, ...row.querySelectorAll('.gear')]
+      const middles = () => parts.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2))
+      const said = day.textContent
+      const tops = middles()
+      // Самая длинная дата года: иначе итог зависел бы от дня прогона.
+      const weekday = day.querySelector('.topbar__weekday')
+      const text = weekday ? [weekday.firstChild, day.lastChild] : [day.firstChild]
+      const now = text.map((node) => node.nodeValue)
+      const longestDay = weekday ? ['понедельник', '28 сентября'] : ['пн 28 июн']
+      text.forEach((node, at) => { node.nodeValue = longestDay[at] })
+      // Крупный шрифт увеличивает буквы, а не отступы; в демо точки о синхронизации нет — ставим свою.
+      const sizes = [...row.querySelectorAll('*')].map((el) => [el, parseFloat(getComputedStyle(el).fontSize)])
+      sizes.forEach(([el, size]) => { el.style.fontSize = size * ${times} + 'px' })
+      const dot = document.createElement('span')
+      dot.className = 'dot'
+      row.querySelector('.topbar__more').append(dot)
+      const boxes = parts.map((el) => el.getBoundingClientRect())
+      const spot = dot.getBoundingClientRect()
+      const seen = {
+        names: [...row.querySelectorAll('.gear')].map((el) => el.getAttribute('aria-label')).join(),
+        day: said,
+        tops,
+        longest: middles(),
+        // Одна строка текста, а не две: перенос середину не сдвигает.
+        lines: boxes[1].height / parseFloat(getComputedStyle(day).fontSize),
+        gap: Math.min(...boxes.slice(1).map((box, at) => box.left - boxes[at].right)),
+        right: Math.max(...boxes.map((box) => box.right)),
+        dot: spot.width > 0 && spot.right <= boxes.at(-1).right && spot.left >= boxes.at(-1).left,
+        scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+      dot.remove()
+      sizes.forEach(([el]) => el.style.removeProperty('font-size'))
+      text.forEach((node, at) => { node.nodeValue = now[at] })
+      return seen`)
+    check(
+      `${width} px${times > 1 ? ', крупный шрифт' : ''}: «Сейчас», день, лупа и «⋯» — в одну строку, без прокрутки вбок — Р-122, Р-134`,
+      head?.names === 'Поиск,Меню' &&
+        (width > 480 ? /^[а-я]+, \d{1,2} [а-я]+$/ : /^[а-я]{2} \d{1,2} [а-я]{3}$/).test(head.day) &&
+        Math.max(...head.tops) - Math.min(...head.tops) <= 4 &&
+        Math.max(...head.longest) - Math.min(...head.longest) <= 4 &&
+        head.lines < 2 &&
+        head.gap >= 0 &&
+        head.right <= width &&
+        head.dot &&
+        head.scroll === 0,
+      JSON.stringify(head),
+    )
+  }
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(300)
 
@@ -6694,7 +6857,7 @@ const PARTS = {
   content: [seedHabits, contentScenario, filmScenario],
   // Поиск кладёт 120 записей и не убирает — последним.
   input: [seedWatched, inputScenario, searchScenario],
-  settings: [seedRemoved, settingsScenario, namesScenario],
+  settings: [seedRemoved, settingsScenario, namesScenario, cycleSearchScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
   watching: [seedSettled, closedScenario, scoreScenario, suggestScenario, seenScenario],
   release: [seedWished, releaseScenario, triageScenario, pauseScenario, cardScenario],

@@ -20,6 +20,7 @@ import {
   today,
   type DateStr,
 } from '../../shared/core/dates.ts'
+import { normalize } from '../../shared/core/feed.ts'
 
 /** Доля интервала, после которой позиция «подходит к сроку». Р-22. */
 export const DUE_RATIO = 0.8
@@ -568,6 +569,48 @@ export function todayBlocks(
  */
 export function blockCount(placed: readonly CycleState[], now: ReadonlyMap<string, CycleState>): number {
   return placed.filter((state) => blockOf(now.get(state.item.id) ?? state) === blockOf(state)).length
+}
+
+// ─── Лупа «Сейчас» (Р-134) ─────────────────────────────────────────────────
+
+/** Ближайший срок раньше; без срока — после всех, внутри — по названию. */
+function compareNext(a: CycleState, b: CycleState): number {
+  if (a.next !== b.next) {
+    if (a.next === null) return 1
+    if (b.next === null) return -1
+    return a.next < b.next ? -1 : 1
+  }
+  return a.item.name.localeCompare(b.item.name, 'ru')
+}
+
+/**
+ * Поиск по позициям: набранное есть в названии, категории или группе.
+ *
+ * Сначала те, чьё название с набранного начинается, внутри обеих частей —
+ * ближайший срок раньше; архивные — после всех. Запрос пустой — пусто: весь
+ * список показывают блоки.
+ *
+ * `places` — позиции, которые тронули в поиске, какими они были до этого: по
+ * ним место. Отмеченная стоит, где стояла, и при другом запросе. Как и у
+ * `todayBlocks`, состояния здесь — про место, показывать нужно нынешние.
+ */
+export function searchCycles(
+  states: readonly CycleState[],
+  query: string,
+  places: ReadonlyMap<string, CycleState> = new Map(),
+): CycleState[] {
+  const needle = normalize(query)
+  if (!needle) return []
+
+  const archived = ({ item }: CycleState) => Number(item.archived === true)
+  const starts = ({ item }: CycleState) => Number(normalize(item.name).startsWith(needle))
+  return states
+    .filter(({ item }) => [item.name, item.cat, item.group ?? ''].some((text) => normalize(text).includes(needle)))
+    .map((state) => {
+      const before = places.get(state.item.id)
+      return before === undefined ? state : { ...before, item: state.item }
+    })
+    .sort((a, b) => archived(a) - archived(b) || starts(b) - starts(a) || compareNext(a, b))
 }
 
 // ─── Категории (Р-59) ──────────────────────────────────────────────────────

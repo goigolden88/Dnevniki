@@ -124,6 +124,12 @@
   white-space: nowrap;
 }
 
+/* «Лекарства · в архиве» — длиннее самой категории: места названию не отнимает. */
+.cycle__cat--archived {
+  text-align: right;
+  white-space: normal;
+}
+
 .bar {
   height: 6px;
   margin: 10px 0;
@@ -744,6 +750,42 @@
   background: transparent;
   font-family: inherit;
   cursor: pointer;
+}
+
+/* День в шапке «Сейчас» на телефоне — коротко: рядом с лупой «понедельник,
+   28 сентября» не помещается (Р-134). Своей строкой, а не правкой даты ядра:
+   так она помещается и крупным шрифтом на 320 px. */
+.topbar {
+  gap: 6px;
+}
+
+.topbar__title .muted {
+  display: none;
+}
+
+.topbar__tools {
+  flex: 1;
+  align-items: center;
+}
+
+.topbar__day {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+@media (min-width: 481px) {
+  .topbar__title .muted {
+    display: inline;
+  }
+
+  .topbar__tools {
+    flex: none;
+  }
+
+  .topbar__day {
+    display: none;
+  }
 }
 
 /* Поиск поверх экрана (Р-133). Не ниже окна: список стал коротким — страница

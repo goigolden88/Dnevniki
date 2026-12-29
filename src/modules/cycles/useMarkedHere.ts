@@ -14,11 +14,13 @@ import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
 
 const NOTHING: ReadonlyMap<string, CycleState> = new Map()
 
-export function useMarkedHere(states: readonly CycleState[]): {
+export type MarkedHere = {
   /** Какими позиции были до отметки: по ним — место карточки. */
   held: ReadonlyMap<string, CycleState>
   hold: (state: CycleState) => void
-} {
+}
+
+export function useMarkedHere(states: readonly CycleState[]): MarkedHere {
   const [held, setHeld] = useState(NOTHING)
 
   const hold = useCallback((state: CycleState) => {
