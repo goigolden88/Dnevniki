@@ -738,6 +738,40 @@
   margin-bottom: 0;
 }
 
+/* Лупа в шапке — вид шестерёнки ядра (`.gear`), но кнопкой, а не ссылкой (Р-133). */
+.search-open {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Поиск поверх экрана (Р-133). Не ниже окна: список стал коротким — страница
+   всё равно остаётся прокрученной, и прилипшее поле не прыгает. */
+.search-over {
+  min-height: calc(100dvh - env(safe-area-inset-top, 0px) - var(--pin-top, 0px));
+}
+
+.search-over__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-over__bar .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-over__bar .btn {
+  flex: none;
+}
+
+/* Набранное показано в «Не нашлось» и бывает одним длинным словом. */
+.search-over__status {
+  overflow-wrap: break-word;
+}
+
 /* «Похожие уже есть» под названием в форме записи (Р-101). Строка — одна
    линия: название с многоточием, тип и статус целиком; полный текст — в
    подсказке строки. */

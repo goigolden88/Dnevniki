@@ -7,6 +7,7 @@ import {
   entriesText,
   entryText,
   formatScore,
+  foundText,
   monthHeading,
   monthsText,
   peakMonthText,
@@ -285,6 +286,14 @@ describe('entriesText', () => {
     expect(entriesText(1)).toBe('1 запись')
     expect(entriesText(2)).toBe('2 записи')
     expect(entriesText(12)).toBe('12 записей')
+  })
+})
+
+describe('foundText — строка над найденным лупой, Р-133', () => {
+  it('сколько нашлось, не нашлось, поле пустое', () => {
+    expect(foundText('маяк', 2)).toBe('Нашлось: 2 записи')
+    expect(foundText(' Маяк ', 0)).toBe('Не нашлось: „Маяк“')
+    expect(foundText('  ', 0)).toContain('Ищет по всем записям')
   })
 })
 

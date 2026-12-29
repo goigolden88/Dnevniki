@@ -26,6 +26,7 @@ import {
   scoreBucket,
   scoreMarks,
   sameTitle,
+  searchEntries,
   SIMILAR_FROM,
   SIMILAR_LIMIT,
   similarTitles,
@@ -393,6 +394,53 @@ describe('sameTitle — запись с таким названием уже е�
 
   it('пустое название ни с чем не совпадает', () => {
     expect(sameTitle([entry({ title: '' })], '  ')).toEqual([])
+  })
+})
+
+describe('searchEntries — лупа в шапке, Р-133', () => {
+  const ids = (list: ContentEntry[]) => list.map((each) => each.id)
+
+  it('находит в любом статусе, типе и годе', () => {
+    const list = [
+      entry({ id: 'done', title: 'Маяк', status: 'done', start: '2026-03' }),
+      entry({ id: 'active', title: 'Маяк', status: 'active', type: 'game', start: '2026-02' }),
+      entry({ id: 'dropped', title: 'Маяк', status: 'dropped', type: 'book', start: '2024-11-05' }),
+      entry({ id: 'planned', title: 'Маяк', status: 'planned', type: 'film', start: null }),
+      entry({ id: 'мимо', title: 'Гавань' }),
+      { ...entry({ id: 'удалена', title: 'Маяк' }), deleted: true as const },
+    ]
+    expect(ids(searchEntries(list, 'маяк'))).toEqual(['done', 'active', 'dropped', 'planned'])
+  })
+
+  it('регистр, «ё» и «е», лишние пробелы не в счёт; ищется и оригинальное название', () => {
+    const list = [entry({ id: 'ё', title: 'Ёлки  2', titleOrig: 'Fir Trees' })]
+    expect(ids(searchEntries(list, '  ЕЛКИ 2 '))).toEqual(['ё'])
+    expect(ids(searchEntries([entry({ id: 'е', title: 'Елки' })], 'ёлки'))).toEqual(['е'])
+    expect(ids(searchEntries(list, 'fir'))).toEqual(['ё'])
+    expect(ids(searchEntries(list, 'trees'))).toEqual(['ё'])
+  })
+
+  it('сначала начинающиеся с набранного; внутри новые раньше, без даты — последними', () => {
+    const list = [
+      entry({ id: 'внутри-без-даты', title: 'Старая битва', status: 'planned', start: null }),
+      entry({ id: 'внутри-новая', title: 'Магическая битва', start: '2026-05-02' }),
+      entry({ id: 'с-начала-без-даты', title: 'Битва', status: 'planned', start: null }),
+      entry({ id: 'с-начала-старая', title: 'Битва 1', start: '2020-01' }),
+      entry({ id: 'с-начала-новая', title: 'Прочее', titleOrig: 'Битва 2', start: '2021-01-09' }),
+    ]
+    expect(ids(searchEntries(list, 'битва'))).toEqual([
+      'с-начала-новая',
+      'с-начала-старая',
+      'с-начала-без-даты',
+      'внутри-новая',
+      'внутри-без-даты',
+    ])
+  })
+
+  it('пустой запрос — пусто, а не весь список; одной буквы довольно', () => {
+    expect(searchEntries([entry()], '')).toEqual([])
+    expect(searchEntries([entry()], '   ')).toEqual([])
+    expect(searchEntries([entry()], 'м')).toHaveLength(1)
   })
 })
 

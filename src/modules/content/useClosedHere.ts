@@ -16,7 +16,7 @@ import type { BeforeTap } from './content.ts'
  * нескольких разом: ряд оценок встаёт только там, где нажали, — раскройся
  * он и выше, карточка уехала бы из-под пальца (Р-131).
  */
-export type ClosedAt = 'watching' | 'offers' | 'random' | 'archive'
+export type ClosedAt = 'watching' | 'offers' | 'random' | 'archive' | 'search'
 
 export type ClosedHere = BeforeTap & {
   /** Высота строки до тапа, пиксели: ниже она не станет, и соседи не сдвинутся. */

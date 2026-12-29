@@ -141,6 +141,26 @@ function titleHas(entry: ContentEntry, needle: string): boolean {
   return titlesOf(entry).some((each) => each.includes(needle))
 }
 
+/** Начинается ли с приведённого `needle` название или оригинальное название. */
+function titleStarts(entry: ContentEntry, needle: string): boolean {
+  return titlesOf(entry).some((each) => each.startsWith(needle))
+}
+
+/**
+ * Поиск по всем записям — лупа в шапке (Р-133): любой статус, тип и год.
+ *
+ * Сначала те, чьё название начинается с набранного, внутри обеих частей новые
+ * раньше, без даты — последними. Запрос пустой — пусто: весь список показывают
+ * «Записи».
+ */
+export function searchEntries(entries: readonly ContentEntry[], query: string): ContentEntry[] {
+  const needle = normalize(query)
+  if (!needle) return []
+  return live(entries)
+    .filter((entry) => titleHas(entry, needle))
+    .sort((a, b) => Number(titleStarts(b, needle)) - Number(titleStarts(a, needle)) || byStartDesc(a, b))
+}
+
 /**
  * «Похожие уже есть» под полем названия (Р-101): живые записи, в названии
  * или оригинальном названии которых есть введённое.
@@ -164,12 +184,11 @@ export function similarTitles(
   const wanted = normalize(title)
   if (wanted.length < SIMILAR_FROM) return []
 
-  const starts = (entry: ContentEntry) => titlesOf(entry).some((each) => each.startsWith(wanted))
   return live(entries)
     .filter((entry) => entry.id !== exceptId && titleHas(entry, wanted))
     .sort(
       (a, b) =>
-        Number(starts(b)) - Number(starts(a)) ||
+        Number(titleStarts(b, wanted)) - Number(titleStarts(a, wanted)) ||
         b.updatedAt.localeCompare(a.updatedAt) ||
         a.title.localeCompare(b.title, 'ru'),
     )

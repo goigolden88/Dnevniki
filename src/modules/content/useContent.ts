@@ -201,18 +201,24 @@ export function useContent(): Content {
   const dates = useMemo(() => datesFor(live, found), [live, found])
   const knownOf = useCallback((entry: ContentEntry) => found[linkOf(entry) ?? ''], [found])
 
-  const [pinned, setPinned] = useState<ReadonlyMap<string, ContentEntry>>(new Map())
-  /** У каких из них открыта «Правка»: такая карточка стоит и удалённой. */
-  const [forms, setForms] = useState<ReadonlySet<string>>(new Set())
-  const placed = useMemo(() => placedEntries(live, pinned, forms), [live, pinned, forms])
+  /**
+   * Открытые формы, по одной на карточку, а не на запись: та же запись бывает
+   * открыта и в «Записях», и в поиске поверх них (Р-133) — закрыли одну форму,
+   * другая держит место дальше. `form` — это «Правка»: такая карточка стоит
+   * и удалённой.
+   */
+  const [pins, setPins] = useState<readonly { entry: ContentEntry; form: boolean }[]>([])
+  const placed = useMemo(() => {
+    // Место — по той форме, что открыта раньше.
+    const pinned = new Map([...pins].reverse().map(({ entry }) => [entry.id, entry] as const))
+    const forms = new Set(pins.filter(({ form }) => form).map(({ entry }) => entry.id))
+    return placedEntries(live, pinned, forms)
+  }, [live, pins])
 
   const pin = useCallback((entry: ContentEntry, form: boolean) => {
-    setPinned((all) => new Map(all).set(entry.id, entry))
-    if (form) setForms((all) => new Set(all).add(entry.id))
-    return () => {
-      setPinned((all) => new Map([...all].filter(([id]) => id !== entry.id)))
-      if (form) setForms((all) => new Set([...all].filter((id) => id !== entry.id)))
-    }
+    const own = { entry, form }
+    setPins((all) => [...all, own])
+    return () => setPins((all) => all.filter((each) => each !== own))
   }, [])
 
   const entryOf = useCallback(
