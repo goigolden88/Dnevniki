@@ -67,7 +67,26 @@ const SCREENS = [
     steps: [`document.querySelector('.topbar__more').click()`],
     expected: '.topbar__item',
   },
+  // Лупа в шапке (Р-134): сама шапка — пока блоки свёрнуты, найденное, пустое поле.
+  { name: 'today-loupe', route: '/', steps: ['void 0'], expected: '.topbar .search-open', large: true },
   { name: 'today', route: '/', dark: true },
+  {
+    name: 'today-search',
+    route: '/',
+    steps: [
+      `document.querySelector('.search-open').click()`,
+      `set(document.querySelector('.search-over .search'), 'ст')`,
+    ],
+    expected: '.search-over .cycle + .cycle',
+    large: true,
+  },
+  {
+    name: 'today-search-empty',
+    route: '/',
+    steps: [`document.querySelector('.search-open').click()`],
+    expected: '.search-over .cycles:empty',
+    large: true,
+  },
   {
     name: 'today-notes',
     route: '/',
@@ -415,6 +434,21 @@ const SCREENS = [
       `press('Отложено')`,
     ],
     expected: '.cycle--paused .pause__links button',
+  },
+  // Лупа находит архивную и отложенную (Р-134): в архив уходит первая со своего
+  // экрана и в демо-базе остаётся, отложена она шагом выше.
+  {
+    name: 'today-search-archived',
+    route: '/',
+    steps: [
+      `document.querySelector('a[href^="#/cycle/"]').click()`,
+      `press('В архив')`,
+      `location.hash = '/'`,
+      `document.querySelector('.search-open').click()`,
+      // Есть в каждой категории или названии демо: какая позиция первая, решает срок.
+      `set(document.querySelector('.search-over .search'), 'а')`,
+    ],
+    expected: '.search-over .cycle__cat--archived',
   },
   // Сезон, который копят (Р-120): у одного середина, другой вышел вчера целиком.
   // Оба заводятся здесь и остаются в демо-базе — поэтому в самом конце. В
@@ -876,11 +910,21 @@ function measure(width) {
   // Название экрана и лупа — в одной строке (Р-133).
   const loupe = document.querySelector('.search-open')
   if (loupe?.checkVisibility()) {
-    const title = loupe.parentElement.querySelector('h1').getBoundingClientRect()
+    const head = loupe.closest('header')
+    const title = head.querySelector('h1').getBoundingClientRect()
     const box = loupe.getBoundingClientRect()
     const apart = Math.abs((title.top + title.bottom - box.top - box.bottom) / 2)
     if (apart > 2 || title.right > box.left) {
       found.push({ kind: 'лупа не в строке с названием', element: named(loupe), over: Math.ceil(apart) })
+    }
+    // На «Сейчас» в той же строке ещё день (Р-134) — между названием и лупой.
+    const day = [...head.querySelectorAll('.topbar__title .muted, .topbar__day')].find((el) => el.checkVisibility())
+    if (day) {
+      const { top, bottom, left, right } = day.getBoundingClientRect()
+      const off = Math.abs((top + bottom - box.top - box.bottom) / 2)
+      if (off > 3 || left < title.right || right > box.left) {
+        found.push({ kind: 'день не в строке с лупой', element: named(day), over: Math.ceil(off) })
+      }
     }
   }
 
@@ -1089,7 +1133,7 @@ async function largeFrames(screen) {
   const narrow = [320, 360]
   for (const large of [false, true]) {
     if (large) {
-      await onPage(enlarge, 1.3, '.screen-head *, .search-over__bar *, .search-over__status')
+      await onPage(enlarge, 1.3, '.screen-head *, .topbar *, .search-over__bar *, .search-over__status')
       for (const width of narrow) {
         await resize(width, 640)
         for (const each of await onPage(measure, width)) {

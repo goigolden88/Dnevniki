@@ -32,10 +32,13 @@ const MENU: readonly TopBarItem[] = [
   { to: '/settings', name: 'Настройки', sync: true },
 ]
 
-/** `вторник, 22 декабря` → `вт, 22 дек`: рядом с лупой на узком телефоне целиком не помещается. */
+/**
+ * `вторник, 22 декабря` → `вт 22 дек`: рядом с лупой на телефоне целиком не
+ * помещается. Без запятой: на 320 px крупным шрифтом на счету каждый знак.
+ */
 function shortDay(day: DateStr): string {
   const [date = '', month = ''] = (formatWeekday(day).split(', ')[1] ?? '').split(' ')
-  return `${formatWeekdayShort(day)}, ${date} ${month.slice(0, 3)}`
+  return `${formatWeekdayShort(day)} ${date} ${month.slice(0, 3)}`
 }
 
 export function Today() {
@@ -126,7 +129,7 @@ export function Today() {
           и раскрытые блоки на месте. */}
       <div hidden={search.open}>
         <TopBar title="Сейчас" day={day} items={MENU}>
-          {/* На узком телефоне — вместо дня рядом с названием (стили). */}
+          {/* На телефоне — вместо дня рядом с названием (стили). */}
           <span className="topbar__day" title={formatWeekday(day)}>
             {shortDay(day)}
           </span>

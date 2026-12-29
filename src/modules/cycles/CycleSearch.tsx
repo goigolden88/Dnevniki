@@ -57,7 +57,7 @@ export function CycleSearch({
     <SearchPanel
       search={search}
       label="Поиск по циклам"
-      placeholder="Поиск по циклам"
+      placeholder="Циклы"
       value={query}
       onChange={setQuery}
     >
