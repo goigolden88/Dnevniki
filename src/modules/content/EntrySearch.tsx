@@ -55,6 +55,7 @@ export function EntrySearch({
     <SearchPanel
       search={search}
       label="Поиск по всем записям"
+      placeholder="Название"
       value={asked.query}
       onChange={(query) => setAsked({ query, was: now })}
     >

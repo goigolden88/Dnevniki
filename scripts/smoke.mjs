@@ -965,6 +965,7 @@ async function contentScenario() {
   // ─ Контент
   await go('/content')
   check('экран контента открылся', has(await screen(), 'Контент'))
+  check('пустой базе лупы в шапке нет — Р-133', (await run(`document.querySelector('.search-open')`)) === null)
 
   await act(`byText('button', 'Добавить запись')?.click()`)
   await sleep(300)
@@ -3650,6 +3651,205 @@ async function triageScenario() {
   )
 }
 
+/**
+ * Лупа в шапке «Контента» (Р-133) на 120 записях: находит прошлый год и «к
+ * просмотру»; поле у верхнего края и после прокрутки, и когда список стал
+ * коротким; «Закрыть» возвращает место, начатая форма цела; поправленная и
+ * закрытая здесь карточка стоит на месте; начатая правка не пропадает.
+ *
+ * Записи после себя оставляет: стоит в своей части последним.
+ */
+async function searchScenario() {
+  const year = new Date().getFullYear()
+  const base = { updatedAt: new Date().toISOString(), type: 'film', end: null, status: 'done', score: 7 }
+  const wanted = [
+    { id: 'find-wish', ...base, title: 'Большой ёлочный бал', start: null, status: 'planned', score: null },
+    { id: 'find-old', ...base, title: 'Ёлочный базар', start: `${year - 2}-11`, status: 'dropped' },
+    { id: 'find-last', ...base, title: 'Ёлочный детектив', titleOrig: 'The Fir Case', start: `${year - 1}-05` },
+  ]
+  const rest = Array.from({ length: 117 }, (_, i) => ({
+    ...base,
+    id: `find-${i}`,
+    title: `Проба поиска ${i}`,
+    start: `${year}-01`,
+  }))
+  await restore('search.json', { content: [...wanted, ...rest] })
+
+  const type = async (text) => {
+    await act(`set(document.querySelector('.search-over .search'), ${JSON.stringify(text)})`)
+    await sleep(400)
+  }
+  /** Что на экране поиска: строка, названия, где стоит поле. Null — поиска нет. */
+  const seen = () =>
+    act(`const root = document.querySelector('.search-over')
+      if (!root) return null
+      return {
+        said: root.querySelector('[role="status"]').textContent,
+        names: [...root.querySelectorAll('.cycle__name')].map((el) => el.textContent.trim()),
+        labels: [...root.querySelectorAll('.cycle__cat')].map((el) => el.textContent.trim()),
+        top: Math.round(root.querySelector('.search').getBoundingClientRect().top),
+        y: Math.round(window.scrollY),
+      }`)
+  const short = (state) => JSON.stringify({ ...state, names: state?.names.slice(0, 4), labels: state?.labels.slice(0, 4) })
+  const card = (title) => `[...document.querySelectorAll('.search-over li.cycle')]
+    .find((el) => el.querySelector('.cycle__name')?.textContent.trim() === ${JSON.stringify(title)})`
+  const tap = (title, label) =>
+    step(`;[...${card(title)}.querySelectorAll('button')].find((el) => el.textContent.trim() === ${JSON.stringify(label)}).click()`)
+  const escape = async () => {
+    for (const kind of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type: kind, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    }
+    await sleep(600)
+  }
+
+  await go('/feed')
+  await go('/content')
+  await run('window.scrollTo(0, 0)')
+  const loupe = await act(`const button = document.querySelector('.search-open')
+    const box = button.getBoundingClientRect()
+    const head = document.querySelector('.screen-head h1').getBoundingClientRect()
+    return {
+      name: button.getAttribute('aria-label'), width: box.width, height: box.height,
+      right: box.left >= head.right, row: box.top < head.bottom && box.bottom > head.top, seen: box.bottom <= innerHeight,
+    }`)
+  check(
+    'лупа в шапке справа, 44 × 44, имя «Поиск» — Р-133',
+    loupe?.name === 'Поиск' && loupe.width >= 44 && loupe.height >= 44 && loupe.right && loupe.row && loupe.seen,
+    JSON.stringify(loupe),
+  )
+
+  // Фокус — в самом тапе, а не после: иначе iPhone не поднимет клавиатуру.
+  const focused = await act(`document.querySelector('.search-open').click()
+    return document.activeElement === document.querySelector('.search-over .search')`)
+  await sleep(600)
+  const empty = await seen()
+  await type('  ЕЛОЧНЫЙ ')
+  const all = await seen()
+  check(
+    'лупа с начала экрана: прошлые годы и «к просмотру» разом, начинающиеся — первыми — Р-133',
+    focused === true &&
+      empty?.names.length === 0 &&
+      empty.said.startsWith('Ищет по всем записям') &&
+      all?.names.join() === 'Ёлочный детектив,Ёлочный базар,Большой ёлочный бал' &&
+      all.labels.join() === 'просмотрено,брошено,к просмотру' &&
+      all.said === 'Нашлось: 3 записи',
+    `фокус в тапе ${focused}; ${short(empty)}; ${short(all)}`,
+  )
+  await type('fir case')
+  const orig = await seen()
+  check('лупа находит и по оригинальному названию — Р-133', orig?.names.join() === 'Ёлочный детектив', short(orig))
+  await escape()
+  const closed = await seen()
+  check(
+    'Esc закрывает поиск, фокус — на лупе — Р-133',
+    closed === null && (await run(`document.activeElement?.classList.contains('search-open')`)),
+  )
+
+  // ─ Экран под поиском: начатая форма, фильтр, раскрытая карточка, прокрутка
+  await unfold('Записи')
+  await click('button.chip', 'брошено')
+  // «Всё» есть и среди типов, выше; нужен период.
+  await step(`;[...document.querySelectorAll('button.chip')].filter((el) => el.textContent.trim() === 'Всё').at(-1).click()`)
+  await step(`;[...document.querySelectorAll('.month-group .cycle__name')].find((el) => el.textContent.trim() === 'Ёлочный базар').click()`)
+  await click('button', 'Добавить запись')
+  await step(`set(document.querySelector('form input'), 'Набрано до поиска')`)
+  await step('window.scrollTo(0, 500)')
+  const before = await run('Math.round(window.scrollY)')
+  await step(`document.querySelector('.search-open').click()`)
+  await type('проба поиска')
+  const top = await seen()
+  await step('window.scrollTo(0, 5000)', 300)
+  const deep = await seen()
+  await type('проба поиска 11')
+  const fewer = await seen()
+  await step('window.scrollTo(0, 5000)', 300)
+  const low = await seen()
+  await type('такого нет')
+  const none = await seen()
+  check(
+    'поле лупы у верхнего края после прокрутки; список стал короче или пуст — не прыгает — Р-133',
+    top?.names.length === 117 &&
+      top.y === 0 &&
+      deep.y > 3000 &&
+      deep.top >= 0 &&
+      deep.top <= 12 &&
+      // 11 и 110…116.
+      fewer.names.length === 8 &&
+      [fewer, low, none].every((each) => each.top === deep.top) &&
+      none.said === 'Не нашлось: „такого нет“' &&
+      none.names.length === 0,
+    [top, deep, fewer, low, none].map(short).join('; '),
+  )
+  await step(`byText('.search-over__bar button', 'Закрыть').click()`)
+  const after = await act(`return {
+    y: Math.round(window.scrollY),
+    title: document.querySelector('form input')?.value ?? null,
+    // Такой же чип есть и в форме, она выше.
+    chip: byText('.fold__head ~ .chips button.chip', 'брошено')?.getAttribute('aria-pressed') ?? null,
+    open: document.querySelector('.month-group .entry__more') !== null,
+  }`)
+  check(
+    '«Закрыть» возвращает место; начатая форма, фильтр и раскрытая карточка целы — Р-133',
+    before === 500 &&
+      after?.y === before &&
+      after.title === 'Набрано до поиска' &&
+      after.chip === 'true' &&
+      after.open &&
+      (await seen()) === null,
+    `было ${before}; ${JSON.stringify(after)}`,
+  )
+
+  // ─ Правка и кнопки в найденной карточке
+  await step(`document.querySelector('.search-open').click()`)
+  await type('ёлочный')
+  await tap('Ёлочный базар', 'Ёлочный базар')
+  await tap('Ёлочный базар', 'Правка')
+  await step(`set(document.querySelector('.search-over form input'), 'Зимний базар')`)
+  await step(`byText('.search-over form button', 'Сохранить').click()`)
+  const renamed = await seen()
+  await tap('Большой ёлочный бал', 'Посмотрел')
+  const watched = await seen()
+  const watchedCard = await act(`return ${card('Большой ёлочный бал')}?.innerText ?? ''`)
+  await tap('Большой ёлочный бал', 'Отменить')
+  const undone = await stored('content', 'id', 'find-wish')
+  const order = 'Ёлочный детектив,Зимний базар,Большой ёлочный бал'
+  check(
+    'поправил название, нажал «Посмотрел» — карточки поиска на месте, «Отменить» возвращает — Р-133',
+    renamed?.names.join() === order &&
+      (await stored('content', 'id', 'find-old'))?.title === 'Зимний базар' &&
+      watched?.names.join() === order &&
+      has(watchedCard, 'Отменить') &&
+      undone?.status === 'planned' &&
+      undone.start === null,
+    `${short(renamed)}; ${short(watched)}; ${JSON.stringify(undone)}`,
+  )
+
+  await tap('Ёлочный детектив', 'Ёлочный детектив')
+  await tap('Ёлочный детектив', 'Правка')
+  await step(`set(document.querySelector('.search-over form input'), 'Не записано')`)
+  await type('зимний')
+  const other = await seen()
+  const draft = await run(`document.querySelector('.search-over form input')?.value ?? null`)
+  await escape()
+  const question = await asked()
+  await escape()
+  const stayed = { asked: await asked(), open: (await seen()) !== null }
+  await step(`byText('.search-over__bar button', 'Закрыть').click()`)
+  await answer('Уйти без сохранения')
+  check(
+    'набранное в найденной карточке не пропадает от другого запроса, а «Закрыть» и Esc спрашивают — Р-133',
+    other?.names.join() === 'Зимний базар' &&
+      other.said === 'Нашлось: 1 запись' &&
+      draft === 'Не записано' &&
+      question === true &&
+      stayed.asked === false &&
+      stayed.open === true &&
+      (await seen()) === null &&
+      (await run(`document.querySelector('form input')?.value`)) === 'Набрано до поиска',
+    `${short(other)}; в форме «${draft}»; вопрос ${question}; ${JSON.stringify(stayed)}`,
+  )
+}
+
 // ─ Набранное и «Назад» (Р-125): общее для `unsavedScenario` и `unsavedCyclesScenario`
 
 const back = async () => {
@@ -5773,6 +5973,25 @@ async function demoScenario() {
     typeof pin?.bar === 'number' && pin.bar > 0 && parseFloat(pin.top ?? '') === pin.bar,
     JSON.stringify(pin),
   )
+  // И поиск из шапки — тоже под ней (Р-133), сколько ни листай.
+  await act(`document.querySelector('.search-open').click()`)
+  await sleep(300)
+  await act(`set(document.querySelector('.search-over .search'), 'а')`)
+  await sleep(300)
+  const over = await act(`window.scrollTo(0, 400)
+    return {
+      bar: document.querySelector('.demo-bar')?.getBoundingClientRect().bottom ?? null,
+      top: document.querySelector('.search-over__bar').getBoundingClientRect().top,
+      y: window.scrollY,
+    }`)
+  check(
+    'демо: поле лупы прилипает под полосой — Р-133',
+    over?.y > 100 && over.bar > 0 && Math.abs(over.top - over.bar) <= 1,
+    JSON.stringify(over),
+  )
+  await sleep(600)
+  await act(`byText('.search-over__bar button', 'Закрыть').click()`)
+  await sleep(300)
 
   await askScenario()
 
@@ -6473,7 +6692,8 @@ const PARTS = {
   // Пустая база: приветствие, циклы, «Здоровье».
   base: [listen, scenario],
   content: [seedHabits, contentScenario, filmScenario],
-  input: [seedWatched, inputScenario],
+  // Поиск кладёт 120 записей и не убирает — последним.
+  input: [seedWatched, inputScenario, searchScenario],
   settings: [seedRemoved, settingsScenario, namesScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
   watching: [seedSettled, closedScenario, scoreScenario, suggestScenario, seenScenario],

@@ -111,13 +111,16 @@ export function SearchButton({ search }: { search: SearchOver }) {
 export function SearchPanel({
   search,
   label,
+  placeholder,
   value,
   onChange,
   children,
 }: {
   search: SearchOver
-  /** Где ищут — подсказка в пустом поле и его имя для чтения вслух. */
+  /** Имя поля для чтения вслух: где ищут. */
   label: string
+  /** Подсказка в пустом поле — короткая: рядом «Закрыть», а телефон бывает узким. */
+  placeholder: string
   value: string
   onChange: (value: string) => void
   children: ReactNode
@@ -139,6 +142,8 @@ export function SearchPanel({
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       // Открыт вопрос о набранном — `Escape` отвечает на него, а не закрывает поиск.
       if (document.querySelector('dialog[open]') !== null) return
+      // Иначе то же нажатие закроет вопрос, который сейчас откроется.
+      event.preventDefault()
       leaveHere(() => hide(true))
     }
     document.addEventListener('keydown', onKey)
@@ -157,7 +162,7 @@ export function SearchPanel({
           ref={search.field}
           className="search"
           value={value}
-          placeholder={label}
+          placeholder={placeholder}
           aria-label={label}
           autoComplete="off"
           onChange={(event) => onChange(event.target.value)}

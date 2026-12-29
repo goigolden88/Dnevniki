@@ -52,7 +52,8 @@ const ZONE = 'Europe/Moscow'
  * появиться, называет `expected`. Все они снимаются только как открылись,
  * зато в обеих темах. `unfold` — сперва раскрыть блоки «Сейчас», которые
  * открываются свёрнутыми (Р-122); `dark` — тёмная тема и у обычного экрана,
- * на обеих ширинах.
+ * на обеих ширинах; `large` — ещё и первый экран на узких телефонах, обычным
+ * и крупным шрифтом.
  *
  * Экраны с `form` и `fill` стоят раньше раскрытых соседей: что раскрыто, устройство
  * помнит, и чужие таблицы попали бы в кадр. «Сейчас» — наоборот, первым:
@@ -191,6 +192,29 @@ const SCREENS = [
       `press('8', document.querySelector('form'))`,
     ],
     expected: 'form .score-row .chip--on',
+  },
+  // Лупа в шапке (Р-133): сама шапка, найденное во всех статусах, ничего не нашлось.
+  { name: 'content-loupe', route: '/content', steps: ['void 0'], expected: '.search-open', large: true },
+  {
+    name: 'content-search',
+    route: '/content',
+    steps: [
+      `document.querySelector('.search-open').click()`,
+      `set(document.querySelector('.search-over .search'), 'а')`,
+      `press('Северный маяк')`,
+    ],
+    expected: '.search-over .entry__more',
+    large: true,
+  },
+  {
+    name: 'content-search-none',
+    route: '/content',
+    steps: [
+      `document.querySelector('.search-open').click()`,
+      `set(document.querySelector('.search-over .search'), 'Высокопревосходительствующий')`,
+    ],
+    expected: '.search-over .cycles:empty',
+    large: true,
   },
   // «Что посмотреть» (Р-108): под предложениями с причиной — случайные.
   {
@@ -815,7 +839,7 @@ function measure(width) {
   const fingers =
     '.after-tap button, .score-row button, .suggest .chip, .suggest .btn, .suggest .mark, .watch .mark, ' +
     '.entry__links button, .release button, .release input, .find button, .find input, .release-source, ' +
-    '.triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
+    '.search-open, .search-over__bar button, .search-over__bar input, .triage-open, .triage button, .cycle__foot .mark, .soon a, .nearby__row, ' +
     '.pause button, .pause input, .pause__links button, ' +
     '.headline button, .headline__text, .topbar__more, .topbar__item, form [role="alert"] .btn, .odd-date .btn, .form .chip--today'
   for (const el of document.querySelectorAll(fingers)) {
@@ -846,6 +870,17 @@ function measure(width) {
       const across = Math.min(box.right, next.right) - Math.max(box.left, next.left)
       const down = Math.min(box.bottom, next.bottom) - Math.max(box.top, next.top)
       if (across > 0.5 && down > 0.5) found.push({ kind: 'ссылки налезают', element: named(el), over: Math.ceil(down) })
+    }
+  }
+
+  // Название экрана и лупа — в одной строке (Р-133).
+  const loupe = document.querySelector('.search-open')
+  if (loupe?.checkVisibility()) {
+    const title = loupe.parentElement.querySelector('h1').getBoundingClientRect()
+    const box = loupe.getBoundingClientRect()
+    const apart = Math.abs((title.top + title.bottom - box.top - box.bottom) / 2)
+    if (apart > 2 || title.right > box.left) {
+      found.push({ kind: 'лупа не в строке с названием', element: named(loupe), over: Math.ceil(apart) })
     }
   }
 
@@ -1030,6 +1065,49 @@ async function darkFrame(screen, widths = [360]) {
   await theme('light')
 }
 
+/**
+ * Крупный шрифт телефона: он увеличивает буквы, а не отступы. Увеличенное
+ * второй раз не растёт. Выполняется на странице.
+ */
+function enlarge(times, inside) {
+  const sizes = [...document.querySelectorAll(inside)]
+    .filter((el) => el.dataset.large === undefined)
+    .map((el) => [el, parseFloat(getComputedStyle(el).fontSize)])
+  for (const [el, size] of sizes) {
+    el.style.fontSize = `${size * times}px`
+    el.dataset.large = ''
+  }
+}
+
+/**
+ * Первый экран на узких телефонах: обычным шрифтом и крупным. Меряется при
+ * крупном только шапка и поле поиска: карточки и остальной экран под него
+ * не выверялись.
+ * Последним — буквы обратно не уменьшить.
+ */
+async function largeFrames(screen) {
+  const narrow = [320, 360]
+  for (const large of [false, true]) {
+    if (large) {
+      await onPage(enlarge, 1.3, '.screen-head *, .search-over__bar *, .search-over__status')
+      for (const width of narrow) {
+        await resize(width, 640)
+        for (const each of await onPage(measure, width)) {
+          violations.push({ screen, view: 'крупный шрифт', width, ...each })
+        }
+      }
+      await onPage(enlarge, 1.3, '#root *')
+    }
+    for (const width of narrow) {
+      await resize(width, 640)
+      const file = `${screen}-${large ? 'large' : 'top'}-${width}.png`
+      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(join(OUT, file), Buffer.from(data, 'base64'))
+      files.push(`${file} — ${width}×640`)
+    }
+  }
+}
+
 async function visit(screen) {
   where = screen.name
   await resize(360, 800)
@@ -1060,6 +1138,7 @@ async function visit(screen) {
   }
 
   if (staged) await darkFrame(screen.name)
+  if (screen.large) await largeFrames(screen.name)
 
   if (screen.tap) {
     // Записи демо-базы общие на все экраны: остальные снимаются как были.
