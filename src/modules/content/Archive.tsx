@@ -22,6 +22,7 @@ import type { Content } from './useContent.ts'
 import type { ContentEntry } from '../../app/model.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
+import { useDemoBarHeight } from '../../ui/useDemoBarHeight.ts'
 
 /** Все годы разом. */
 const ALL_YEARS = 'всё время'
@@ -60,30 +61,6 @@ export type MonthJump = {
  * три разных вопроса: что посмотрел, что бросил, что собираюсь.
  */
 const TABS: EntryStatus[] = ['done', 'dropped', 'planned']
-
-/**
- * Высота липкой полосы демо (Я-44 ядра), 0 — её нет.
- *
- * Полосу рисует ядро, и высота у неё не постоянная: на узком экране надпись
- * с кнопкой переносится, а под ними может встать строка ошибки. Число в CSS
- * разошлось бы с ней на первом же переносе — поэтому замер.
- */
-function useDemoBarHeight(): number {
-  const [height, setHeight] = useState(0)
-
-  useEffect(() => {
-    const bar = document.querySelector<HTMLElement>('.demo-bar')
-    if (bar === null) return
-    const measure = () => setHeight(bar.offsetHeight)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const watch = new ResizeObserver(measure)
-    watch.observe(bar)
-    return () => watch.disconnect()
-  }, [])
-
-  return height
-}
 
 /**
  * Список записей: статус, тип, период, поиск — и разбивка по месяцам.

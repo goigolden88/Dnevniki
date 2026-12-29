@@ -192,6 +192,13 @@ export function entriesText(count: number): string {
   return `${count} ${plural(count, ['запись', 'записи', 'записей'])}`
 }
 
+/** Строка над найденным лупой (Р-133): сколько нашлось; поле пустое — где она ищет. */
+export function foundText(query: string, count: number): string {
+  const typed = query.trim()
+  if (typed === '') return 'Ищет по всем записям сразу: любой статус, тип и год. Можно и по оригинальному названию.'
+  return count === 0 ? `Не нашлось: „${typed}“` : `Нашлось: ${entriesText(count)}`
+}
+
 /**
  * Заголовок группы в списке: «Январь 2026».
  *

@@ -6,12 +6,14 @@ import { Archive, type MonthJump } from './Archive.tsx'
 import { ContentStats } from './ContentStats.tsx'
 import { EntryCard } from './EntryCard.tsx'
 import { EntryForm } from './EntryForm.tsx'
+import { EntrySearch } from './EntrySearch.tsx'
 import { Suggest } from './Suggest.tsx'
 import { Triage } from './Triage.tsx'
 import { useClosedHere } from './useClosedHere.ts'
 import { currentMonth, useContent, type Content, type EntryDraft } from './useContent.ts'
 import { useOpenEntry } from './useOpenEntry.ts'
 import { useRatedHere } from './useRatedHere.ts'
+import { SearchButton, useSearchOver } from '../../ui/SearchOver.tsx'
 
 /**
  * Экран контента: что смотрю, что посмотрел, что собираюсь.
@@ -63,6 +65,9 @@ export function ContentScreen() {
     }
   }, [triaging])
 
+  // Лупа в шапке (Р-133): поиск по всем записям, тоже вместо остального экрана.
+  const search = useSearchOver()
+
   if (content.status === 'loading') return <p className="muted">Открываю базу…</p>
   if (content.status === 'failed') {
     return <p className="error">База не открылась: {content.error}</p>
@@ -78,17 +83,36 @@ export function ContentScreen() {
 
   return (
     <>
-      <header className="screen-head">
-        <h1>Контент</h1>
+      <header className="screen-head" hidden={search.open}>
+        <div className="screen-head__row">
+          <h1>Контент</h1>
+          {content.entries.length > 0 && <SearchButton search={search} />}
+        </div>
       </header>
 
       {content.error && <p className="error">Не сохранилось: {content.error}</p>}
 
-      {triaging && <Triage content={content} onClose={() => setTriage(null)} />}
+      {search.open && (
+        <EntrySearch
+          search={search}
+          content={content}
+          closedHere={closedHere}
+          // Как в «Смотрю сейчас»: цель перехода, закрытая здесь, целью «Записей» не становится.
+          onClosed={(each) => {
+            if (each.status === 'active' && each.id === focusId) setMet(focusId)
+          }}
+        />
+      )}
 
-      {/* На время разбора остальное спрятано, а не убрано: набранное в форме,
-          фильтры и раскрытые карточки на месте. */}
-      <div hidden={triaging}>
+      {triaging && (
+        <div hidden={search.open}>
+          <Triage content={content} onClose={() => setTriage(null)} />
+        </div>
+      )}
+
+      {/* На время разбора и поиска остальное спрятано, а не убрано: набранное
+          в форме, фильтры и раскрытые карточки на месте. */}
+      <div hidden={triaging || search.open}>
         {/* Пустой экран говорит, что сюда писать (Р-70). */}
         {content.entries.length === 0 && (
           <p className="stub">

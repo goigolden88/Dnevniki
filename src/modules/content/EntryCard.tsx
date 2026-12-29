@@ -59,6 +59,7 @@ export function EntryCard({
   rating = false,
   onRate,
   reason,
+  mixed = false,
 }: {
   entry: ContentEntry
   content: Content
@@ -74,6 +75,8 @@ export function EntryCard({
   onRate?: (entry: ContentEntry, score: ContentEntry['score']) => void
   /** Почему предложена: строка под названием (Р-108). */
   reason?: string
+  /** В списке все статусы вперемешку (Р-133): метка нужна и у «смотрю». */
+  mixed?: boolean
 }) {
   const [open, setOpen] = useState(focused)
   const [editing, setEditing] = useState(false)
@@ -144,9 +147,9 @@ export function EntryCard({
         >
           {entry.title}
         </button>
-        {/* «Смотрю» стоят только в блоке «Смотрю сейчас» — метка там лишняя (Р-73).
-            У закрытой здесь — тоже: «Досмотрено сегодня» сказано ниже. */}
-        {entry.status !== 'active' && held === undefined && (
+        {/* «Смотрю» вне поиска стоят только в блоке «Смотрю сейчас» — метка там
+            лишняя (Р-73). У закрытой здесь — тоже: «Досмотрено сегодня» сказано ниже. */}
+        {(entry.status !== 'active' || mixed) && held === undefined && (
           <span className="cycle__cat muted">{statusLabel(entry.status)}</span>
         )}
       </div>
