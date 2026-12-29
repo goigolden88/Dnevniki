@@ -34,11 +34,13 @@ import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
 import { FieldNote } from '../../ui/FieldNote.tsx'
 import { guardTap } from '../../ui/tapGuard.ts'
 import type { Cycles, ItemDraft } from './useCycles.ts'
-import { useMarkedHere } from './useMarkedHere.ts'
+import type { MarkedHere } from './useMarkedHere.ts'
 
-/** Циклы на «Сейчас». Записи — от экрана: они общие с «Заголовком» (Р-122), сбой записи показывает он. */
-export function CycleList({ cycles }: { cycles: Cycles }) {
-  const { held, hold } = useMarkedHere(cycles.states)
+/**
+ * Циклы на «Сейчас». Записи — от экрана: они общие с «Заголовком» (Р-122), сбой записи показывает он.
+ * `marked` — тоже от него: отмечают и в карточках лупы (Р-134).
+ */
+export function CycleList({ cycles, marked: { held, hold } }: { cycles: Cycles; marked: MarkedHere }) {
   /** Только что заведённая позиция: её показывают и тут же забывают. */
   const [added, setAdded] = useState<string | null>(null)
   const forgetAdded = useCallback(() => setAdded(null), [])
@@ -157,7 +159,7 @@ export function CycleList({ cycles }: { cycles: Cycles }) {
 }
 
 /** Общее для всех карточек экрана, в каком бы блоке они ни стояли. */
-type Cards = {
+export type Cards = {
   /** Нынешние состояния: у отмеченной здесь место прежнее, а показать надо то, что есть. */
   now: ReadonlyMap<string, CycleState>
   onMark: (state: CycleState) => Promise<void>
@@ -216,7 +218,7 @@ function Categories({
   })
 }
 
-function CardList({ states, cards }: { states: CycleState[]; cards: Cards }) {
+export function CardList({ states, cards }: { states: CycleState[]; cards: Cards }) {
   return (
     <ul className="cycles">
       {states.map((state) => (
@@ -283,7 +285,12 @@ function CycleCard({
         <Link className="cycle__name" to={`/cycle/${state.item.id}`}>
           {state.item.name}
         </Link>
-        <span className="cycle__cat muted">{state.item.cat}</span>
+        {/* Архивную показывает только лупа (Р-134). */}
+        {state.item.archived ? (
+          <span className="cycle__cat cycle__cat--archived muted">{state.item.cat} · в архиве</span>
+        ) : (
+          <span className="cycle__cat muted">{state.item.cat}</span>
+        )}
       </div>
 
       <div className="bar" aria-hidden="true">

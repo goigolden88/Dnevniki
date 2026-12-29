@@ -24,6 +24,7 @@ import {
   nextOrder,
   pauseChoices,
   pauseRefusal,
+  searchCycles,
   SOON_DAYS,
   soonStates,
   sortByUrgency,
@@ -728,6 +729,71 @@ describe('блоки «Сейчас» — Р-114', () => {
       const later = cycleStates(items, [...marks, event(DAY, { id: 'новая', itemId: 'вторая' })], tomorrow)
       expect(ids(todayBlocks(later, tomorrow, held).attention)).toEqual(['первая', 'третья'])
     })
+  })
+})
+
+describe('searchCycles — лупа «Сейчас», Р-134', () => {
+  const DAY = '2026-12-24'
+  /** Позиция с названием `name`, срок — через `left` дней от `DAY`; null — срока нет. */
+  const at = (name: string, left: number | null, over: Partial<CycleItem> = {}): CycleState => {
+    const made = item({ id: name, name, cat: 'Прочее', intervalDays: left === null ? null : 100, ...over })
+    return cycleState(made, [event(addDays(DAY, (left ?? 0) - 100), { itemId: name })], DAY)
+  }
+  const names = (states: readonly CycleState[]) => states.map((state) => state.item.name)
+
+  it('по названию, категории и группе; регистр, «ё» и лишние пробелы не в счёт', () => {
+    const states = [
+      at('Щётка', 60),
+      at('Мойка', 60, { cat: 'Тёплый гараж' }),
+      at('Картридж', 60, { group: 'Фильтр для воды' }),
+      at('Стрижка', 60),
+    ]
+    expect(names(searchCycles(states, 'ЩЕТ'))).toEqual(['Щётка'])
+    expect(names(searchCycles(states, ' теплый  гар'))).toEqual(['Мойка'])
+    expect(names(searchCycles(states, 'фильтр'))).toEqual(['Картридж'])
+    expect(searchCycles(states, 'такого нет')).toEqual([])
+  })
+
+  it('поле пустое — пусто, а не весь список', () => {
+    expect(searchCycles([at('Щётка', 60)], '  ')).toEqual([])
+  })
+
+  it('начинающиеся с набранного, затем по сроку; без срока, отложенная и архивная находятся тоже', () => {
+    const states = [
+      at('Старый фильтр', -300, { archived: true }),
+      at('Фильтр архивный', -200, { archived: true }),
+      at('Новый фильтр', -50),
+      at('Фильтр без срока', null),
+      // Срок по отметке прошёл, но отложена: место — по дню, до которого отложено.
+      at('Фильтр отложен', -30, { pausedUntil: addDays(DAY, 40) }),
+      at('Фильтр дальний', 60),
+      at('Фильтр просрочен', -5),
+    ]
+    expect(states.map((state) => state.status)).toContain('paused')
+    expect(names(searchCycles(states, 'фильтр'))).toEqual([
+      'Фильтр просрочен',
+      'Фильтр отложен',
+      'Фильтр дальний',
+      'Фильтр без срока',
+      'Новый фильтр',
+      'Фильтр архивный',
+      'Старый фильтр',
+    ])
+  })
+
+  it('срок один — по названию', () => {
+    expect(names(searchCycles([at('Фильтр Б', 10), at('Фильтр А', 10)], 'фильтр'))).toEqual(['Фильтр А', 'Фильтр Б'])
+  })
+
+  it('отмеченная здесь стоит на месте и при другом запросе; название — нынешнее', () => {
+    const before = at('Фильтр первый', -5)
+    const marked = cycleState({ ...before.item, name: 'Фильтр новый' }, [event(DAY, { itemId: before.item.id })], DAY)
+    const states = [at('Фильтр второй', 10), marked]
+    expect(names(searchCycles(states, 'фильтр'))).toEqual(['Фильтр второй', 'Фильтр новый'])
+    const places = new Map([[before.item.id, before]])
+    for (const query of ['фильтр', 'фил']) {
+      expect(names(searchCycles(states, query, places))).toEqual(['Фильтр новый', 'Фильтр второй'])
+    }
   })
 })
 

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ContentEntry } from '../../app/model.ts'
 import { useForgetOnHide } from '../../ui/useForgetOnHide.ts'
-import type { BeforeTap } from './content.ts'
+import { isBack, type BeforeTap } from './content.ts'
 
 /**
  * Список, в котором закрыли. Фильм из «к просмотру» бывает на экране в
@@ -67,11 +67,10 @@ export function useClosedHere(
   // вернули правкой или с другого устройства. Помнить о ней больше нечего:
   // закроют её где-то ещё — «Отменить» здесь вернуло бы старую дату.
   useEffect(() => {
-    const active = new Set(placed.filter((entry) => entry.status === 'active').map((entry) => entry.id))
-    const planned = new Set(entries.filter((entry) => entry.status === 'planned').map((entry) => entry.id))
-    const isBack = ([id, held]: [string, ClosedHere]) =>
-      active.has(id) || (held.status === 'planned' && planned.has(id))
-    setClosed((all) => ([...all].some(isBack) ? new Map([...all].filter((each) => !isBack(each))) : all))
+    const stands = new Map(placed.map((entry) => [entry.id, entry]))
+    const now = new Map(entries.map((entry) => [entry.id, entry]))
+    const back = ([id, held]: [string, ClosedHere]) => isBack(held, stands.get(id), now.get(id))
+    setClosed((all) => ([...all].some(back) ? new Map([...all].filter((each) => !back(each))) : all))
   }, [placed, entries])
 
   useForgetOnHide(useCallback(() => setClosed(NOTHING), []))

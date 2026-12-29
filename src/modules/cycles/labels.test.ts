@@ -7,6 +7,7 @@ import {
   divergence,
   dueNotice,
   formatMoney,
+  foundText,
   markNote,
   overdueNotice,
   parseInterval,
@@ -89,6 +90,15 @@ describe('soonLine — строка «Скоро» (Р-114)', () => {
 
   it('никого — пусто', () => {
     expect(soonLine([], () => null)).toEqual([])
+  })
+})
+
+describe('foundText — строка под полем лупы, Р-134', () => {
+  it('сколько нашлось, не нашлось, поле пустое', () => {
+    expect(foundText('фильтр', 1)).toBe('Нашлось: 1 позиция')
+    expect(foundText('фильтр', 3)).toBe('Нашлось: 3 позиции')
+    expect(foundText(' Фильтр ', 0)).toBe('Не нашлось: „Фильтр“')
+    expect(foundText('  ', 0)).toBe('Позиция, категория или группа')
   })
 })
 
