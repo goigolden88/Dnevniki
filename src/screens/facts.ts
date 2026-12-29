@@ -23,7 +23,7 @@ import {
 } from '../shared/core/dates.ts'
 import { chooseHeadline, type Fact } from '../shared/core/headline.ts'
 import type { ContentEntry, CycleItem, Episode, Session } from '../app/model.ts'
-import { addedOn, finishedInPeriod, staleWatching, watching } from '../modules/content/content.ts'
+import { addedOn, finishedInPeriod, isPlannedFilm, staleWatching, watching } from '../modules/content/content.ts'
 import { reasonText, sinceMonthText, statusLabel } from '../modules/content/labels.ts'
 import { suggestForToday } from '../modules/content/reasons.ts'
 import { releaseState, upcoming, type Dates } from '../modules/content/release.ts'
@@ -60,6 +60,9 @@ const answer = (id: FactButton, label: string) => ({ id, label })
 /** Отменять нечем: отсчёт сдвинут, прежнего времени правки не вернуть. */
 const touch = (label: string) => ({ ...answer('touch', label), final: true })
 const button = (id: FactButton, label: string) => [answer(id, label)]
+/** Кнопка записи «к просмотру» — та же, что у неё в блоках: у фильма «Посмотрел» (Р-131, Р-132). */
+const begin = (entry: ContentEntry) =>
+  isPlannedFilm(entry) ? answer('finish', 'Посмотрел') : answer('start', 'Начал')
 const entryLink = (entry: ContentEntry) => `/content?open=${entry.id}`
 const triageId = (entry: ContentEntry) => `triage:${entry.id}`
 
@@ -167,7 +170,7 @@ function stillWaiting({ entries, dates }: TodayData, day: DateStr): TodayFact[] 
       title: `${where}: «${entry.title}»`,
       link: entryLink(entry),
       ask: 'Ещё ждёшь?',
-      actions: [touch('Жду'), answer('remove', 'Убрать'), answer('start', 'Начал')],
+      actions: [touch('Жду'), answer('remove', 'Убрать'), begin(entry)],
       entry,
     },
   ]
@@ -213,15 +216,15 @@ function premieres({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
   return upcoming(entries, day, dates).flatMap(({ entry, state }) => {
     const when = state.kind === 'ahead' ? near(state.date, day) : null
     if (when === null) return []
-    // Новый сезон просмотренного «Начал» не предлагает — как и в блоке (Р-111).
-    const canStart = when === 'today' && entry.status === 'planned'
+    // Новый сезон просмотренного — без кнопки, как и в блоке (Р-111).
+    const canBegin = when === 'today' && entry.status === 'planned'
     return {
       id: releaseId('release', when, entry),
       kind: 'event',
       weight: 1,
       title: `${when === 'today' ? 'Сегодня' : 'Завтра'} выходит «${entry.title}»`,
       link: entryLink(entry),
-      ...(canStart ? { actions: button('start', 'Начал') } : {}),
+      ...(canBegin ? { actions: [begin(entry)] } : {}),
       entry,
     }
   })
@@ -255,11 +258,11 @@ function suggestion({ entries, dates }: TodayData, day: DateStr): TodayFact[] {
     {
       id: `suggest:${entry.id}`,
       kind: 'insight',
-      title: `Можно начать «${entry.title}»`,
+      title: `Можно ${isPlannedFilm(entry) ? 'посмотреть' : 'начать'} «${entry.title}»`,
       detail: why,
       text: `«${entry.title}»: ${why}`,
       link: entryLink(entry),
-      actions: button('start', 'Начал'),
+      actions: [begin(entry)],
       entry,
     },
   ]

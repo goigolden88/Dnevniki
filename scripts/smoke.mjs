@@ -4728,7 +4728,8 @@ async function cardScenario() {
  * Один вопрос в день в «Заголовке» (Р-123): зависший сериал и две записи
  * «к просмотру». Вопрос на экране один; «Досмотрел» и «Убрать» отменяются
  * с прежними полями; ответили — второго сегодня нет; после «Жду» разбор
- * пуст. Следующий день прогон не ждёт: память показа стирается.
+ * пуст. Следующий день прогон не ждёт: память показа стирается. У фильма —
+ * «Посмотрел» и в вопросе, и во фразе, заодно с блоками ниже (Р-132).
  *
  * Записи после себя убирает: у следующих сценариев «Смотрю» пустое.
  */
@@ -4746,7 +4747,8 @@ async function questionScenario() {
     end: '2025-01',
   })
   const first = kept(60, 12, { title: 'Проба вопроса с таким длинным названием, что оно занимает несколько строк', comment: 'советовали' })
-  const second = kept(50, 13, { title: 'Вторая проба вопроса' })
+  // Не фильм: у того в вопросе вместо «Начал» — «Посмотрел» (Р-132).
+  const second = kept(50, 13, { title: 'Вторая проба вопроса', type: 'series' })
   await restore('question.json', { content: [stale, first, second] })
 
   const saved = (id) => stored('content', 'id', id)
@@ -4787,24 +4789,35 @@ async function questionScenario() {
       button.click()`)
     await sleep(700)
   }
-  /** Ряд ответов в узком окне: прокрутка вбок, правый край, самая низкая кнопка, строк. */
-  const narrow = async () => {
+  /**
+   * Ряд ответов в узком окне: прокрутка вбок, правый край, самая низкая кнопка,
+   * строк, обрезанные надписи. `font` — во сколько раз крупнее шрифт
+   * «Заголовка», как при крупном шрифте телефона.
+   */
+  const narrow = async (font = 1) => {
     await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
     await sleep(500)
-    const seen = await act(`const buttons = [...document.querySelector('.headline__ask').parentElement.querySelectorAll('button')]
-        .map((el) => el.getBoundingClientRect())
-      return {
+    const seen = await act(`const texts = [...document.querySelectorAll('.headline *')]
+      const sizes = texts.map((el) => parseFloat(getComputedStyle(el).fontSize))
+      if (${font} !== 1) texts.forEach((el, index) => { el.style.fontSize = sizes[index] * ${font} + 'px' })
+      const all = [...document.querySelector('.headline__ask').parentElement.querySelectorAll('button')]
+      const buttons = all.map((el) => el.getBoundingClientRect())
+      const seen = {
         scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         count: buttons.length,
         right: Math.max(...buttons.map((box) => box.right)),
         low: Math.min(...buttons.map((box) => box.height)),
         lines: new Set(buttons.map((box) => Math.round(box.top))).size,
-      }`)
+        cut: all.filter((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight).map((el) => el.textContent),
+      }
+      texts.forEach((el) => { el.style.fontSize = '' })
+      return seen`)
     await send('Emulation.clearDeviceMetricsOverride')
     await sleep(300)
     return seen
   }
-  const fits = (seen) => seen?.scroll === 0 && seen.count === 4 && seen.right <= 320 && seen.low >= 44
+  const fits = (seen) =>
+    seen?.scroll === 0 && seen.count === 4 && seen.right <= 320 && seen.low >= 44 && seen.cut.length === 0
 
   // ─ «Ещё смотришь?»
   await newDay()
@@ -4834,19 +4847,20 @@ async function questionScenario() {
   const wait = await asked()
   const phrase = await text(wait?.id)
   const waitNarrow = await narrow()
+  const waitLarge = await narrow(2)
   check(
     'на другой день вопрос о первой из разбора: «В списке с…» — Р-123',
     wait?.count === 1 &&
       wait.ask === 'Ещё ждёшь?' &&
       wait.id === `triage:${first.id}` &&
-      wait.buttons === 'Жду, Убрать, Начал, Не сейчас' &&
+      wait.buttons === 'Жду, Убрать, Посмотрел, Не сейчас' &&
       /^В списке с [а-я]+( \d{4})?: «Проба вопроса/.test(phrase ?? ''),
     `${JSON.stringify(wait)}; «${phrase}»`,
   )
   check(
-    '320 px: ответы и «Не сейчас» без прокрутки вбок, под палец — Р-123',
-    fits(watchNarrow) && fits(waitNarrow),
-    `${JSON.stringify(watchNarrow)}; ${JSON.stringify(waitNarrow)}`,
+    '320 px: ответы и «Не сейчас» целиком, под палец, без прокрутки вбок, и при шрифте вдвое крупнее — Р-123, Р-132',
+    fits(watchNarrow) && fits(waitNarrow) && fits(waitLarge),
+    `${JSON.stringify(watchNarrow)}; ${JSON.stringify(waitNarrow)}; крупно ${JSON.stringify(waitLarge)}`,
   )
   await press(wait.id, 'Убрать')
   const gone = await saved(first.id)
@@ -4871,6 +4885,7 @@ async function questionScenario() {
   check(
     '«Жду» — правка без изменений и без «Отменить», в «Разобрать список» записи больше нет — Р-123',
     last?.id === `triage:${second.id}` &&
+      last.buttons === 'Жду, Убрать, Начал, Не сейчас' &&
       same(waited, second) &&
       waited.updatedAt > second.updatedAt &&
       has(done ?? '', 'Готово') &&
@@ -4902,7 +4917,87 @@ async function questionScenario() {
     `${offered}; вопрос ${about?.id}; после «Жду» — ${answered}, «${thanks}»; после возврата — ${again}`,
   )
 
-  await restore('question-gone.json', { content: buried([oldest, next]) })
+  // ─ Фильм (Р-132): «Посмотрел» в «Ещё ждёшь?» и во фразе; «Отменить» — прежние даты и оценка
+  const day = localDay()
+  const seen = (now, was) => same(now, { ...was, status: 'done', start: day, end: day })
+  const asking = kept(120, 16, { title: 'Фильм из вопроса', start: '2026-04', score: 5 })
+  const film = kept(110, 17, { title: 'Фильм из фразы', start: '2026-05', score: 6, comment: 'цел' })
+  await restore('film.json', { content: [...buried([oldest, next]), asking, film] })
+  await newDay()
+  const about2 = await asked()
+  await press(`triage:${asking.id}`, 'Посмотрел')
+  const [answeredFilm, thanks2] = [await saved(asking.id), await text(`triage:${asking.id}`)]
+  await press(`triage:${asking.id}`, 'Отменить')
+  const askingBack = await saved(asking.id)
+  check(
+    '«Посмотрел» в «Ещё ждёшь?» — «просмотрено» сегодня; «Отменить» — «к просмотру», прежние дата и оценка — Р-132',
+    about2?.id === `triage:${asking.id}` &&
+      about2.buttons === 'Жду, Убрать, Посмотрел, Не сейчас' &&
+      seen(answeredFilm, asking) &&
+      has(thanks2 ?? '', 'Готово Отменить') &&
+      same(askingBack, asking),
+    `${JSON.stringify(about2)}; ${JSON.stringify(answeredFilm)}, «${thanks2}» → ${JSON.stringify(askingBack)}`,
+  )
+
+  const lead = await text(`suggest:${film.id}`)
+  await press(`suggest:${film.id}`, 'Посмотрел')
+  const [leadSeen, leadDone] = [await saved(film.id), await text(`suggest:${film.id}`)]
+  await press(`suggest:${film.id}`, 'Отменить')
+  const [leadBack, leadAgain] = [await saved(film.id), await text(`suggest:${film.id}`)]
+  check(
+    'фраза сверху: «Можно посмотреть…» и «Посмотрел», ряда оценок нет; «Отменить» — всё прежнее — Р-132',
+    has(lead ?? '', 'Можно посмотреть «Фильм из фразы»') &&
+      has(lead ?? '', 'Посмотрел') &&
+      seen(leadSeen, film) &&
+      (leadDone ?? '').endsWith('Готово Отменить') &&
+      same(leadBack, film) &&
+      leadAgain === lead,
+    `«${lead}»; ${JSON.stringify(leadSeen)}, «${leadDone}» → ${JSON.stringify(leadBack)}, «${leadAgain}»`,
+  )
+
+  // ─ Фраза и блоки ниже — об одном и том же
+  const out = kept(20, 18, { title: 'Фильм в прокате', release: { date: day } })
+  await restore('out.json', { content: [...buried([asking]), out] })
+  await newDay()
+  /** Кнопка фильма в блоке под фразой; null — его там нет. */
+  const mark = (block, title) => `[...([...document.querySelectorAll('section')]
+    .find((el) => el.querySelector('.fold__btn')?.textContent.trim() === '${block}')?.querySelectorAll('li') ?? [])]
+    .find((li) => li.querySelector('.watch__title')?.textContent.trim() === '${title}')?.querySelector('.mark')`
+  const both = async () => ({
+    top: (await facts()).filter((id) => id.endsWith(out.id) || id.endsWith(film.id)).map((id) => id.split(':')[0]).sort().join(', '),
+    out: await act(`return ${mark('Выходит', out.title)}?.textContent.trim() ?? null`),
+    offer: await act(`return ${mark('Что посмотреть', film.title)}?.textContent.trim() ?? null`),
+  })
+  const start = await both()
+  await press(`release:today:${out.id}`, 'Посмотрел')
+  await press(`suggest:${film.id}`, 'Посмотрел')
+  const above = await both()
+  await press(`release:today:${out.id}`, 'Отменить')
+  await press(`suggest:${film.id}`, 'Отменить')
+  const undone = await both()
+  await act(`const button = ${mark('Выходит', out.title)}
+    button.click()`)
+  await sleep(700)
+  await act(`const button = ${mark('Что посмотреть', film.title)}
+    button.click()`)
+  await sleep(700)
+  const below = await both()
+  const whole = (each) => each.top === 'release, suggest' && each.out === 'Посмотрел' && each.offer === 'Посмотрел'
+  check(
+    '«Посмотрел» сверху убирает фильм из «Выходит» и «Что посмотреть», «Отменить» возвращает; тап в блоке убирает его сверху — Р-132',
+    whole(start) &&
+      above.out === null &&
+      above.offer === null &&
+      whole(undone) &&
+      below.top === '' &&
+      below.out === null &&
+      below.offer === 'Отменить' &&
+      seen(await saved(out.id), out) &&
+      seen(await saved(film.id), film),
+    JSON.stringify({ start, above, undone, below }),
+  )
+
+  await restore('question-gone.json', { content: buried([film, out]) })
 }
 
 /**

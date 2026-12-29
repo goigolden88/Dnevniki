@@ -165,14 +165,20 @@ describe('выходит', () => {
     expect(news('2026-12-24', records.entries)).toEqual([])
   })
 
-  it('«завтра» и «сегодня» — разные новости; «Начал» — только в день выхода', () => {
+  it('«завтра» и «сегодня» — разные новости; кнопка — только в день выхода: у фильма «Посмотрел» — Р-132', () => {
     const [before] = factsOn(DAY, records)
     const [now] = factsOn('2026-12-23', records)
     expect(before).toMatchObject({ kind: 'event', weight: 1 })
     expect(before?.id).not.toBe(now?.id)
     expect(before?.actions).toBeUndefined()
-    expect(now?.actions).toEqual([{ id: 'start', label: 'Начал' }])
+    expect(now?.actions).toEqual([{ id: 'finish', label: 'Посмотрел' }])
     expect(now?.entry).toEqual(records.entries[0])
+  })
+
+  it('у сериала в день выхода — «Начал»', () => {
+    const [fact] = factsOn(DAY, { entries: [entry({ type: 'series', release: { date: DAY } })] })
+    expect(fact?.title).toBe('Сегодня выходит «Ночной экспресс»')
+    expect(fact?.actions).toEqual([{ id: 'start', label: 'Начал' }])
   })
 
   it('удалённое, без дня и с кривой датой — не факт', () => {
@@ -189,7 +195,7 @@ describe('выходит', () => {
     expect(titles(DAY, { entries })).toEqual([])
   })
 
-  it('новый сезон просмотренного — без «Начал» — Р-111', () => {
+  it('новый сезон просмотренного — без кнопки — Р-111', () => {
     const seen = entry({ type: 'series', title: 'Северный маяк', status: 'done', score: 9 })
     const dates: Dates = new Map([[seen.id, [{ day: DAY, season: 2, number: 1 }]]])
     const [fact] = factsOn(DAY, { entries: [seen], dates })
@@ -229,11 +235,18 @@ describe('«Что посмотреть»', () => {
     expect(titles('2026-12-21', { entries: [waits] })).toEqual([])
     expect(factsOn(DAY, { entries: [waits] })[0]).toMatchObject({
       kind: 'insight',
-      title: 'Можно начать «Сад камней»',
+      title: 'Можно посмотреть «Сад камней»',
       detail: 'ждёт в списке с ноября',
       text: '«Сад камней»: ждёт в списке с ноября',
-      actions: [{ id: 'start', label: 'Начал' }],
+      actions: [{ id: 'finish', label: 'Посмотрел' }],
       entry: waits,
+    })
+  })
+
+  it.each(['anime', 'series', 'game', 'book', 'course'] as const)('не фильм (%s) — «Можно начать» и «Начал» — Р-132', (type) => {
+    expect(factsOn(DAY, { entries: [{ ...waits, type }] })[0]).toMatchObject({
+      title: 'Можно начать «Сад камней»',
+      actions: [{ id: 'start', label: 'Начал' }],
     })
   })
 
@@ -317,12 +330,21 @@ describe('«Ещё ждёшь?»', () => {
         actions: [
           { id: 'touch', label: 'Жду', final: true },
           { id: 'remove', label: 'Убрать' },
-          { id: 'start', label: 'Начал' },
+          { id: 'finish', label: 'Посмотрел' },
         ],
         entry: planned,
       },
     ])
     expect(titles(DAY, { entries: [busy, quiet('2025-05-10')] })).toEqual(['В списке с мая 2025: «Ночной экспресс»'])
+  })
+
+  it('у сериала ответы прежние: «Жду», «Убрать», «Начал»', () => {
+    const [fact] = factsOn(DAY, { entries: [busy, { ...planned, type: 'series' }] })
+    expect(fact?.actions).toEqual([
+      { id: 'touch', label: 'Жду', final: true },
+      { id: 'remove', label: 'Убрать' },
+      { id: 'start', label: 'Начал' },
+    ])
   })
 
   it('та же, что первой покажет разбор: повтор раньше давней', () => {
