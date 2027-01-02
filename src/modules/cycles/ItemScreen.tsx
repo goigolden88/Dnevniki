@@ -10,6 +10,7 @@ import {
   type DateStr,
 } from '../../shared/core/dates.ts'
 import type { CycleEvent, CycleItem } from '../../app/model.ts'
+import { useCurrency } from '../../app/useCurrency.ts'
 import type { Edited } from '../../shared/core/edited.ts'
 import { EditedNote } from '../../shared/ui/EditedNote.tsx'
 import { askToLeave, differs, leaveQuietly } from '../../shared/ui/leave.ts'
@@ -295,6 +296,7 @@ function History({
   onSetPrice: (id: string, price: number | null) => Promise<void>
   onSetDate: (id: string, date: DateStr) => Promise<MoveResult>
 }) {
+  const currency = useCurrency()
   /** Чья дата открыта на правку — отметка, какой её открыли. */
   const [dating, setDating] = useState<CycleEvent | null>(null)
   /** Отметки, у которых набрана и не записана дата или цена. */
@@ -335,7 +337,7 @@ function History({
     )
   }
 
-  const total = spentText(spent(marks))
+  const total = spentText(spent(marks), currency)
 
   return (
     <section className="block">
@@ -419,6 +421,7 @@ function PriceCell({
   onSet: (id: string, price: number | null) => Promise<void>
   onStarted: TellStarted
 }) {
+  const currency = useCurrency()
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   /**
@@ -432,7 +435,7 @@ function PriceCell({
   const written = mark.price === undefined ? '' : String(mark.price)
   useStarted(mark, editing && differs(opened, text), onStarted)
 
-  const parsed = parsePrice(text)
+  const parsed = parsePrice(text, currency)
   const bad = parsed === null && text.trim() !== ''
 
   if (!editing) {
@@ -448,7 +451,7 @@ function PriceCell({
         }}
         aria-label={`Цена отметки ${formatDateLoose(mark.date)}`}
       >
-        {mark.price === undefined ? 'цена' : formatMoney(mark.price)}
+        {mark.price === undefined ? 'цена' : formatMoney(mark.price, currency)}
       </button>
     )
   }
@@ -459,7 +462,7 @@ function PriceCell({
     setChecked(bad)
     if (bad) return
     setEditing(false)
-    if (parsed === parsePrice(opened)) return
+    if (parsed === parsePrice(opened, currency)) return
     void onSet(mark.id, parsed)
   }
 
@@ -470,7 +473,7 @@ function PriceCell({
         value={text}
         autoFocus
         inputMode="decimal"
-        placeholder="₽"
+        placeholder={currency}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -583,6 +586,7 @@ function AddMark({
   itemId: string
   onAdd: (itemId: string, date: string, price: number | null) => Promise<MarkAction>
 }) {
+  const currency = useCurrency()
   const [date, setDate] = useState(today())
   const [price, setPrice] = useState('')
   /**
@@ -598,7 +602,7 @@ function AddMark({
   const [done, setDone] = useState('')
   const { busy, once } = useOnce()
 
-  const parsed = parsePrice(price)
+  const parsed = parsePrice(price, currency)
   const badDate = !isDateStr(date)
   const badPrice = parsed === null && price.trim() !== ''
 
@@ -620,7 +624,7 @@ function AddMark({
     void once(async () => {
       try {
         const action = await onAdd(itemId, date, parsed)
-        const said = markNote(action, date, parsed)
+        const said = markNote(action, date, parsed, currency)
         if (action.kind === 'price') setDone(said)
         else setNote(said)
         // Набрали другое, пока шла запись, — оно остаётся.
@@ -646,7 +650,7 @@ function AddMark({
           className="price-input"
           value={price}
           inputMode="decimal"
-          placeholder="цена, ₽"
+          placeholder={`цена, ${currency}`}
           onChange={(e) => {
             setPrice(e.target.value)
             forget()

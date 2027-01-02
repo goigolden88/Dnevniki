@@ -30,16 +30,27 @@ function empty(): Data {
   }
 }
 
+describe('валюта — Р-135', () => {
+  it('выгрузка и лента пишут суммы в валюте приложения, сами суммы — те же', () => {
+    const text = (currency: string) => markdownExport(rich(), '2026-09-10', currency)
+    expect(text('zł')).toBe(text('₽').replaceAll('₽', 'zł'))
+    expect(text('zł')).toContain('zł')
+    const details = feedItems(rich(), '2026-09-10', 'zł').map((each) => each.detail).join()
+    expect(details).toContain('zł')
+    expect(details).not.toContain('₽')
+  })
+})
+
 describe('markdown по выбранным разделам — Р-61', () => {
   it('только выбранные разделы, в порядке таблицы', () => {
     const data = empty()
     data.items.push({ id: 'i1', updatedAt: at, name: 'Стрижка', cat: 'Гигиена', intervalDays: null })
-    const all = markdownExport(data, '2026-09-10')
-    const some = markdownExport(data, '2026-09-10', ['content', 'cycle'])
+    const all = markdownExport(data, '2026-09-10', '₽')
+    const some = markdownExport(data, '2026-09-10', '₽', ['content', 'cycle'])
     expect(all).toContain('## Циклы')
     expect(some).toContain('## Циклы')
-    expect(some).not.toContain(KINDS.episode.markdown(data, '2026-09-10', null))
-    expect(markdownExport(data, '2026-09-10', ['content'])).not.toContain('## Циклы')
+    expect(some).not.toContain(KINDS.episode.markdown(data, '2026-09-10', null, '₽'))
+    expect(markdownExport(data, '2026-09-10', '₽', ['content'])).not.toContain('## Циклы')
   })
 })
 
@@ -179,13 +190,13 @@ const BEFORE = `${[
 
 describe('markdown за период — «Спросить ИИ»', () => {
   it('без периода выгрузка прежняя, до буквы — снимок строки до правки', () => {
-    expect(flat(markdownExport(rich(), '2026-09-10'))).toBe(BEFORE)
-    expect(flat(markdownExport(rich(), '2026-09-10', KIND_ORDER, null))).toBe(BEFORE)
+    expect(flat(markdownExport(rich(), '2026-09-10', '₽'))).toBe(BEFORE)
+    expect(flat(markdownExport(rich(), '2026-09-10', '₽', KIND_ORDER, null))).toBe(BEFORE)
   })
 
   // Неделя 04–10.09.2026: первый и последний день — внутри, 03.09 — снаружи.
   const week = { from: '2026-09-04', to: '2026-09-10' }
-  const text = flat(markdownExport(rich(), '2026-09-10', KIND_ORDER, week))
+  const text = flat(markdownExport(rich(), '2026-09-10', '₽', KIND_ORDER, week))
 
   it('период назван в шапке', () => {
     expect(text).toContain(
@@ -235,7 +246,7 @@ describe('markdown за период — «Спросить ИИ»', () => {
 
   it('пусто за период — та же строка, что у пустого раздела', () => {
     const old = { from: '2020-01-01', to: '2020-01-07' }
-    const none = markdownExport(rich(), '2026-09-10', ['episode', 'measure', 'session', 'cycle'], old)
+    const none = markdownExport(rich(), '2026-09-10', '₽', ['episode', 'measure', 'session', 'cycle'], old)
     for (const line of ['Позиций нет.', 'Эпизодов нет.', 'Измерений нет.', 'Тренировок нет.']) {
       expect(none).toContain(line)
     }
@@ -263,14 +274,14 @@ describe('«В этот день» — Р-116', () => {
   }
 
   const shown = (data: Data) =>
-    onThisDay(memories(data, '2026-09-10'), '2026-09-10', MEMORY_ORDER).flatMap((each) =>
+    onThisDay(memories(data, '2026-09-10', '₽'), '2026-09-10', MEMORY_ORDER).flatMap((each) =>
       [...each.shown.map((item) => item.id), ...(each.rest > 0 ? [`и ещё ${each.rest}`] : [])],
     )
 
   it('контент, болезнь, измерение, тренировка; цикла и «к просмотру» нет', () => {
     // В ленте за тот день — все шесть: проверка не проходит впустую.
-    expect(feedItems(oneDay(), '2026-09-10').filter((item) => item.date === then)).toHaveLength(6)
-    expect(memories(oneDay(), '2026-09-10').map((item) => [item.kind, item.id])).toEqual([
+    expect(feedItems(oneDay(), '2026-09-10', '₽').filter((item) => item.date === then)).toHaveLength(6)
+    expect(memories(oneDay(), '2026-09-10', '₽').map((item) => [item.kind, item.id])).toEqual([
       ['content', 'k1'],
       ['episode', 'e1'],
       ['measure', 'm1'],
@@ -283,7 +294,7 @@ describe('«В этот день» — Р-116', () => {
   })
 
   it('у каждой строки — адрес самой записи', () => {
-    expect(memories(oneDay(), '2026-09-10').map((item) => item.link)).toEqual([
+    expect(memories(oneDay(), '2026-09-10', '₽').map((item) => item.link)).toEqual([
       '/content?open=k1',
       '/episode/e1',
       '/health?open=m1',
@@ -301,11 +312,11 @@ describe('«В этот день» — Р-116', () => {
       measures: gone(data.measures),
       sessions: gone(data.sessions),
     }
-    expect(memories(deleted, '2026-09-10')).toEqual([])
+    expect(memories(deleted, '2026-09-10', '₽')).toEqual([])
   })
 
   it('пустая база — пусто', () => {
-    expect(memories(empty(), '2026-09-10')).toEqual([])
+    expect(memories(empty(), '2026-09-10', '₽')).toEqual([])
     expect(shown(empty())).toEqual([])
   })
 })
@@ -317,7 +328,7 @@ describe('импорт записей — Р-60', () => {
   /** Файл из примеров всех разделов — ровно то, что стоит в промпте. */
   function example(): Record<string, unknown> {
     const file: Record<string, unknown> = { format: 'dnevniki-import', version: 1 }
-    for (const kind of KIND_ORDER) file[KINDS[kind].import.spec.section] = KINDS[kind].import.spec.example
+    for (const kind of KIND_ORDER) file[KINDS[kind].import.spec('₽').section] = KINDS[kind].import.spec('₽').example
     return file
   }
 
@@ -331,10 +342,15 @@ describe('импорт записей — Р-60', () => {
   }
 
   it('промпт называет все разделы, формат и сегодняшнюю дату', () => {
-    const prompt = importPrompt('2026-09-11')
-    for (const kind of KIND_ORDER) expect(prompt).toContain(`"${KINDS[kind].import.spec.section}"`)
+    const prompt = importPrompt('2026-09-11', '₽')
+    for (const kind of KIND_ORDER) expect(prompt).toContain(`"${KINDS[kind].import.spec('₽').section}"`)
     expect(prompt).toContain('"format": "dnevniki-import"')
     expect(prompt).toContain('11.09.2026')
+  })
+
+  it('промпт называет валюту приложения — Р-135', () => {
+    for (const sign of ['zł', '€']) expect(importPrompt('2026-09-11', sign)).toContain(`валюта — ${sign}`)
+    expect(importPrompt('2026-09-11', 'zł')).not.toContain('₽')
   })
 
   it('пример из промпта проходит собственную проверку без единого замечания', () => {
@@ -399,7 +415,7 @@ describe('реестр видов событий — Р-48', () => {
     data.sessions.push({ id: 's1', updatedAt: at, activity: 'a', date: '2026-09-04' })
     data.content.push({ id: 'k1', updatedAt: at, type: 'film', title: 'Дюна', start: '2026-09', end: null, status: 'done', score: 8 })
 
-    const items = feedItems(data, '2026-09-10')
+    const items = feedItems(data, '2026-09-10', '₽')
     expect(items.map((each) => [each.kind, each.id])).toEqual([
       ['cycle', 'c1'],
       ['episode', 'e1'],
@@ -410,7 +426,7 @@ describe('реестр видов событий — Р-48', () => {
   })
 
   it('выгрузка — заголовок и раздел на каждый вид даже без данных', () => {
-    const text = markdownExport(empty(), '2026-09-10')
+    const text = markdownExport(empty(), '2026-09-10', '₽')
     expect(text.startsWith('# Дневники')).toBe(true)
     expect(text).toContain('Выгрузка от 10.09.2026')
     for (const heading of ['## Циклы', '## Болезни', '## Измерения', '## Тренировки', '## Контент']) {

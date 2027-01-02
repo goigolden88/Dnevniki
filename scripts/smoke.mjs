@@ -6841,6 +6841,101 @@ const seedRemoved = async () => {
 const seedSettled = () => seed(habits, watched, settled)
 const seedWished = () => seed(habits, watched, settled, wished)
 
+/**
+ * Валюта цен (Р-135): выбрали — знак сменился на экранах без перезапуска, числа
+ * прежние; настройка — на устройстве, не в записях. В конце — снова «₽».
+ */
+async function currencyScenario() {
+  const updatedAt = new Date().toISOString()
+  await restore('currency.json', {
+    items: [{ id: 'coin', updatedAt, name: 'Проба валюты', cat: 'Гигиена', intervalDays: null }],
+    cycleEvents: [{ id: 'coin-mark', updatedAt, itemId: 'coin', date: '2026-02-01', price: 1900.5 }],
+  })
+  const saved = () =>
+    run(`new Promise((resolve, reject) => {
+      const request = indexedDB.open('dnevniki')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const row = request.result.transaction('settings').objectStore('settings').get('currency')
+        row.onsuccess = () => {
+          request.result.close()
+          resolve(row.result?.value ?? null)
+        }
+        row.onerror = () => reject(row.error)
+      }
+    })`)
+  const field = `document.querySelector('input[name="currency"]')`
+  const section = () => run(`${field}.closest('section').innerText`)
+  const typed = (text) => step(`set(${field}, ${JSON.stringify(text)}); byText('button', 'Сохранить').click()`)
+
+  await go('/settings')
+  await unfold('Валюта')
+  const about = await section()
+  check(
+    '«Валюта»: сказано, что цены не пересчитываются и что выбор — на каждом устройстве — Р-135',
+    has(about, 'не пересчитываются') && has(about, 'на каждом устройстве отдельно'),
+    about.replace(/\s+/g, ' '),
+  )
+
+  await click('.chip', '€')
+  await go('/cycle/coin')
+  const item = await screen()
+  const hint = await run(`document.querySelector('input[placeholder^="цена"]')?.placeholder`)
+  await step(`set(document.querySelector('input[placeholder^="цена"]'), '€700'); byText('button', 'Добавить').click()`)
+  const added = (await storedAll('cycleEvents')).filter((each) => each.itemId === 'coin').map((each) => each.price)
+  await go('/feed')
+  const feed = await screen()
+  check(
+    'выбрали «€» — позиция, подсказка поля и «Лента» в евро, числа прежние — Р-135',
+    has(item, '1 900,50 €') && !has(item, '₽') && hint === 'цена, €' && has(feed, '1 900,50 €') && !has(feed, '₽'),
+    `«${hint}»; ${item.replace(/\s+/g, ' ').slice(0, 300)}`,
+  )
+  check('цена со знаком своей валюты записана числом — Р-135', added.sort().join() === '1900.5,700', added.join())
+
+  await go('/settings')
+  await typed('12')
+  const refused = await section()
+  const kept = await run(`${field}.value`)
+  check(
+    'не валюта — замечание под полем, набранное на месте, записана прежняя — Р-135',
+    has(refused, 'Валюта — знак или буквы') && kept === '12' && (await saved()) === '€',
+    `«${kept}», записана ${await saved()}; ${refused.replace(/\s+/g, ' ')}`,
+  )
+  await typed('zł')
+  await send('Page.reload')
+  await sleep(2000)
+  await go('/cycle/coin')
+  const restarted = await screen()
+  check(
+    'своя валюта пережила перезапуск — Р-135',
+    (await saved()) === 'zł' && has(restarted, '1 900,50 zł'),
+    restarted.replace(/\s+/g, ' ').slice(0, 200),
+  )
+
+  // Соседнее окно: записало в базу и сказало своим каналом.
+  await run(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('dnevniki')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'currency', value: '₽' })
+      tx.onerror = () => reject(tx.error)
+      tx.oncomplete = () => {
+        request.result.close()
+        const neighbour = new BroadcastChannel('dnevniki:currency')
+        neighbour.postMessage(null)
+        setTimeout(() => resolve(neighbour.close()), 300)
+      }
+    }
+  })`)
+  const fromNeighbour = await screen()
+  check(
+    'валюту сменили в соседнем окне — открытый экран показал её сразу — Р-135',
+    has(fromNeighbour, '1 900,50 ₽') && !has(fromNeighbour, 'zł'),
+    fromNeighbour.replace(/\s+/g, ' ').slice(0, 200),
+  )
+}
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
 /**
@@ -6857,7 +6952,7 @@ const PARTS = {
   content: [seedHabits, contentScenario, filmScenario],
   // Поиск кладёт 120 записей и не убирает — последним.
   input: [seedWatched, inputScenario, searchScenario],
-  settings: [seedRemoved, settingsScenario, namesScenario, cycleSearchScenario],
+  settings: [seedRemoved, settingsScenario, namesScenario, cycleSearchScenario, currencyScenario],
   // «Что посмотреть» досматривает всё, что осталось в «смотрю» от двух первых.
   watching: [seedSettled, closedScenario, scoreScenario, suggestScenario, seenScenario],
   release: [seedWished, releaseScenario, triageScenario, pauseScenario, cardScenario],

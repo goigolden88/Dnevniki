@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router-dom'
+import type { DateStr } from '../shared/core/dates.ts'
 import { feedDateText, feedHeading, filterFeed, groupFeed, recordsText, type FeedGroup } from '../shared/core/feed.ts'
 import type { EventKind } from '../app/model.ts'
-import { feedItems, KIND_ORDER, KINDS, kindLabel } from '../registry.ts'
+import { useCurrency } from '../app/useCurrency.ts'
+import { feedItems, KIND_ORDER, KINDS, kindLabel, type Data } from '../registry.ts'
 import { useFeed } from '../shared/screens/useFeed.ts'
 
 /**
@@ -37,7 +39,9 @@ function dateText(date: string): string {
  * списком. Об этом сказано под лентой словами, чтобы не искать весь список здесь.
  */
 export function Feed() {
-  const feed = useFeed(feedItems)
+  const currency = useCurrency()
+  // Новая функция — новые строки: сменили валюту, и лента пересобралась.
+  const feed = useFeed(useCallback((data: Data, day: DateStr) => feedItems(data, day, currency), [currency]))
   const [kind, setKind] = useState<EventKind | null>(null)
   const [query, setQuery] = useState('')
 

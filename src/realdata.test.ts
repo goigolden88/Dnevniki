@@ -100,8 +100,8 @@ describe.skipIf(!FILE)('копия настоящих данных — Р-72', (
     openEpisodes(data.episodes, day)
     contentStats(data.content)
     staleWatching(data.content, day)
-    const feed = feedItems(data, day)
-    const markdown = markdownExport(data, day, KIND_ORDER)
+    const feed = feedItems(data, day, '₽')
+    const markdown = markdownExport(data, day, '₽', KIND_ORDER)
     expect(markdown.startsWith('# Дневники')).toBe(true)
     report.push(`Позиций на «Сейчас»: ${states.length}, строк ленты: ${feed.length}, markdown: ${markdown.length} знаков`)
 

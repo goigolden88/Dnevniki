@@ -32,7 +32,7 @@ describe('«Спросить ИИ» — Я-50 «FamilyCore»', () => {
   const all = ASK_SECTIONS.map((each) => each.id)
 
   it('за 7 дней — только записи периода, период назван в шапке', () => {
-    const text = askMarkdown(data(), day, week, all)
+    const text = askMarkdown(data(), day, week, all, '₽')
     expect(text).toContain('Период: 4–10 сентября 2026.')
     expect(text).toContain('- 04.09.2026 — 72 кг')
     expect(text).toContain('- 10.09.2026 — бег · 25 мин')
@@ -41,7 +41,7 @@ describe('«Спросить ИИ» — Я-50 «FamilyCore»', () => {
   })
 
   it('один выбранный раздел — только он', () => {
-    const text = askMarkdown(data(), day, week, ['session'])
+    const text = askMarkdown(data(), day, week, ['session'], '₽')
     expect(text).toContain('## Тренировки')
     for (const heading of ['## Циклы', '## Болезни', '## Измерения', '## Контент']) {
       expect(text).not.toContain(heading)
@@ -85,15 +85,15 @@ describe('период и разделы вопроса — Р-117', () => {
   const old = ['Без даты', 'До месяца', 'Трёхлетней давности', 'Кривая дата']
 
   it('«всё время» — вся выгрузка контента, как в «Настройках», и записи без даты', () => {
-    const text = askMarkdown(shelf(), day, askPeriod('all', day), ['content'])
+    const text = askMarkdown(shelf(), day, askPeriod('all', day), ['content'], '₽')
     for (const title of [...old, 'Недавнее', 'Из списка']) expect(text).toContain(title)
     expect(text).not.toContain('Период:')
-    expect(text).toBe(markdownExport(shelf(), day, ['content']))
+    expect(text).toBe(markdownExport(shelf(), day, '₽', ['content']))
   })
 
   it('«Квартал» — давнего и записей без даты нет, период в шапке', () => {
     const quarter = askPeriod('quarter', day)
-    const text = askMarkdown(shelf(), day, quarter, ['content'])
+    const text = askMarkdown(shelf(), day, quarter, ['content'], '₽')
     for (const title of old) expect(text).not.toContain(title)
     expect(text).toContain('Недавнее')
     expect(text).toContain('Из списка')

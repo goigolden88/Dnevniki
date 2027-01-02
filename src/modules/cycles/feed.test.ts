@@ -37,7 +37,7 @@ const events = [
 ]
 
 describe('cycleFeed', () => {
-  const feed = cycleFeed(items, events)
+  const feed = cycleFeed(items, events, '₽')
   const byId = (id: string) => feed.find((each) => each.id === id)
 
   it('строка на каждую живую отметку, удалённая не попадает', () => {
@@ -66,7 +66,7 @@ describe('cycleFeed', () => {
 })
 
 describe('cycleMarkdown', () => {
-  const text = flat(cycleMarkdown(items, events, '2026-09-10', []))
+  const text = flat(cycleMarkdown(items, events, '2026-09-10', [], '₽'))
 
   it('категория → позиция → даты с ценой', () => {
     expect(text).toContain('## Циклы')
@@ -102,7 +102,7 @@ describe('cycleMarkdown', () => {
   })
 
   it('пусто — так и сказано', () => {
-    expect(cycleMarkdown([], [], '2026-09-10', [])).toContain('Позиций нет.')
+    expect(cycleMarkdown([], [], '2026-09-10', [], '₽')).toContain('Позиций нет.')
   })
 })
 
@@ -121,7 +121,7 @@ describe('cycleMarkdown за период', () => {
     event('e5', 'x1', '2026-09-04', { note: 'в периоде' }),
     event('e6', 'x1', '2026-09-03', { note: 'до периода' }),
   ]
-  const text = flat(cycleMarkdown(list, marksOf, '2026-09-10', [], week))
+  const text = flat(cycleMarkdown(list, marksOf, '2026-09-10', [], '₽', week))
 
   it('только отметки периода, границы — внутри', () => {
     expect(text).toContain('- 10.09.2026 — 700 ₽')
@@ -135,7 +135,7 @@ describe('cycleMarkdown за период', () => {
   })
 
   it('срок — по всем отметкам, как сегодня', () => {
-    expect(text).toContain(flat(cycleMarkdown(list, marksOf, '2026-09-10', [])).match(/Раз в 30 дней[^\n]*/)?.[0] ?? '—')
+    expect(text).toContain(flat(cycleMarkdown(list, marksOf, '2026-09-10', [], '₽')).match(/Раз в 30 дней[^\n]*/)?.[0] ?? '—')
   })
 
   it('позиция без отметок в периоде не пишется', () => {
@@ -149,7 +149,7 @@ describe('cycleMarkdown за период', () => {
   })
 
   it('пусто за период — та же строка', () => {
-    expect(cycleMarkdown(list, marksOf, '2026-09-10', [], { from: '2020-01-01', to: '2020-01-07' })).toContain(
+    expect(cycleMarkdown(list, marksOf, '2026-09-10', [], '₽', { from: '2020-01-01', to: '2020-01-07' })).toContain(
       'Позиций нет.',
     )
   })

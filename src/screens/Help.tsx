@@ -12,6 +12,7 @@ import {
   SIMILAR_FROM,
   SIMILAR_LIMIT,
 } from '../modules/content/content.ts'
+import { DEFAULT_CURRENCY } from '../app/currency.ts'
 import { formatScore, RANDOM_TEXT, SEASON_OUT, STALE_RULE_TEXT } from '../modules/content/labels.ts'
 import {
   DISLIKED_BELOW,
@@ -178,6 +179,12 @@ export function Help() {
         <p>
           Быстрая кнопка отмечает одну или несколько позиций разом, вместе с ценой. Заводится с экрана
           позиции — «Сделать быстрой кнопкой».
+        </p>
+        <p>
+          Цены — со знаком валюты из «Настроек» → «Валюта», пока не выбрана другая — {DEFAULT_CURRENCY}.
+          Она одна на всё приложение, а выбирается на каждом устройстве отдельно. Сменил — записанные
+          цены не пересчитываются, меняется только знак. Вписать цену можно и со знаком: своей валюты
+          или {DEFAULT_CURRENCY}, чужой приложение не поймёт.
         </p>
         <p>
           «Тотальному Учёту» синхронизация отдаёт, что впереди: название позиции и день срока, у

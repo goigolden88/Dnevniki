@@ -66,7 +66,8 @@ export function askMarkdown(
   day: DateStr,
   period: Period,
   sections: readonly string[],
+  currency: string,
 ): string {
   const kinds = KIND_ORDER.filter((kind) => sections.includes(kind))
-  return markdownExport(data, day, kinds, isAllTime(period) ? null : period)
+  return markdownExport(data, day, currency, kinds, isAllTime(period) ? null : period)
 }

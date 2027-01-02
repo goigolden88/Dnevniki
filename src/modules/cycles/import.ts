@@ -24,7 +24,8 @@ import { CATEGORIES } from './labels.ts'
 
 const SECTION = 'cycles'
 
-export const cycleImportSpec: ImportSpec = {
+/** Описание для промпта. Цены в файле — числа без знака, поэтому валюта названа словами (Р-135). */
+export const cycleImportSpec = (currency: string): ImportSpec => ({
   section: SECTION,
   about:
     'повторяющиеся дела и расходники: стрижка, замена фильтра, батарейки, ТО машины. Одна запись — ' +
@@ -35,7 +36,8 @@ export const cycleImportSpec: ImportSpec = {
     '"group" — группа внутри категории, если несколько позиций про одну вещь (стадии одного фильтра); иначе не писать',
     '"intervalDays" — через сколько дней повторять, если это прямо сказано; иначе не писать — срок посчитается по датам',
     '"note" — заметка, если есть',
-    '"marks" — когда делал: [{ "date": "ГГГГ-ММ-ДД", "price": 500 }]; "price" — цена в рублях, если есть',
+    '"marks" — когда делал: [{ "date": "ГГГГ-ММ-ДД", "price": 500 }]; "price" — цена числом, без знака валюты, если есть; ' +
+      `валюта — ${currency}`,
   ],
   // Примеры выдуманные, а не чьи-то записи: промпт уезжает к любому,
   // кто открыл приложение (Р-68).
@@ -49,7 +51,7 @@ export const cycleImportSpec: ImportSpec = {
       marks: [{ date: '2026-02-10', price: 950 }],
     },
   ],
-}
+})
 
 export function importCycles(
   raw: unknown,

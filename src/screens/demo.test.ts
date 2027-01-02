@@ -84,7 +84,7 @@ describe('демо «Дневников»', () => {
   it('«В этот день» есть что вспомнить: год и месяц назад; нет такого числа — нет и записи — Р-116', () => {
     const labels = (day: string) =>
       onThisDay(
-        memories(demo(day), day).filter((item) => item.kind === 'content'),
+        memories(demo(day), day, '₽').filter((item) => item.kind === 'content'),
         day,
       ).map((then) => then.label)
     expect(labels(DAY)).toEqual(['Год назад', 'Месяц назад'])

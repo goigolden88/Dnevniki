@@ -27,6 +27,7 @@ import {
   type ImportSpec,
 } from './shared/core/importing.ts'
 import { importing } from './app/core.ts'
+import { DEFAULT_CURRENCY } from './app/currency.ts'
 import type { EventKind, StoreRecord } from './app/model.ts'
 import { contentFeed, contentMarkdown } from './modules/content/feed.ts'
 import { contentImportSpec, importContent } from './modules/content/import.ts'
@@ -59,46 +60,51 @@ export type Data = Snapshot<StoreRecord>['data']
 type KindEntry = {
   /** Подпись чипа в ленте и строки вида. */
   label: string
-  feed: (data: Data, day: DateStr) => FeedItem[]
+  /** `currency` — знак, с которым пишутся суммы (Р-135). */
+  feed: (data: Data, day: DateStr, currency: string) => FeedItem[]
   /**
    * Раздел выгрузки. С периодом вид отбирает свои записи по своей дате
    * (как Р-79 «Делу Время», Р-34 «Трапезы»); `null` — всё время.
    */
-  markdown: (data: Data, day: DateStr, period: Period | null) => string
+  markdown: (data: Data, day: DateStr, period: Period | null, currency: string) => string
   /** Раздел импорта записей (Р-60): описание для промпта и разбор. */
-  import: { spec: ImportSpec; run: (raw: unknown, data: Data, ctx: ImportContext) => ImportPlan<StoreRecord> }
+  import: {
+    spec: (currency: string) => ImportSpec
+    run: (raw: unknown, data: Data, ctx: ImportContext) => ImportPlan<StoreRecord>
+  }
 }
 
 export const KINDS: { readonly [K in EventKind]: KindEntry } = {
   cycle: {
     label: 'Циклы',
-    feed: (data) => cycleFeed(data.items, data.cycleEvents),
-    markdown: (data, day, period) => cycleMarkdown(data.items, data.cycleEvents, day, data.categories, period),
+    feed: (data, _day, currency) => cycleFeed(data.items, data.cycleEvents, currency),
+    markdown: (data, day, period, currency) =>
+      cycleMarkdown(data.items, data.cycleEvents, day, data.categories, currency, period),
     import: { spec: cycleImportSpec, run: importCycles },
   },
   episode: {
     label: 'Болезни',
     feed: (data, day) => episodeFeed(data.episodes, data.tags, day),
     markdown: (data, day, period) => episodeMarkdown(data.episodes, data.tags, day, period),
-    import: { spec: episodeImportSpec, run: importEpisodes },
+    import: { spec: () => episodeImportSpec, run: importEpisodes },
   },
   measure: {
     label: 'Измерения',
     feed: (data) => measureFeed(data.measures),
     markdown: (data, _day, period) => measureMarkdown(data.measures, period),
-    import: { spec: measureImportSpec, run: importMeasures },
+    import: { spec: () => measureImportSpec, run: importMeasures },
   },
   session: {
     label: 'Тренировки',
     feed: (data) => sessionFeed(data.sessions, data.tags),
     markdown: (data, _day, period) => sessionMarkdown(data.sessions, data.tags, period),
-    import: { spec: sessionImportSpec, run: importSessions },
+    import: { spec: () => sessionImportSpec, run: importSessions },
   },
   content: {
     label: 'Контент',
     feed: (data) => contentFeed(data.content),
     markdown: (data, day, period) => contentMarkdown(data.content, day, period),
-    import: { spec: contentImportSpec, run: importContent },
+    import: { spec: () => contentImportSpec, run: importContent },
   },
 }
 
@@ -114,8 +120,8 @@ export function kindLabel(kind: string): string {
 export const KIND_ORDER = Object.keys(KINDS) as EventKind[]
 
 /** Все строки ленты, без порядка: порядок — дело `shared/core/feed.ts`. */
-export function feedItems(data: Data, day: DateStr): FeedItem[] {
-  return KIND_ORDER.flatMap((kind) => KINDS[kind].feed(data, day))
+export function feedItems(data: Data, day: DateStr, currency: string): FeedItem[] {
+  return KIND_ORDER.flatMap((kind) => KINDS[kind].feed(data, day, currency))
 }
 
 /**
@@ -129,9 +135,9 @@ export const MEMORY_ORDER: readonly EventKind[] = ['content', 'episode', 'measur
  * запись попала в список, вспоминать нечего. Список отсеивается по статусу
  * записи, до ленты: в строке от него осталась бы только подпись.
  */
-export function memories(data: Data, day: DateStr): FeedItem[] {
+export function memories(data: Data, day: DateStr, currency: string): FeedItem[] {
   const started: Data = { ...data, content: data.content.filter((entry) => entry.status !== 'planned') }
-  return MEMORY_ORDER.flatMap((kind) => KINDS[kind].feed(started, day))
+  return MEMORY_ORDER.flatMap((kind) => KINDS[kind].feed(started, day, currency))
 }
 
 /**
@@ -146,6 +152,8 @@ export function memories(data: Data, day: DateStr): FeedItem[] {
 export function markdownExport(
   data: Data,
   day: DateStr,
+  /** Знак, с которым пишутся суммы (Р-135). */
+  currency: string,
   /** Какие разделы выгружать (Р-61). Порядок всё равно — порядок таблицы. */
   kinds: readonly EventKind[] = KIND_ORDER,
   period: Period | null = null,
@@ -164,7 +172,7 @@ export function markdownExport(
   }
   const head = lines.join('\n')
   const sections = KIND_ORDER.filter((kind) => kinds.includes(kind)).map((kind) =>
-    KINDS[kind].markdown(data, day, period),
+    KINDS[kind].markdown(data, day, period, currency),
   )
   return `${[head, ...sections].join('\n\n')}\n`
 }
@@ -176,7 +184,10 @@ export function markdownExport(
  */
 export function planImport(text: string, data: Data, ctx: ImportContext): ImportPlan<StoreRecord> {
   const sections = importing.readImportFile(text)
-  const bySection = new Map(KIND_ORDER.map((kind) => [KINDS[kind].import.spec.section, KINDS[kind].import]))
+  // От валюты в описании раздела зависят слова, а не имя.
+  const bySection = new Map(
+    KIND_ORDER.map((kind) => [KINDS[kind].import.spec(DEFAULT_CURRENCY).section, KINDS[kind].import]),
+  )
 
   const results = Object.entries(sections).map(([section, raw]): ImportPlan<StoreRecord> => {
     const entry = bySection.get(section)
@@ -192,9 +203,9 @@ export function planImport(text: string, data: Data, ctx: ImportContext): Import
 }
 
 /** Промпт для ИИ — из описаний всех разделов, в порядке таблицы. */
-export function importPrompt(day: DateStr): string {
+export function importPrompt(day: DateStr, currency: string): string {
   return importing.buildPrompt(
-    KIND_ORDER.map((kind) => KINDS[kind].import.spec),
+    KIND_ORDER.map((kind) => KINDS[kind].import.spec(currency)),
     day,
   )
 }

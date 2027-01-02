@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
-import { days, today } from '../shared/core/dates.ts'
+import { useCurrency } from '../app/useCurrency.ts'
+import { days, today, type DateStr } from '../shared/core/dates.ts'
 import { OWN_STORES, SCHEMA_VERSION, SYNCED_STORES } from '../app/model.ts'
 import type { EventKind, SyncedStore } from '../app/model.ts'
 import { deletedRows } from '../deleted.ts'
@@ -26,6 +27,7 @@ import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
+import { CurrencySettings } from './CurrencySettings.tsx'
 
 const LABELS: Record<SyncedStore, string> = {
   items: 'Позиции циклов',
@@ -128,6 +130,8 @@ export function Settings() {
       </Fold>
 
       <QuickSettings />
+
+      <CurrencySettings />
 
       <DataTransfer onChanged={load} />
 
@@ -244,6 +248,7 @@ function About({ state }: { state: State }) {
 function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
   const input = useRef<HTMLInputElement>(null)
   const sync = useSyncStatus()
+  const currency = useCurrency()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
@@ -290,7 +295,7 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
     setError('')
     try {
       const snapshot = await db.exportAll()
-      const text = markdownExport(snapshot.data, today(), kinds)
+      const text = markdownExport(snapshot.data, today(), currency, kinds)
       if (!(await deliver(via, `dnevniki-${today()}.md`, text, 'text/markdown'))) return
       setNote(
         `Markdown ${via === 'share' ? 'отправлен' : 'сохранён'}. Он для чтения: обратно в приложение загружается только JSON.`,
@@ -426,7 +431,7 @@ function DataTransfer({ onChanged }: { onChanged: () => Promise<void> }) {
       <Fold id="settings:transfer:import" title="Импорт записей" sub>
         <ImportRecords
           planImport={planImport}
-          importPrompt={importPrompt}
+          importPrompt={(day: DateStr) => importPrompt(day, currency)}
           intro={<p className="muted">Записи из других дневников и сервисов.</p>}
           onChanged={onChanged}
         />

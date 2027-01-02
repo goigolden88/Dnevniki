@@ -491,6 +491,18 @@ const SCREENS = [
        typed.forEach((el) => el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))`,
     ],
   },
+  // Валюта цен (Р-135): набрано не то — замечание под полем, валюта прежняя.
+  {
+    name: 'settings-currency',
+    route: '/feed',
+    fill: [
+      `location.hash = '/settings'`,
+      `document.querySelectorAll('.fold__btn[aria-expanded="true"]').forEach((el) => el.click())`,
+      `press('Валюта')`,
+      `set(document.querySelector('input[name="currency"]'), '12')
+       press('Сохранить')`,
+    ],
+  },
   // Запись удалили в другом окне, пока её правят (Р-128). Удалённое из демо-базы
   // не возвращается — поэтому последними.
   {
@@ -528,6 +540,21 @@ const SCREENS = [
     route: '/',
     steps: [`press('Посмотрел', document.querySelector('.headline'))`],
     expected: '.headline__lead--done',
+  },
+  // Позиция с ценами в своей валюте (Р-135). Валюта остаётся выбранной — последним.
+  {
+    name: 'cycle-currency',
+    route: '/',
+    unfold: true,
+    steps: [
+      `window.was = [...document.querySelectorAll('a[href^="#/cycle/"]')].find((el) => el.textContent.trim() === 'Стрижка').hash
+       location.hash = '/settings'`,
+      `const fold = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Валюта')
+       if (fold.getAttribute('aria-expanded') === 'false') fold.click()`,
+      `press('zł')`,
+      `location.hash = window.was`,
+    ],
+    expected: 'input[placeholder="цена, zł"]',
   },
 ]
 
