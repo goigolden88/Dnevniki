@@ -41,6 +41,7 @@ import {
 import { CATEGORIES } from './labels.ts'
 import { db } from '../../app/core.ts'
 import { editFresh, showAndWrite } from '../../app/fresh.ts'
+import { currency } from '../../app/useCurrency.ts'
 import { isDateStr, nowIso, today, type DateStr } from '../../shared/core/dates.ts'
 import type { Edited } from '../../shared/core/edited.ts'
 import { ulid } from '../../shared/core/id.ts'
@@ -202,7 +203,8 @@ export function useCycles(): Cycles {
 
     async function load() {
       try {
-        const loaded = await readCycles()
+        // Вместе с валютой: цены не должны мигнуть чужим знаком.
+        const [loaded] = await Promise.all([readCycles(), currency.ready()])
         if (cancelled) return
         setItems(loaded.items)
         setEvents(loaded.events)

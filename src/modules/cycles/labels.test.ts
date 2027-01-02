@@ -67,7 +67,7 @@ describe('soonLine — строка «Скоро» (Р-114)', () => {
       return cycleState(item({ id: `i${i}`, name: `П${i}`, intervalDays: 30 }), [{ ...event(date), itemId: `i${i}` }], '2026-12-24')
     })
   const text = (count: number, priceOf: (id: string) => number | null = () => null) =>
-    soonLine(soon(count), priceOf)
+    soonLine(soon(count), priceOf, '₽')
       .map((each) => each.name + each.tail)
       .join('')
 
@@ -89,7 +89,7 @@ describe('soonLine — строка «Скоро» (Р-114)', () => {
   })
 
   it('никого — пусто', () => {
-    expect(soonLine([], () => null)).toEqual([])
+    expect(soonLine([], () => null, '₽')).toEqual([])
   })
 })
 
@@ -154,33 +154,41 @@ const NBSP = '\u00A0'
 
 describe('parsePrice', () => {
   it('берёт обычное число', () => {
-    expect(parsePrice('700')).toBe(700)
+    expect(parsePrice('700', '₽')).toBe(700)
   })
 
   it('терпит пробелы, запятую и знак рубля — цену вводят так, как в чеке', () => {
-    expect(parsePrice('1 829')).toBe(1829)
-    expect(parsePrice('1829,50')).toBe(1829.5)
-    expect(parsePrice('700 ₽')).toBe(700)
-    expect(parsePrice('700 руб.')).toBe(700)
+    expect(parsePrice('1 829', '₽')).toBe(1829)
+    expect(parsePrice('1829,50', '₽')).toBe(1829.5)
+    expect(parsePrice('700 ₽', '₽')).toBe(700)
+    expect(parsePrice('700 руб.', '₽')).toBe(700)
+  })
+
+  it('терпит знак своей валюты, рубль — при любой, чужой — нет (Р-135)', () => {
+    expect(parsePrice('1 829,50 zł', 'zł')).toBe(1829.5)
+    expect(parsePrice('€700', '€')).toBe(700)
+    expect(parsePrice('700 ₽', 'zł')).toBe(700)
+    expect(parsePrice('700 руб.', 'zł')).toBe(700)
+    expect(parsePrice('700 $', 'zł')).toBeNull()
   })
 
   it('пустое поле — это «цены нет», а не ошибка', () => {
-    expect(parsePrice('')).toBeNull()
-    expect(parsePrice('   ')).toBeNull()
+    expect(parsePrice('', '₽')).toBeNull()
+    expect(parsePrice('   ', '₽')).toBeNull()
   })
 
   it('мусор и отрицательное отвергает, а не превращает в ноль', () => {
-    expect(parsePrice('дорого')).toBeNull()
-    expect(parsePrice('-100')).toBeNull()
-    expect(parsePrice('12abc')).toBeNull()
+    expect(parsePrice('дорого', '₽')).toBeNull()
+    expect(parsePrice('-100', '₽')).toBeNull()
+    expect(parsePrice('12abc', '₽')).toBeNull()
   })
 
   it('ноль принимает: замена по гарантии — тоже факт', () => {
-    expect(parsePrice('0')).toBe(0)
+    expect(parsePrice('0', '₽')).toBe(0)
   })
 
   it('копейки округляет до двух знаков', () => {
-    expect(parsePrice('10,555')).toBe(10.56)
+    expect(parsePrice('10,555', '₽')).toBe(10.56)
   })
 })
 
@@ -207,56 +215,61 @@ describe('markNote — что сказать под «Отметкой задн�
   const mark = { ...event('2026-12-23'), price: 500 }
 
   it('новая отметка — молчит', () => {
-    expect(markNote({ kind: 'new' }, '2026-12-23', 700)).toBe('')
+    expect(markNote({ kind: 'new' }, '2026-12-23', 700, '₽')).toBe('')
   })
 
   it('цена ушла в стоящую отметку', () => {
-    expect(markNote({ kind: 'price', mark, price: 700 }, '2026-12-23', 700)).toBe(
+    expect(markNote({ kind: 'price', mark, price: 700 }, '2026-12-23', 700, '₽')).toBe(
       `Цена 700${NBSP}₽ — у отметки 23.12.2026`,
     )
   })
 
   it('день занят: с ценой — называет её и где поправить', () => {
-    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', 700)).toBe(
+    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', 700, '₽')).toBe(
       `На 23.12.2026 отметка уже есть, цена 500${NBSP}₽. Поправить — тапом по цене в «Истории»`,
     )
   })
 
   it('день занят, цену не вводили — без цены', () => {
-    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', null)).toBe('На 23.12.2026 отметка уже есть')
-    expect(markNote({ kind: 'taken', price: null }, '2026-12-23', null)).toBe('На 23.12.2026 отметка уже есть')
+    expect(markNote({ kind: 'taken', price: 500 }, '2026-12-23', null, '₽')).toBe('На 23.12.2026 отметка уже есть')
+    expect(markNote({ kind: 'taken', price: null }, '2026-12-23', null, '₽')).toBe('На 23.12.2026 отметка уже есть')
   })
 })
 
 describe('formatMoney', () => {
   it('разделяет разряды неразрывным пробелом', () => {
-    expect(formatMoney(6118)).toBe(`6${NBSP}118${NBSP}₽`)
-    expect(formatMoney(700)).toBe(`700${NBSP}₽`)
-    expect(formatMoney(1234567)).toBe(`1${NBSP}234${NBSP}567${NBSP}₽`)
+    expect(formatMoney(6118, '₽')).toBe(`6${NBSP}118${NBSP}₽`)
+    expect(formatMoney(700, '₽')).toBe(`700${NBSP}₽`)
+    expect(formatMoney(1234567, '₽')).toBe(`1${NBSP}234${NBSP}567${NBSP}₽`)
   })
 
   it('копейки показывает только когда они есть', () => {
-    expect(formatMoney(1829)).toBe(`1${NBSP}829${NBSP}₽`)
-    expect(formatMoney(1829.5)).toBe(`1${NBSP}829,50${NBSP}₽`)
-    expect(formatMoney(0)).toBe(`0${NBSP}₽`)
+    expect(formatMoney(1829, '₽')).toBe(`1${NBSP}829${NBSP}₽`)
+    expect(formatMoney(1829.5, '₽')).toBe(`1${NBSP}829,50${NBSP}₽`)
+    expect(formatMoney(0, '₽')).toBe(`0${NBSP}₽`)
+  })
+
+  it('знак — какой дали, число от него не меняется (Р-135)', () => {
+    expect(formatMoney(1829.5, 'zł')).toBe(`1${NBSP}829,50${NBSP}zł`)
+    expect(formatMoney(700, '$')).toBe(`700${NBSP}$`)
   })
 })
 
 describe('spentText', () => {
   it('называет число отметок и склоняет его', () => {
-    expect(spentText({ sum: 700, priced: 1, marks: 1 })).toBe(`700${NBSP}₽ за 1 отметку`)
-    expect(spentText({ sum: 2800, priced: 4, marks: 4 })).toBe(`2${NBSP}800${NBSP}₽ за 4 отметки`)
-    expect(spentText({ sum: 3500, priced: 5, marks: 5 })).toBe(`3${NBSP}500${NBSP}₽ за 5 отметок`)
+    expect(spentText({ sum: 700, priced: 1, marks: 1 }, '₽')).toBe(`700${NBSP}₽ за 1 отметку`)
+    expect(spentText({ sum: 2800, priced: 4, marks: 4 }, '₽')).toBe(`2${NBSP}800${NBSP}₽ за 4 отметки`)
+    expect(spentText({ sum: 3500, priced: 5, marks: 5 }, '₽')).toBe(`3${NBSP}500${NBSP}₽ за 5 отметок`)
   })
 
   it('говорит «из скольких», когда цена проставлена не везде', () => {
-    expect(spentText({ sum: 6118, priced: 4, marks: 33 })).toBe(
+    expect(spentText({ sum: 6118, priced: 4, marks: 33 }, '₽')).toBe(
       `6${NBSP}118${NBSP}₽ за 4 отметки из 33`,
     )
   })
 
   it('молчит, когда цен нет ни одной: «0 ₽ за 0 отметок» ничего не сообщает', () => {
-    expect(spentText({ sum: 0, priced: 0, marks: 12 })).toBe('')
+    expect(spentText({ sum: 0, priced: 0, marks: 12 }, '₽')).toBe('')
   })
 })
 
@@ -290,12 +303,12 @@ describe('быстрые кнопки — Р-49', () => {
   })
 
   it('цена на кнопке — только у одиночной позиции и только если она есть', () => {
-    expect(templateButtonText(state(template([{ itemId: 'c1', price: 700 }])))).toBe(
-      `Стрижка · ${formatMoney(700)}`,
+    expect(templateButtonText(state(template([{ itemId: 'c1', price: 700 }])), '₽')).toBe(
+      `Стрижка · ${formatMoney(700, '₽')}`,
     )
-    expect(templateButtonText(state(template([{ itemId: 'c1' }])))).toBe('Стрижка')
+    expect(templateButtonText(state(template([{ itemId: 'c1' }])), '₽')).toBe('Стрижка')
     expect(
-      templateButtonText(state(template([{ itemId: 'f1', price: 2500 }, { itemId: 'f2', price: 1089 }]))),
+      templateButtonText(state(template([{ itemId: 'f1', price: 2500 }, { itemId: 'f2', price: 1089 }])), '₽'),
     ).toBe('Барьер 3 стадии + Барьер 2 стадия')
   })
 })

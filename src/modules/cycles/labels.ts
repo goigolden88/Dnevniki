@@ -15,6 +15,7 @@ import {
   type Spent,
   type TemplateState,
 } from './cycles.ts'
+import { withoutSign } from '../../app/currency.ts'
 import { days, daysBetween, formatDate, formatDateLoose, plural } from '../../shared/core/dates.ts'
 import { DATE_NOTE } from '../../ui/notes.ts'
 
@@ -157,6 +158,7 @@ export const SOON_NAMES = 3
 export function soonLine(
   soon: readonly CycleState[],
   priceOf: (itemId: string) => number | null,
+  currency: string,
 ): { id: string; name: string; tail: string }[] {
   const named = soon.slice(0, SOON_NAMES)
   const rest = soon.length - named.length
@@ -164,7 +166,7 @@ export function soonLine(
   return named.map((state, index) => {
     const price = priceOf(state.item.id)
     const when = state.next === null ? '' : ` — ${shortDate(state.next)}`
-    const paid = price === null ? '' : ` (в прошлый раз ${formatMoney(price)})`
+    const paid = price === null ? '' : ` (в прошлый раз ${formatMoney(price, currency)})`
     const last = index === named.length - 1
     const end = !last ? ', ' : rest > 0 ? ` и ещё ${rest}` : ''
     return { id: state.item.id, name: state.item.name, tail: `${when}${paid}${end}` }
@@ -225,19 +227,17 @@ const NBSP = '\u00A0'
 /**
  * Разбор цены из поля ввода.
  *
- * Терпимый нарочно: с телефона прилетает и «1 829», и «1829,50», и «700 ₽» —
+ * Терпимый нарочно: с телефона прилетает и «1 829», и «1829,50», и «700 zł» —
  * человек вводит цену так, как видел её в чеке, а не так, как удобно коду.
+ * Какие знаки понятны — `withoutSign`.
  *
  * `null` означает «цены нет», и пустая строка сюда попадает штатно: поле
  * необязательное, и пустое оно не ошибка, а обычное состояние. Мусор тоже
  * даёт null, а не ноль: молча записанный ноль соврал бы в сумме.
  * Отрицательная отвергается — возврат денег не отметка цикла.
  */
-export function parsePrice(text: string): number | null {
-  const clean = text
-    .replace(/\s/g, '')
-    .replace(/(₽|руб\.?|р\.?)$/i, '')
-    .replace(',', '.')
+export function parsePrice(text: string, currency: string): number | null {
+  const clean = withoutSign(text, currency).replace(',', '.')
   if (!clean) return null
 
   const value = Number(clean)
@@ -254,29 +254,30 @@ export const PRICE_NOTE = 'Цена — число, например 700. Нет
  * Что сказать под полями, когда новая отметка не завелась. Пусто — завелась.
  * `price` — что ввели; null — поле цены было пустым.
  */
-export function markNote(action: MarkAction, date: string, price: number | null): string {
+export function markNote(action: MarkAction, date: string, price: number | null, currency: string): string {
   switch (action.kind) {
     case 'new':
       return ''
     case 'price':
-      return `Цена ${formatMoney(action.price)} — у отметки ${formatDateLoose(date)}`
+      return `Цена ${formatMoney(action.price, currency)} — у отметки ${formatDateLoose(date)}`
     case 'bad-date':
       return DATE_NOTE
     case 'taken': {
       const taken = `На ${formatDateLoose(date)} отметка уже есть`
       if (price === null || action.price === null) return taken
-      return `${taken}, цена ${formatMoney(action.price)}. Поправить — тапом по цене в «Истории»`
+      return `${taken}, цена ${formatMoney(action.price, currency)}. Поправить — тапом по цене в «Истории»`
     }
   }
 }
 
 /**
- * Сумма для экрана: разряды разделены, копейки только когда они есть.
+ * Сумма для экрана: разряды разделены, копейки только когда они есть, знак —
+ * валюты приложения (Р-135), справа от числа, каким бы он ни был.
  *
  * Intl не берётся намеренно: он даёт узкий пробел и своё расположение знака
  * валюты, а здесь нужна одна предсказуемая строка, которую проверяет тест.
  */
-export function formatMoney(value: number): string {
+export function formatMoney(value: number, currency: string): string {
   const rounded = Math.round(value * 100) / 100
   const whole = Math.floor(rounded)
   const kopecks = Math.round((rounded - whole) * 100)
@@ -290,7 +291,7 @@ export function formatMoney(value: number): string {
   }
 
   const tail = kopecks === 0 ? '' : `,${String(kopecks).padStart(2, '0')}`
-  return `${grouped}${tail}${NBSP}₽`
+  return `${grouped}${tail}${NBSP}${currency}`
 }
 
 /**
@@ -303,12 +304,12 @@ export function formatMoney(value: number): string {
  *
  * Пусто, когда цен нет вовсе: «0 ₽ за 0 отметок» ничего не сообщает.
  */
-export function spentText(value: Spent): string {
+export function spentText(value: Spent, currency: string): string {
   if (value.priced === 0) return ''
 
   const marks = `${value.priced} ${plural(value.priced, ['отметку', 'отметки', 'отметок'])}`
   const full = value.marks > value.priced ? ` из ${value.marks}` : ''
-  return `${formatMoney(value.sum)} за ${marks}${full}`
+  return `${formatMoney(value.sum, currency)} за ${marks}${full}`
 }
 
 // ─── Напоминание ───────────────────────────────────────────────────────────
@@ -382,8 +383,8 @@ export function templateLabel(state: TemplateState): string {
  * нескольких позиций в одно число здесь незачем — это не траты, а заготовка,
  * и её состав виден на экране позиции.
  */
-export function templateButtonText(state: TemplateState): string {
+export function templateButtonText(state: TemplateState, currency: string): string {
   const label = templateLabel(state)
   const only = state.marks.length === 1 ? state.marks[0] : undefined
-  return only && only.price !== null ? `${label} · ${formatMoney(only.price)}` : label
+  return only && only.price !== null ? `${label} · ${formatMoney(only.price, currency)}` : label
 }

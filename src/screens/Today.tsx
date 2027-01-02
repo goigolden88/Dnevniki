@@ -1,4 +1,6 @@
+import { useCallback } from 'react'
 import { OWN_STORES } from '../app/model.ts'
+import { useCurrency } from '../app/useCurrency.ts'
 import { CHANGES } from '../changes.ts'
 import { CycleList } from '../modules/cycles/CycleList.tsx'
 import { CycleSearch } from '../modules/cycles/CycleSearch.tsx'
@@ -21,7 +23,7 @@ import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 import { Headline } from '../shared/screens/Headline.tsx'
 import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
-import { kindLabel, memories, MEMORY_ORDER } from '../registry.ts'
+import { kindLabel, memories, MEMORY_ORDER, type Data } from '../registry.ts'
 import { headlineFacts, lastEntryDay, todayFacts, type FactButton, type TodayFact } from './facts.ts'
 import { useQuestionOfDay } from './useQuestionOfDay.ts'
 
@@ -53,6 +55,8 @@ export function Today() {
   const content = useContent()
   const cycles = useCycles()
   const marked = useMarkedHere(cycles.states)
+  const currency = useCurrency()
+  const onThisDay = useCallback((data: Data, on: DateStr) => memories(data, on, currency), [currency])
 
   const ready =
     health.status === 'ready' && content.status === 'ready' && content.datesRead && cycles.status === 'ready'
@@ -177,7 +181,7 @@ export function Today() {
         <Nearby />
 
         {/* «В этот день» (Р-116). Последним: это повод вспомнить, а не дело на сегодня. */}
-        <OnThisDay feedItems={memories} order={MEMORY_ORDER} kindLabel={kindLabel} />
+        <OnThisDay feedItems={onThisDay} order={MEMORY_ORDER} kindLabel={kindLabel} />
       </div>
     </>
   )

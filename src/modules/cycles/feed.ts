@@ -23,7 +23,11 @@ function placeOf(item: CycleItem): string {
   return group ? `${item.cat} · ${group}` : item.cat
 }
 
-export function cycleFeed(items: readonly CycleItem[], events: readonly CycleEvent[]): FeedItem[] {
+export function cycleFeed(
+  items: readonly CycleItem[],
+  events: readonly CycleEvent[],
+  currency: string,
+): FeedItem[] {
   const byId = new Map(items.map((item) => [item.id, item]))
 
   return events
@@ -34,7 +38,7 @@ export function cycleFeed(items: readonly CycleItem[], events: readonly CycleEve
       if (item) parts.push(placeOf(item))
       if (item?.deleted) parts.push('позиция удалена')
       const price = priceOf(event)
-      if (price !== null) parts.push(formatMoney(price))
+      if (price !== null) parts.push(formatMoney(price, currency))
 
       return {
         kind: 'cycle',
@@ -70,6 +74,7 @@ export function cycleMarkdown(
   events: readonly CycleEvent[],
   day: DateStr,
   categories: readonly CycleCategory[],
+  currency: string,
   period: Period | null = null,
 ): string {
   const live = events.filter((event) => !event.deleted)
@@ -117,32 +122,32 @@ export function cycleMarkdown(
       if (item.note) facts.push(md(item.note))
       if (facts.length) lines.push(facts.join('. '), '')
 
-      lines.push(...marks(byItem.get(item.id) ?? []), '')
+      lines.push(...marks(byItem.get(item.id) ?? [], currency), '')
     }
   }
 
   // Отметки, чья позиция не пришла вовсе. Без позиции — но не без записи.
   const known = new Set(items.map((item) => item.id))
   const orphans = picked.filter((event) => !known.has(event.itemId))
-  if (orphans.length > 0) lines.push('### Без позиции', '', ...marks(orphans), '')
+  if (orphans.length > 0) lines.push('### Без позиции', '', ...marks(orphans, currency), '')
 
   return lines.join('\n').trimEnd()
 }
 
 /** Отметки новыми сверху, с ценой, и сумма под ними. */
-function marks(events: readonly CycleEvent[]): string[] {
+function marks(events: readonly CycleEvent[], currency: string): string[] {
   if (events.length === 0) return ['Отметок нет.']
 
   const sorted = [...events].sort((a, b) => b.date.localeCompare(a.date))
   const lines = sorted.map((event) => {
     const price = priceOf(event)
-    const tail = [price === null ? '' : formatMoney(price), event.note ? md(event.note) : '']
+    const tail = [price === null ? '' : formatMoney(price, currency), event.note ? md(event.note) : '']
       .filter(Boolean)
       .join(' · ')
     return `- ${formatDateLoose(event.date)}${tail ? ` — ${tail}` : ''}`
   })
 
-  const total = spentText(spent([...events]))
+  const total = spentText(spent([...events]), currency)
   if (total) lines.push('', `Потрачено: ${total}`)
   return lines
 }

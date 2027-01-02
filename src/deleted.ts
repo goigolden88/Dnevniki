@@ -6,6 +6,7 @@
 import type { DeletedRows } from './shared/core/deleted.ts'
 import { formatDateLoose, today } from './shared/core/dates.ts'
 import type { FeedItem } from './shared/core/feed.ts'
+import { DEFAULT_CURRENCY } from './app/currency.ts'
 import type { StoreRecord } from './app/model.ts'
 import { contentFeed } from './modules/content/feed.ts'
 import { sameName, templateState } from './modules/cycles/cycles.ts'
@@ -36,7 +37,8 @@ export const deletedRows: DeletedRows<StoreRecord> = {
   cycleEvents: (event, data) =>
     data.cycleEvents.some((each) => !each.deleted && each.itemId === event.itemId && each.date === event.date)
       ? null
-      : line('Отметка', cycleFeed(data.items, [alive(event)])),
+      : // Валюта любая: из строки ленты здесь только название и день, цены нет.
+        line('Отметка', cycleFeed(data.items, [alive(event)], DEFAULT_CURRENCY)),
   episodes: (episode, data) => line('Болезнь', episodeFeed([alive(episode)], data.tags, today())),
   measures: (measure) => line('Измерение', measureFeed([alive(measure)])),
   sessions: (session, data) => line('Тренировка', sessionFeed([alive(session)], data.tags)),

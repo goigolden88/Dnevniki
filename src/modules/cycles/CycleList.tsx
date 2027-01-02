@@ -14,6 +14,7 @@ import {
 } from './cycles.ts'
 import { plural } from '../../shared/core/dates.ts'
 import type { CycleEvent, CycleItem } from '../../app/model.ts'
+import { useCurrency } from '../../app/useCurrency.ts'
 import { CategoryField, GroupField } from './CategoryField.tsx'
 import {
   barPercent,
@@ -172,12 +173,13 @@ export type Cards = {
 
 /** Что скоро — одной строкой, без блока: повод купить заранее, а не дело на сегодня. */
 function Soon({ states, events }: { states: CycleState[]; events: CycleEvent[] }) {
+  const currency = useCurrency()
   if (states.length === 0) return null
 
   return (
     <p className="soon muted">
       Скоро:{' '}
-      {soonLine(states, (itemId) => lastPrice(events, itemId)).map((each) => (
+      {soonLine(states, (itemId) => lastPrice(events, itemId), currency).map((each) => (
         <Fragment key={each.id}>
           <Link to={`/cycle/${each.id}`}>{each.name}</Link>
           {each.tail}
@@ -343,6 +345,7 @@ function Spending({
   /** Порядок категорий (Р-59). */
   order: string[]
 }) {
+  const currency = useCurrency()
   const tree = useMemo(() => spendTree(items, events, order), [items, events, order])
 
   // Ни одной цены — блок молчит целиком. Пустая таблица с нулями
@@ -354,7 +357,7 @@ function Spending({
   // Отдельным блоком с заголовком, как остальные, а не строкой-ссылкой
   // среди карточек (Р-55). Итог стоит в заголовке и у свёрнутого.
   return (
-    <Fold id="today:spending" title="Траты" summary={spentText(total)} folded>
+    <Fold id="today:spending" title="Траты" summary={spentText(total, currency)} folded>
       <div className="panel">
         <table className="stats spending">
           <tbody>
@@ -362,14 +365,14 @@ function Spending({
               <Fragment key={cat.cat}>
                 <tr className="spending__cat">
                   <td>{cat.cat}</td>
-                  <td className="num">{spentText(cat.spent)}</td>
+                  <td className="num">{spentText(cat.spent, currency)}</td>
                 </tr>
                 {cat.units.map((unit) => (
                   <Fragment key={unit.group ?? unit.items[0]?.item.id}>
                     {unit.group !== null && (
                       <tr className="spending__group">
                         <td>{unit.group}</td>
-                        <td className="num muted">{spentText(unit.spent)}</td>
+                        <td className="num muted">{spentText(unit.spent, currency)}</td>
                       </tr>
                     )}
                     {unit.items.map((each) => (
@@ -377,7 +380,7 @@ function Spending({
                         <td>
                           <Link to={`/cycle/${each.item.id}`}>{each.item.name}</Link>
                         </td>
-                        <td className="num muted">{spentText(each.spent)}</td>
+                        <td className="num muted">{spentText(each.spent, currency)}</td>
                       </tr>
                     ))}
                   </Fragment>

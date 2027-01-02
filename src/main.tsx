@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { App } from './app.tsx'
 import { db } from './app/core.ts'
+import { startCurrency } from './app/useCurrency.ts'
 import { listenInstall } from './shared/ui/install.ts'
 import { listenErrors } from './shared/ui/report.ts'
 import { updateQuietly } from './shared/ui/update.ts'
@@ -15,6 +16,9 @@ listenInstall()
 
 // Тоже до первого экрана: ошибка при отрисовке должна попасть в журнал (Р-78).
 listenErrors(db.settings)
+
+// И валюта: суммы сразу со своим знаком (Р-135).
+startCurrency()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Не найден #root')

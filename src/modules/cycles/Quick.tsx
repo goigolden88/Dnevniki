@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { TemplateMark, TemplateState } from './cycles.ts'
 import { formatMoney, parsePrice, PRICE_NOTE, templateButtonText, templateLabel } from './labels.ts'
 import { useCycles, type Cycles } from './useCycles.ts'
+import { useCurrency } from '../../app/useCurrency.ts'
 import { Fold } from '../../shared/ui/Fold.tsx'
 import { differs } from '../../shared/ui/leave.ts'
 import { useUnsaved } from '../../shared/ui/useUnsaved.ts'
@@ -39,6 +40,7 @@ export function QuickRow({
   quick: TemplateState[]
   onPress: (state: TemplateState) => Promise<void>
 }) {
+  const currency = useCurrency()
   const shown = usable(quick)
   if (shown.length === 0) return null
 
@@ -56,7 +58,7 @@ export function QuickRow({
             onClick={() => guardTap(() => void onPress(state))}
           >
             {state.doneToday && '✓ '}
-            {templateButtonText(state)}
+            {templateButtonText(state, currency)}
           </button>
         ))}
       </div>
@@ -271,13 +273,14 @@ function MarkPrice({
   price: number | null
   onCommit: (price: number | null) => void
 }) {
+  const currency = useCurrency()
   const written = price === null ? '' : String(price)
   const [text, setText] = useState(written)
   /** Уходили с поля с непонятым вводом: замечание видно, пока он не поправлен. */
   const [checked, setChecked] = useState(false)
   useUnsaved(differs(written, text))
 
-  const parsed = parsePrice(text)
+  const parsed = parsePrice(text, currency)
   const bad = parsed === null && text.trim() !== ''
 
   function commit() {
@@ -296,7 +299,7 @@ function MarkPrice({
         value={text}
         inputMode="decimal"
         placeholder="без цены"
-        aria-label={price === null ? 'Цена не задана' : `Цена ${formatMoney(price)}`}
+        aria-label={price === null ? 'Цена не задана' : `Цена ${formatMoney(price, currency)}`}
         onChange={(event) => setText(event.target.value)}
         onBlur={commit}
       />
